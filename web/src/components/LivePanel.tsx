@@ -7,7 +7,8 @@
  * Input  : nguồn (0 | rtsp:// | http://snapshot | đường dẫn video) + ô chọn đối tượng.
  * Output : JSX; side-effect chỉ là gọi api.ts và interval tự clear khi unmount.
  * Lưu ý  : muốn bám đối tượng phải có ô chọn → luồng là: bật "raw" → đóng băng 1 frame →
- *          kéo chuột trên canvas → bấm "Bám đối tượng" (khởi động lại phiên ở mode=track).
+ *          kéo chuột trên canvas → **kéo xong là bám NGAY** (từ 27-11: bỏ nút "Bám đối tượng", ô vừa
+ *          chốt tự gọi `mode=track`). Điểm dương/âm vẫn đặt được TRƯỚC khi kéo (click không cần ô).
  *          <img> MJPEG phải đổi `key` mỗi phiên, nếu không trình duyệt giữ kết nối cũ.
  *          Nguồn tự dò KHÔNG được ghi đè thứ người dùng đã gõ (`touchedRef`) — dò xong muộn mà
  *          đè lên ô nhập thì người dùng mất chữ vừa dán.
@@ -66,6 +67,9 @@ export function LivePanel(): JSX.Element {
   // bằng ngưỡng cos hay đổi model (AGENTS §6) — chỉ chữa được bằng cách chỉ thẳng vùng SAI.
   const [points, setPoints] = useState<PromptPoint[]>([])
   const timerRef = useRef<number | null>(null)
+  // Chặn 2 lần gọi `/api/live/start` cho CÙNG một cú kéo: `finish` của canvas chạy từ cả `mouseup`
+  // và `mouseleave` (27-11: ô chốt là bắt đầu bám ngay nên gọi trùng = 409 `LiveBusy` + banner lỗi).
+  const startingRef = useRef(false)
   // Người dùng đã động vào ô nguồn chưa: có rồi thì kết quả dò (về sau) không được đè lên.
   const touchedRef = useRef(false)
   // Theo dõi `frames` để biết ảnh có ĐỨNG không (relay giữ frame cuối ⇒ state vẫn `running`).
@@ -160,14 +164,19 @@ export function LivePanel(): JSX.Element {
     setPicking(true)
   }
 
-  const onTrack = async (): Promise<void> => {
-    if (!box) return
+  const onTrack = async (chosen?: BBox | null): Promise<void> => {
+    // 27-11: gọi được từ cú kéo (ô vừa chốt) nên nhận ô qua THAM SỐ — `box` state lúc đó còn cũ
+    // (setState là bất đồng bộ), truyền ô vừa kéo vào là cách duy nhất để không bám ô trước.
+    const bbox = chosen ?? box
+    if (!bbox) return
+    if (startingRef.current) return      // mouseup + mouseleave có thể cùng chốt một cú kéo
+    startingRef.current = true
     setError(null)
     try {
       // `points` rỗng ⇒ gửi `undefined` để payload giống hệt trước đây (không đổi hành vi cũ).
       const next = await startLive(source, {
         mode: 'track',
-        bbox: box,
+        bbox,
         points: points.length ? points : undefined,
       })
       setStatus(next)
@@ -178,6 +187,8 @@ export function LivePanel(): JSX.Element {
       beginPolling()
     } catch (err) {
       setError((err as Error).message)
+    } finally {
+      startingRef.current = false
     }
   }
 
@@ -492,11 +503,15 @@ export function LivePanel(): JSX.Element {
             points={points}
             onChange={setBox}
             onPointsChange={setPoints}
+            // Kéo xong = bám NGAY (27-11). Không còn nút "Bám đối tượng": người dùng chỉ cần một
+            // thao tác. Muốn đặt điểm dương/âm thì click TRƯỚC khi kéo (click không cần ô).
+            onBoxCommitted={(committed) => void onTrack(committed)}
           />
           <div className="row">
-            <button type="button" onClick={() => void onTrack()} disabled={!box}>
-              Bám đối tượng
-            </button>
+            <p className="hint" data-testid="auto-track-hint">
+              Kéo xong ô là bám ngay — không cần bấm nút nào nữa. (Điểm dương/âm: click đặt TRƯỚC
+              khi kéo.)
+            </p>
             {points.length > 0 && (
               <button
                 type="button"
