@@ -482,9 +482,14 @@ class TestBannerNoiDungTheoReId:
     nằm trong `_web.mp4` nộp bài ⇒ người xem được hứa một việc hệ không làm được.
     """
 
-    def test_khong_reid_thi_bao_bam_r(self):
+    def test_khong_reid_thi_noi_viec_he_DANG_CHO(self):
+        """28-11: bản 23-11 bắt banner in "bấm r chọn lại" vì cho rằng không re-ID thì hệ không tự
+        nhận lại được. Đo lại trên `docs/gt/vat_be_vaolai` (`data/clip_be2.mp4`, 441 frame,
+        `--no-reid`, `git_rev be6e12f`): vật vắng 82 bước mask 0 px, vật về bám lại trong 1–2 bước,
+        mIoU 0,8764 ⇒ câu đúng là việc hệ ĐANG CHỜ, không mời người dùng bấm `r`."""
         from src.visualizer import lost_banner_text
-        assert "bấm r" in lost_banner_text(False)
+        assert "chờ vật" in lost_banner_text(False)
+        assert "bấm r" not in lost_banner_text(False)
         assert "TỰ TÌM LẠI" not in lost_banner_text(False)
 
     def test_co_reid_thi_noi_viec_DANG_LAM_khong_hua_ket_qua(self):
@@ -496,7 +501,7 @@ class TestBannerNoiDungTheoReId:
 
     def test_ban_ascii_khi_khong_co_font(self):
         from src.visualizer import lost_banner_text
-        assert lost_banner_text(False, co_font=False) == "MAT DAU - BAM R CHON LAI"
+        assert lost_banner_text(False, co_font=False) == "MAT DAU - CHO VAT VAO LAI"
         assert lost_banner_text(True, co_font=False) == "MAT DAU - DANG TIM LAI"
 
     def test_mac_dinh_visualizer_la_khong_reid(self):
