@@ -460,12 +460,15 @@ def main() -> int:
         "ghi_chu_pham_vi_dau_van_tay": (
             "vân tay KHÔNG gồm: nội dung checkpoint (đổi ruột cùng đường dẫn), `src/tracker_engine.py`, "
             "và đường prompt→mask; CÓ gồm `mtime` của nhãn/CSV/video nên chỉ cần gán thêm một nhãn là "
-            "đổi ⇒ đọc `sinh_luc.jsonl` để biết mask được sinh bằng rev/checkpoint/image_size nào."),
+            "đổi ⇒ vân tay là cổng CHỐNG GHI ĐÈ, KHÔNG phải nguồn truy provenance của mask "
+            "(ticket #54)."),
         "phien_ban_sinh": None,     # điền SAU cổng "không công bố": dòng provenance của lần SINH mask
         "ghi_chu_phien_ban_sinh": (
             "`null` = lần chạy này KHÔNG sinh mask mới (chỉ đọc cache hoặc `--limit`) ⇒ KHÔNG có dòng "
-            "provenance cho mask cũ, và artifact KHÔNG được suy ra nó là rev này; nguồn duy nhất "
-            "là `sinh_luc.jsonl` (một dòng mỗi lần sinh mới)."),
+            "provenance cho mask cũ, và artifact KHÔNG được suy ra nó là rev này. Khác `null` thì "
+            "dòng đó CHỈ nói về `so_mask_moi_sinh` mask VỪA sinh; phần `co_cache` do lần sinh TRƯỚC. "
+            "`sinh_luc.jsonl` chỉ có từ rev `c8ae393`; 1 251 mask sinh ở `127f428` (trước đó) KHÔNG "
+            "có dòng nào ⇒ nguồn gốc của chúng chỉ còn trong log/commit, đừng suy ra từ file."),
         "so_mask_da_xoa": so_da_xoa,
         "da_xoa_cache_cu": so_da_xoa > 0,
         "bo_qua_file": bo_qua["file"],

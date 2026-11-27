@@ -520,3 +520,9 @@ class TestMain:
         # người đọc suy ra là mask sinh ở rev này (review độc lập vòng 5, P2).
         assert "null" in art["ghi_chu_phien_ban_sinh"]
         assert "sinh_luc.jsonl" in art["ghi_chu_phien_ban_sinh"], art["ghi_chu_phien_ban_sinh"]
+        # Artifact từng viết "nguồn duy nhất là sinh_luc.jsonl" trong khi 1 251 mask sinh TRƯỚC khi có
+        # file đó (rev c8ae393) ⇒ câu đó trỏ vào file không tồn tại (review độc lập vòng 6, P2).
+        assert "nguồn duy nhất" not in art["ghi_chu_phien_ban_sinh"], art["ghi_chu_phien_ban_sinh"]
+        assert "co_cache" in art["ghi_chu_phien_ban_sinh"], art["ghi_chu_phien_ban_sinh"]
+        # Ghi chú vân tay KHÔNG được chỉ `sinh_luc.jsonl` như đường truy provenance của mask.
+        assert "sinh_luc.jsonl" not in art["ghi_chu_pham_vi_dau_van_tay"], art["ghi_chu_pham_vi_dau_van_tay"]
