@@ -31,6 +31,7 @@ from src.live_pipeline import (
     InteractiveSummary, QUIT_KEYS, RESET_KEY, _record_from, _HINT_SELECT, _HINT_TRACK,
     CONTINUE_KEY, IdentityWatch, _switch_warning, warn_if_bad_selection, chuan_hoa_phim,
 )
+from src.track_identity import NeoDanhTinh, cos_voi_neo
 from src.video_source import open_video_source
 
 _DISPLAY_SLEEP = 1.0 / 30  # nhịp vẽ ~30 FPS
@@ -136,6 +137,12 @@ class InferenceWorker:
         self._verify_cos = None
         self._cos_truoc_cong = None
         self._cand_n = None
+        # 28-11: NEO ngoại hình dùng CHUNG cho cả đường CÓ re-ID và KHÔNG re-ID. Trước 28-11 phép
+        # chấm `cos` chỉ nằm trong nhánh re-ID ⇒ 0/1 224 dòng CSV của 6 phiên `demoip_1127-*` có
+        # `track_cos`, tức đường demo (`--no-reid`, cấu hình đang dùng) không có tín hiệu nào phân
+        # biệt "vùng còn là vật" với "vùng đã bám sang vật khác" — phiên `demoip_1127-223612` bám
+        # nhầm từ cục TRẮNG sang cục XANH rồi ở lại đó tới hết phiên.
+        self._neo = NeoDanhTinh()
         self._loi_lien_tiep = 0      # số lần `step()`/`process()` ném LIÊN TIẾP (0 = đang khoẻ)
         self._reacquired = False
         self._pending_suspicious = None   # yêu cầu đổi cờ "nghi" từ main thread (None = không có)
@@ -242,6 +249,10 @@ class InferenceWorker:
                     print(f"[LOI] reset engine thất bại: {type(exc).__name__}: {exc}")
                 if self._reid is not None and action != "reanchor":
                     self._reid.reset()
+                if action != "reanchor":
+                    # Vật MỚI ⇒ neo ngoại hình của vật CŨ không được dùng để chấm (cùng lớp lỗi
+                    # "rò số giữa hai lần chọn" đã sửa cho `verify_cos` ngày 23-11).
+                    self._neo.xoa()
                 with self._lock:
                     self._started = False
                     self._bbox = bbox_req if action in ("start", "reanchor") else None
@@ -332,6 +343,18 @@ class InferenceWorker:
                     self._loi_lien_tiep = 0
                 time.sleep(0.1)
                 continue
+            # 2b) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
+            # Đường KHÔNG re-ID trước đây bỏ trắng `track_cos` ⇒ không có số để chốt ngưỡng "bám
+            # nhầm sang vật khác". Fail-open: lỗi đo không được giết phiên (cos = None = "chưa đo").
+            if self._reid is None:
+                try:
+                    mask_do = getattr(result, "mask", None)
+                    cos = cos_voi_neo(self._neo, frame, mask_do)
+                    self._neo.thu(frame, mask_do, getattr(result, "bbox", None))
+                except Exception:                 # noqa: BLE001 — đo đạc không giết phiên
+                    cos = None
+                with self._lock:
+                    self._track_cos = cos
             with self._lock:
                 self._loi_lien_tiep = 0      # có kết quả ⇒ chuỗi lỗi đã đứt
                 self._seq += 1
