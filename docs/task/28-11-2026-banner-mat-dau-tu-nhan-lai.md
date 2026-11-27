@@ -57,10 +57,18 @@
   nên 0/1 224 dòng CSV của 6 phiên có `track_cos`.
 
 ## 📌 Việc cần làm tiếp (Next steps)
-- [ ] Bật đo `cos` ngoại hình ở đường `--no-reid` (log-only) để có số chốt ngưỡng, thay vì đoán.
-- [ ] Quay 1 phiên 30 s đúng kịch bản (vật ra khung → mặt vào chỗ vật → đưa vật về) để lấy phân bố
-      `cos` của ca bám mặt vs ca đúng.
+- [x] Bật đo `cos` ngoại hình ở đường `--no-reid` (log-only) — commit `5748f30` trên nhánh
+      `fix/sua-nho-28-11`: `InferenceWorker` sở hữu `NeoDanhTinh` dùng chung hai đường, nhánh không
+      re-ID chấm `cos_voi_neo` mỗi bước, xoá neo khi chọn vật mới. Không đổi mask/ô/hành vi.
+      Test: `tests/test_smooth_display.py` + `tests/test_drift_samples.py` 98 ✓ (full suite chạy quá
+      5 phút chưa xong nên KHÔNG kết luận gì về toàn bộ).
+- [ ] Quay 1 phiên 30 s đúng kịch bản (bám cục trắng → đổi sang cục xanh; rồi một lần cho mặt vào
+      chỗ vật) để lấy phân bố `cos` của ca bám nhầm vs ca đúng.
 - [ ] Chỉ khi có phân bố đó mới thêm cổng ngoại hình; không thêm cổng hình học (đã đo là không tách được).
+- [ ] **Cổng `score` (đo 28-11, phiên `223612`): CHƯA bật.** Bắt đúng ca trắng→xanh (ẩn 31/386 bước =
+      8,0 %, bắt đầu bước 351 — đúng chỗ `score` âm liên tục) và 0 % ở `215448`/`220109`, nhưng nó
+      **không tăng tỷ lệ bám đúng** (không đụng bộ nhớ model): trên `clip_be2` chỉ ẩn 2/441 bước ⇒
+      mIoU vẫn 0,8764. Chỉ bật khi mục tiêu là "không chiếu cảnh bám nhầm", không phải "bám đúng hơn".
 
 ## 📚 Tài liệu tham khảo
 - `docs/gt/vat_be_vaolai/` (11 frame GT người tô), `data/clip_be2.mp4`.
