@@ -264,11 +264,23 @@ async function waitJobState(page, wanted, timeout = 240000) {
   // BẮT BUỘC: page.mouse dùng toạ độ VIEWPORT — card live nằm dưới màn hình thì phải cuộn tới,
   // nếu không chuột rơi ra ngoài canvas và không có sự kiện nào được bắn (bug gặp 08-11).
   await liveCard.locator('canvas').scrollIntoViewIfNeeded()
-  const liveCanvas = await liveCard.locator('canvas').boundingBox()
-  await page.mouse.move(liveCanvas.x + liveCanvas.width * 0.2, liveCanvas.y + liveCanvas.height * 0.3)
-  await page.mouse.down()
-  await page.mouse.move(liveCanvas.x + liveCanvas.width * 0.5, liveCanvas.y + liveCanvas.height * 0.7, { steps: 5 })
-  await page.mouse.up()
+
+  // 27-11: KÉO XONG Ô là UI tự gọi `/api/live/start` (đã bỏ nút "Bám đối tượng"). Chặn route TRƯỚC
+  // mọi thao tác chuột để (a) bắt được payload thật mà UI gửi, (b) chứng minh click/rung chuột KHÔNG
+  // kích hoạt bám — nếu không, một cú click lạc khởi động lại phiên mà E2E vẫn xanh.
+  const startGoi = []
+  await page.route('**/api/live/start', async (route) => {
+    startGoi.push(JSON.parse(route.request().postData() || '{}'))
+    await route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ state: 'running', source: 'stub', frames: 0, measured_fps: 0,
+                             device: 'cuda', message: 'stub' }) })
+  })
+  check('nút "Bám đối tượng" đã bị bỏ (kéo xong ô là bám ngay)',
+    await liveCard.getByRole('button', { name: 'Bám đối tượng' }).count() === 0,
+    `số nút = ${await liveCard.getByRole('button', { name: 'Bám đối tượng' }).count()}`)
+  check('có gợi ý "kéo xong là bám ngay" thay cho nút',
+    await liveCard.getByTestId('auto-track-hint').count() === 1,
+    `số khối hint = ${await liveCard.getByTestId('auto-track-hint').count()}`)
 
   // 9c. ĐIỂM PROMPT dương/âm (khôi phục 22-11): ca vật be trơn bám sang cửa/tường be cùng tông
   //     KHÔNG chữa được bằng ngưỡng cos hay đổi model (AGENTS §6) — phải cho người dùng chỉ vùng SAI.
@@ -298,8 +310,10 @@ async function waitJobState(page, wanted, timeout = 240000) {
   await page.mouse.up()
   await page.waitForTimeout(150)
   const boxSauRung = (await liveCard.getByTestId('bbox-hint').innerText()).replace(/\s+/g, ' ')
-  check('nhấn-nhả rung 2 px KHÔNG làm đổi/xoá ô đang chọn (P0)', boxSauRung === boxTruoc,
-    `trước="${boxTruoc}" sau="${boxSauRung}"`)
+  // 27-11: kiểm thêm `startGoi` — cú rung không được tạo ô, nên cũng KHÔNG được kích hoạt bám.
+  check('nhấn-nhả rung 2 px KHÔNG tạo ô và KHÔNG kích hoạt bám (P0)',
+    boxSauRung === boxTruoc && startGoi.length === 0,
+    `trước="${boxTruoc}" sau="${boxSauRung}" · số lần gọi /live/start = ${startGoi.length}`)
   // Cú "rung 2 px" là một CLICK hợp lệ ⇒ nó ĐÃ thêm 1 điểm dương (đúng ngữ nghĩa). Dọn lại để các
   // phép đếm bên dưới tất định — nếu không, test sẽ đỏ vì lý do của chính test, không phải của code.
   if ((await liveCard.getByTestId('undo-point').count()) === 1) {
@@ -347,15 +361,17 @@ async function waitJobState(page, wanted, timeout = 240000) {
   check('đặt lại được điểm dương sau khi xoá (1 dương + 1 âm)',
     /1 điểm dương/.test(sauDatLai) && /1 điểm âm/.test(sauDatLai), sauDatLai)
 
-  let trackPayload = null
-  await page.route('**/api/live/start', async (route) => {
-    trackPayload = JSON.parse(route.request().postData() || '{}')
-    await route.fulfill({ status: 200, contentType: 'application/json',
-      body: JSON.stringify({ state: 'running', source: 'stub', frames: 0, measured_fps: 0,
-                             device: 'cuda', message: 'stub' }) })
-  })
-  await liveCard.getByRole('button', { name: 'Bám đối tượng' }).click()
-  await page.waitForTimeout(300)
+  // KÉO Ô là thao tác DUY NHẤT khởi động bám (27-11: không còn nút "Bám đối tượng"). Điểm dương/âm
+  // đã đặt TRƯỚC (click không cần ô) nên payload dưới đây phải có cả `bbox` và `points`.
+  const liveCanvas = await liveCard.locator('canvas').boundingBox()
+  await page.mouse.move(liveCanvas.x + liveCanvas.width * 0.2, liveCanvas.y + liveCanvas.height * 0.3)
+  await page.mouse.down()
+  await page.mouse.move(liveCanvas.x + liveCanvas.width * 0.5, liveCanvas.y + liveCanvas.height * 0.7, { steps: 5 })
+  await page.mouse.up()
+  await page.waitForTimeout(400)
+  check('kéo xong ô gọi /live/start ĐÚNG MỘT lần (mouseup + mouseleave không được gọi 2 lần)',
+    startGoi.length === 1, `số lần gọi = ${startGoi.length}`)
+  const trackPayload = startGoi.length ? startGoi[startGoi.length - 1] : null
 
   // Thiết bị phải đi hết chuỗi status.json → LiveTelemetry → schema → api.ts → HUD (ticket 21).
   // Chặn CẢ /api/live/status: sau khi bắt đầu bám, component poll mỗi 1 s và ghi đè status bằng
@@ -567,7 +583,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
     soGoiYDiemTrenTrangJob <= 1,
     `số khối points-hint trên cả trang = ${soGoiYDiemTrenTrangJob} (chỉ khối của LIVE là đúng)`)
 
-  check('UI gửi mode=track kèm bbox khi bấm "Bám đối tượng"',
+  check('kéo xong ô ⇒ UI TỰ gửi mode=track kèm bbox (không cần bấm nút)',
     Boolean(trackPayload && trackPayload.mode === 'track' && trackPayload.bbox),
     JSON.stringify(trackPayload))
   if (trackPayload && Array.isArray(trackPayload.points) && trackPayload.bbox) {

@@ -100,7 +100,14 @@ def ve_o_net_dut(img, x1, y1, x2, y2, color=_COLOR_NGHI, do_day=_LINE_THICKNESS,
 # biến file demo thành slideshow. Vượt trần thì REBASE đồng hồ theo số frame đã ghi.
 _MAX_LAP_FRAMES = 60
 
-_LOST_KHONG_REID = "MẤT DẤU — bấm r chọn lại"
+# 28-11: KHÔNG còn "bấm r chọn lại". Đo lại trên clip "vật rời khung rồi vào lại" có GT người tô
+# (`data/clip_be2.mp4` + `docs/gt/vat_be_vaolai`, `git_rev be6e12f`, `--no-reid`, 441 frame):
+# vật vắng ⇒ mask **0 px suốt 82 bước** (score âm −1,5 → −4,2, không bịa), vật về ⇒ bám lại trong
+# **1–2 bước** (bước 336: 11 648 px → 337: 47 034 px), mIoU **0,8764** (n=7), f344 = 0,8051 ngay
+# frame GT đầu tiên sau khi về. Tức lan truyền liên tục TỰ nhận lại được, không cần ai bấm `r` —
+# câu cũ mời người vận hành can thiệp đúng lúc hệ đang chờ và sẽ tự bám lại.
+# Artifact: `.scratch/be2_kiem28_{metrics.csv,run_info.json}`, `.scratch/be2_kiem28_masks/`.
+_LOST_KHONG_REID = "MẤT DẤU — chờ vật vào lại khung"
 # "ĐANG TÌM LẠI" chứ không "TỰ TÌM LẠI": đó là việc hệ ĐANG LÀM, không phải lời hứa về KẾT QUẢ.
 # Vì sao (P2 review 23-11): `--reid --reid-cue face` khi đang bám VẬT ⇒ kho mẫu rỗng ⇒
 # `best_match` luôn -1 ⇒ KHÔNG BAO GIỜ nhận lại (đo: 201 frame, 180 mất dấu, reid_score -1
@@ -113,13 +120,18 @@ def lost_banner_text(tu_tim_lai, co_font=True):
 
     Vì sao phải phụ thuộc re-ID: đo phiên `demoip_1123-144505` (re-ID TẮT, `git_rev 42efc56`)
     banner in "MẤT DẤU — TỰ TÌM LẠI" trong khi hệ **không có re-ID** ⇒ người xem (và video nộp bài)
-    được hứa một việc hệ không làm được. Không re-ID thì chỉ nói việc người dùng phải làm: bấm `r`.
+    được hứa một việc hệ không làm được.
+
+    Bản 23-11 kết luận quá tay: "không có re-ID thì chỉ nói việc người dùng phải làm: bấm `r`".
+    Đo 28-11 cho thấy lan truyền liên tục (SAM 2) **tự** trả mask rỗng khi vật vắng rồi **tự** bám
+    lại khi vật về (mIoU 0,8764; xem comment của `_LOST_KHONG_REID`) ⇒ câu đúng là việc hệ ĐANG
+    CHỜ, không phải việc người dùng phải bấm. `r` vẫn dùng được, nhưng không phải đường duy nhất.
 
     `co_font=False` → bản ASCII (cv2.putText/Hershey không vẽ được dấu tiếng Việt).
     """
     if tu_tim_lai:
         return _LOST_CO_REID if co_font else "MAT DAU - DANG TIM LAI"
-    return _LOST_KHONG_REID if co_font else "MAT DAU - BAM R CHON LAI"
+    return _LOST_KHONG_REID if co_font else "MAT DAU - CHO VAT VAO LAI"
 
 
 class Visualizer:
@@ -281,7 +293,11 @@ class Visualizer:
         from src.live_tracking import _BAM_NO_EVIDENCE_FRAMES
 
         # 21-11 → 23-11: NGHI ĐỔI ĐỐI TƯỢNG (cổng nhảy, có NHỚ) **KHÔNG còn ẩn y như mất dấu** —
-        # từ ticket #45 nó vẽ ô NÉT ĐỨT + nhãn "NGHI" (`ve_o_net_dut`, xem `dang_nghi` bên dưới).
+        # từ ticket #45 nó vẽ ô NÉT ĐỨT (`ve_o_net_dut`, xem `dang_nghi` bên dưới).
+        # 27-11: bỏ HẲN chữ "NGHI" (nhãn trên ô và banner `NGHI DOI TUONG — r: … | c: …`) theo yêu
+        # cầu của người demo: phiên `demoip_1127-180352` cổng này KHÔNG bật lần nào, còn chữ thì hiện
+        # như một lời thú nhận không kèm hành động nào người xem làm được. Trạng thái vẫn còn nhìn
+        # thấy (ô nét đứt vàng), phím `c`/`r` vẫn chạy — chỉ bỏ chữ.
         # Comment cũ ("ẩn y như mất dấu") chỉ đúng cho bản 21-11; giữ phần LÝ DO bên dưới vì vẫn đúng:
         # đo trên phiên
         # `demoip_1121-121732`, sau cú nhảy ở f178 hệ bám sang cửa/tường be CÙNG TÔNG và vẽ mask sai
@@ -324,9 +340,8 @@ class Visualizer:
         elif not dang_mat_dau and not dang_nghi and x2 > x1 and y2 > y1:
             cv2.rectangle(img, (x1, y1), (x2, y2), _COLOR_BOX, _LINE_THICKNESS)
         elif dang_nghi and x2 > x1 and y2 > y1:
+            # 27-11: KHÔNG dán nhãn lên ô nữa — chữ "NGHI" đã bỏ khỏi HUD (xem mục 4).
             ve_o_net_dut(img, x1, y1, x2, y2)
-            if co_cho_nhan:
-                self._put_text(img, "NGHI", (x1, y1 - 6))
 
         # 3) quỹ đạo — CHỈ vẽ (việc thêm điểm nằm ở consume(), mỗi lần suy luận 1 lần).
         #    `chua_xac_minh` cũng KHÔNG vẽ: quỹ đạo là "dấu vết của vật ĐANG được quan sát".
@@ -345,12 +360,10 @@ class Visualizer:
                            (8, 80))
         if self.consecutive_lost > 0 and not switch_warning:
             # 24-11: khi đang NGHI thì KHÔNG in chồng banner "MẤT DẤU" (phiên `demoip_1124-125109`
-            # t≈47 s có 2 banner cùng lúc, hai câu nói hai chuyện) — "NGHI" đã là câu cần đọc.
+            # t≈47 s có 2 banner cùng lúc, hai câu nói hai chuyện). Từ 27-11 trạng thái nghi không
+            # còn chữ nào, nên càng không được để banner "MẤT DẤU" nói sai sự thật.
             self._draw_lost_banner(img, self.reid_enabled)
-        if switch_warning:
-            # Không còn vẽ ô/mask (xem mục 0) ⇒ câu này phải nói ĐÚNG việc người dùng cần làm.
-            self._put_text(img, "NGHI DOI TUONG — r: chon lai | c: van dung, tiep tuc", (8, 104))
-        elif dang_chua_xac_minh:
+        if dang_chua_xac_minh:
             self._put_text(img, "CHUA XAC MINH — c: van dung, tin cay | r: chon lai", (8, 104))
         if reid_state == "reacquiring":
             # Hiện cả ngưỡng để người xem (thầy) hiểu đây là quyết định có ngưỡng, không phải bám bừa:

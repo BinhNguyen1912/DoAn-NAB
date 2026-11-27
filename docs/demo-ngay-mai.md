@@ -36,11 +36,17 @@
 - **Đưa vật ra khỏi khung hẳn** 2–3 giây → HUD hiện `MẤT DẤU — bấm r chọn lại`, **không vẽ mask nào**
   (13/13 frame mất dấu có mask = 0 px — đo phiên `demoip_1123-144505`). Nói: *"Hệ không vẽ bừa khi
   không thấy vật; em đo trên phiên thật: 0 pixel mask ở mọi frame mất dấu."*
+
+  > ⚠️ **Đính chính 27-11: câu trên là VÒNG TRÒN** — "mất dấu" được định nghĩa **bằng** mask rỗng
+  > (`src/live_pipeline.py:158`), và `lost_score_threshold` (score ≤ 0 ⇒ bỏ mask) chỉ chạy khi bật
+  > re-ID. Đo trên `demoip_1127-180352`: **34 bước mask vẫn VẼ trên đầu người** dù `score` âm
+  > (−0,56…−1,73). Đừng nói *"hệ không tô bừa"*; nói *"khi không có mask thì HUD không vẽ gì, còn khi
+  > bám sai thì em bấm `r` chọn lại"*.
 - Đưa vật vào lại **chỗ khác** → memory của SAM 2 tự bám lại **ngay frame đầu** (đo: 83 660 px ở
   frame đầu tiên vật xuất hiện lại).
-- Nếu ô **nhảy vô lý** (bám sang tường/cửa cùng tông) → HUD hiện **ô NÉT ĐỨT vàng + nhãn `NGHI`** và
-  banner `NGHI DOI TUONG — r: chon lai | c: van dung`. Nói: *"Hệ tự phát hiện nghi ngờ nên KHÔNG tô
-  mask, chỉ vẽ ô nét đứt; em bấm `c` nếu vẫn đúng, `r` nếu phải chọn lại."* (Bấm `c` để cổng tự xoá.)
+- Nếu ô **nhảy vô lý** (bám sang tường/cửa cùng tông) → HUD chỉ hiện **ô NÉT ĐỨT vàng** (từ 27-11
+  đã bỏ nhãn `NGHI` và banner `NGHI DOI TUONG`). Nói: *"Hệ tự phát hiện nghi ngờ nên KHÔNG tô mask,
+  chỉ vẽ ô nét đứt; em bấm `c` nếu vẫn đúng, `r` nếu phải chọn lại."* (Bấm `c` để cổng tự xoá.)
 - **Chưa có** cơ chế tự nhận lại đáng tin: đo trên 2 clip GT, re-ID cho 0,4236/0,8577 so với 0,7794/0,8754
   của lan truyền liên tục ⇒ **đừng nói câu "tự nhận lại"**.
 

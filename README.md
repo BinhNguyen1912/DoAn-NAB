@@ -323,7 +323,8 @@ curl -X POST localhost:8000/api/live/stop
 ```
 
 Trên giao diện: mục **4. Phát trực tiếp** → nhập nguồn → *Bật phát* → *Chọn đối tượng để bám* →
-kéo chuột → *Bám đối tượng*.
+kéo chuột quanh vật (**kéo xong là bám ngay** — không cần bấm thêm nút; muốn đặt điểm dương/âm thì
+click trước khi kéo).
 
 **Số đo trên máy này** (`data/binh1.mp4` 1280×720, `image_size=192`, 30 s/phiên):
 

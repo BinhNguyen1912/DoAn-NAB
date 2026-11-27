@@ -46,6 +46,14 @@ interface Props {
    */
   points?: PromptPoint[]
   onPointsChange?: (points: PromptPoint[]) => void
+  /**
+   * Ô vừa được CHỐT bằng một cú kéo (không phải bằng click điểm) — dùng để bắt đầu bám NGAY, không
+   * cần nút "Bám đối tượng" thứ hai (yêu cầu 27-11: kéo xong là chạy realtime).
+   *
+   * Chỉ gọi khi `isUsableBox` đúng và chỉ MỘT lần cho mỗi cú kéo: `finish` được gọi từ cả
+   * `onMouseUp` và `onMouseLeave`, nên nó đã tự chặn bằng `startRef.current = null`.
+   */
+  onBoxCommitted?: (box: BBox) => void
 }
 
 export function SelectionCanvas({
@@ -54,6 +62,7 @@ export function SelectionCanvas({
   onChange,
   points = [],
   onPointsChange,
+  onBoxCommitted,
 }: Props): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
@@ -189,7 +198,10 @@ export function SelectionCanvas({
     // mà `MIN_BOX_SIDE` là px ảnh trong khi ngưỡng click là CSS px ⇒ trên khung nhỏ hiển thị rộng có
     // một khoảng kéo (≈6,6–26,5 CSS px) làm MẤT ô (review vòng 2, P3). Muốn bỏ chọn thì đã có nút "Huỷ".
     const box = boxFromPoints(start, end)
-    if (isUsableBox(box)) onChange(box)
+    if (isUsableBox(box)) {
+      onChange(box)
+      onBoxCommitted?.(box)
+    }
   }
 
   return (

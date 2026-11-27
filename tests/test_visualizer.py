@@ -283,10 +283,15 @@ class TestAnQuyDao:
 class TestCanhBaoDoiDoiTuong:
     """Cảnh báo khi nghi bám sang đối tượng khác (chọn mặt A, A trốn → nhảy sang B)."""
 
-    def test_co_canh_bao_thi_ve_chu(self):
+    def test_co_canh_bao_thi_khong_ve_chu(self):
+        """27-11: trạng thái NGHI **không còn chữ** trên HUD (banner `NGHI DOI TUONG` đã bỏ).
+
+        Dải `96:112` là chỗ banner cũ vẽ (y=104). Ô nét đứt vẫn được vẽ nhưng nằm ở `bbox` của kết
+        quả — `_result()` mặc định `(200,200,220,220)` nên không rơi vào dải đang soi.
+        """
         frame = np.zeros((240, 320, 3), np.uint8)
         img = Visualizer().update(frame, _result(), switch_warning=True)
-        assert not np.array_equal(img[96:112, :260], frame[96:112, :260])
+        assert np.array_equal(img[96:112, :260], frame[96:112, :260])
 
     def test_khong_canh_bao_thi_khong_ve(self):
         frame = np.zeros((240, 320, 3), np.uint8)
@@ -477,9 +482,14 @@ class TestBannerNoiDungTheoReId:
     nằm trong `_web.mp4` nộp bài ⇒ người xem được hứa một việc hệ không làm được.
     """
 
-    def test_khong_reid_thi_bao_bam_r(self):
+    def test_khong_reid_thi_noi_viec_he_DANG_CHO(self):
+        """28-11: bản 23-11 bắt banner in "bấm r chọn lại" vì cho rằng không re-ID thì hệ không tự
+        nhận lại được. Đo lại trên `docs/gt/vat_be_vaolai` (`data/clip_be2.mp4`, 441 frame,
+        `--no-reid`, `git_rev be6e12f`): vật vắng 82 bước mask 0 px, vật về bám lại trong 1–2 bước,
+        mIoU 0,8764 ⇒ câu đúng là việc hệ ĐANG CHỜ, không mời người dùng bấm `r`."""
         from src.visualizer import lost_banner_text
-        assert "bấm r" in lost_banner_text(False)
+        assert "chờ vật" in lost_banner_text(False)
+        assert "bấm r" not in lost_banner_text(False)
         assert "TỰ TÌM LẠI" not in lost_banner_text(False)
 
     def test_co_reid_thi_noi_viec_DANG_LAM_khong_hua_ket_qua(self):
@@ -491,7 +501,7 @@ class TestBannerNoiDungTheoReId:
 
     def test_ban_ascii_khi_khong_co_font(self):
         from src.visualizer import lost_banner_text
-        assert lost_banner_text(False, co_font=False) == "MAT DAU - BAM R CHON LAI"
+        assert lost_banner_text(False, co_font=False) == "MAT DAU - CHO VAT VAO LAI"
         assert lost_banner_text(True, co_font=False) == "MAT DAU - DANG TIM LAI"
 
     def test_mac_dinh_visualizer_la_khong_reid(self):
@@ -613,21 +623,49 @@ class TestNghiDoiTuongVeONetDut:
 
         Luật: đỉnh ô nằm trong dải HUD ⇒ BỎ nhãn ngắn (banner đã nói cùng câu), KHÔNG dán xuống
         trong ô. Kiểm bằng spy để không phụ thuộc điểm ảnh (banner vẫn được phép đè lên viền ô).
+
+        27-11: ca này chuyển sang `chua_xac_minh=True` vì trạng thái NGHI không còn nhãn/banner nữa
+        (`test_khong_con_chu_NGHI_tren_hud`).
         """
         viz = Visualizer()
         goi = []
         viz._put_text = lambda img, text, org: goi.append((text, org))   # spy
         frame = _frame()
-        viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 180)), switch_warning=True)
-        assert not [t for t, _ in goi if t in ("NGHI", "CHUA XAC MINH")], \
+        viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 180)), chua_xac_minh=True)
+        assert not [t for t, _ in goi if t == "CHUA XAC MINH"], \
             f"nhãn ngắn vẫn được dán khi đỉnh ô nằm trong dải HUD: {goi}"
-        assert any(t.startswith("NGHI DOI TUONG") for t, _ in goi), "banner dài phải có"
+        assert any(t.startswith("CHUA XAC MINH") for t, _ in goi), "banner dài phải có"
 
         # Khung cao, đỉnh ô dưới dải HUD ⇒ nhãn PHẢI có (mất nó là mất thông tin ngay tại vật).
         goi.clear()
         frame2 = np.full((480, 640, 3), 40, dtype=np.uint8)
+        viz.render(frame2, _result(frame_idx=0, bbox=(100, 300, 200, 420)), chua_xac_minh=True)
+        assert [t for t, _ in goi if t == "CHUA XAC MINH"], \
+            f"thiếu nhãn 'CHUA XAC MINH' khi có chỗ dán: {goi}"
+
+    def test_khong_con_chu_NGHI_tren_hud(self):
+        """27-11: bỏ HẲN chữ "NGHI" khỏi HUD đường CLI (nhãn trên ô + banner).
+
+        Lý do đo được (phiên `demoip_1127-180352`): cổng nghi KHÔNG bật lần nào (`nghi_doi_tuong`
+        0/490) trong khi ô+mask bám vào đầu người 34 bước ⇒ chữ "NGHI" là lời thú nhận không kèm
+        hành động nào người xem làm được. Trạng thái vẫn nhìn thấy được: ô NÉT ĐỨT còn, phím `c`/`r`
+        vẫn chạy.
+        """
+        viz = Visualizer()
+        goi = []
+        viz._put_text = lambda img, text, org: goi.append((text, org))   # spy
+        frame = _frame()
+        # đỉnh ô trong dải HUD (nhãn cũ bị bỏ vì chỗ) và đỉnh ô có chỗ dán (nhãn cũ được vẽ)
+        viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 180)), switch_warning=True)
+        frame2 = np.full((480, 640, 3), 40, dtype=np.uint8)
         viz.render(frame2, _result(frame_idx=0, bbox=(100, 300, 200, 420)), switch_warning=True)
-        assert [t for t, _ in goi if t == "NGHI"], f"thiếu nhãn 'NGHI' khi có chỗ dán: {goi}"
+        assert not [t for t, _ in goi if "NGHI" in t], f"còn chữ NGHI trên HUD: {goi}"
+
+        # Bỏ chữ KHÔNG được bỏ luôn ô nét đứt — nếu không thì người xem không biết đang nghi.
+        img = Visualizer().render(frame2, _result(frame_idx=0, bbox=(100, 300, 200, 420)),
+                                  switch_warning=True)
+        vien = img[300, 100:200]
+        assert (vien[:, 1] > 180).any(), "mất luôn ô nét đứt khi bỏ chữ NGHI"
 
     def test_mat_dau_that_thi_khong_ve_gi(self):
         """Mất dấu thật (mask rỗng) KHÁC nghi: không có gì để vẽ ⇒ giữ nguyên như cũ."""
