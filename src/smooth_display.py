@@ -126,6 +126,10 @@ class InferenceWorker:
         self._cong_mat = cong_mat
         self._bam_mat = False           # bước gần nhất: vùng bám LÀ mặt (⇒ tầng vẽ không chiếu)
         self._cho_phep_bam_mat = False  # ô CHỌN phủ mặt ⇒ người dùng muốn bám mặt, cổng thôi áp
+        # Chỉ `start` (vật MỚI) mới được chấm lại ô chọn; `reanchor` ("vẫn đúng") giữ nguyên phán
+        # quyết, nếu không `chon()` thấy mặt trong ô đang bám ⇒ cổng TỰ TẮT đúng lúc người dùng
+        # xác nhận (review độc lập 28-11).
+        self._can_chon_cong = True
         self._frozen_poll = float(frozen_poll_interval)  # nhịp vòng khi đóng băng (xem _loop)
         self._lock = threading.Lock()
         self._stamped = None
@@ -268,10 +272,12 @@ class InferenceWorker:
                 if self._cong_mat is not None:
                     # Chọn vật mới ⇒ quên phán quyết cũ. KHÔNG reset khi `reanchor` ("vẫn đúng"):
                     # người dùng vừa xác nhận vùng hiện tại, xoá cổng là mở lại đúng cái vừa chặn.
+                    self._can_chon_cong = action != "reanchor"
                     if action != "reanchor":
                         self._cong_mat.reset()
                         self._cho_phep_bam_mat = False
-                    self._bam_mat = False
+                    with self._lock:
+                        self._bam_mat = False
                 with self._lock:
                     self._started = False
                     self._bbox = bbox_req if action in ("start", "reanchor") else None
@@ -317,10 +323,11 @@ class InferenceWorker:
                     else:
                         result = self._engine.start(frame, bbox)
                     warn_if_bad_selection(result)
-                    if self._cong_mat is not None:
+                    if self._cong_mat is not None and self._can_chon_cong:
                         # Ô CHỌN phủ mặt ⇒ người dùng muốn bám MẶT: cổng phải im (`chon()` ghi nhớ).
                         self._cho_phep_bam_mat = bool(self._cong_mat.chon(frame, bbox))
-                        self._bam_mat = False
+                        with self._lock:
+                            self._bam_mat = False
                     with self._lock:
                         self._started = True
                 elif self._reid is not None:
@@ -375,6 +382,11 @@ class InferenceWorker:
                 mask_buoc = getattr(result, "mask", None)
                 if mask_buoc is not None and bool(mask_buoc.any()):
                     bam_mat = bool(self._cong_mat.kiem(frame, getattr(result, "bbox", None)))
+                else:
+                    # Bước KHÔNG có mask thì không có gì để chiếu, nhưng vẫn phải zero-hoá nhịp của
+                    # cổng: để nguyên bộ đếm thì dãy `dat, ∅∅∅, dat` được tính là "2 bước LIÊN TIẾP"
+                    # và ẩn ngay ở bước `dat` thứ hai (review độc lập 28-11). `kiem(None)` zero-hoá.
+                    bam_mat = bool(self._cong_mat.kiem(frame, None))
                 with self._lock:
                     self._bam_mat = bam_mat
             # 2c) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
@@ -570,16 +582,19 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 # = đã hết nghi (nhận lại được / người dùng bấm `r`/`c`) ⇒ được học mẫu lại.
                 if watch.nghi != last_nghi:
                     _bao_nghi(watch.nghi)
+                bam_buoc = worker.bam_mat()
                 if visualizer is not None:
                     visualizer.consume(stamped.result)
                     # 24-11: quỹ đạo KHÔNG được nối qua cú nhảy. `consume()` gắn điểm vô điều kiện,
                     # nên trong lúc `nghi` phải xóa mỗi bước (khi chuyển sang `chua_xac_minh` thì
                     # đường mới bắt đầu từ vùng mới — không có đoạn thẳng xuyên khung).
-                    if watch.nghi:
+                    # 28-11: cổng MẶT ẩn cả quỹ đạo ⇒ cũng phải cắt, nếu không đoạn nối vẽ xuyên qua
+                    # vùng mặt ngay ở bước cổng mở lại (review độc lập 28-11).
+                    if watch.nghi or bam_buoc:
                         visualizer.clear_trajectory()
                     if watch.chua_xac_minh:
                         summary.chua_xac_minh_n += 1
-                    if worker.bam_mat():
+                    if bam_buoc:
                         # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
                         summary.bam_mat_n += 1
                 if metrics is not None:
@@ -591,7 +606,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              verify_cos=worker.verify_cos(),
                                              cos_truoc_cong=worker.cos_truoc_cong(),
                                              cand_n=worker.cand_n(),
-                                             bam_mat=True if worker.bam_mat() else None))
+                                             bam_mat=True if bam_buoc else None))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:

@@ -114,12 +114,17 @@ _LOST_KHONG_REID = "MẤT DẤU — chờ vật vào lại khung"
 # suốt phiên). Câu "tự tìm lại" trong ca đó là hứa suông.
 _LOST_CO_REID = "MẤT DẤU — ĐANG TÌM LẠI"
 
-# 28-11-2026: vùng đang bám LÀ KHUÔN MẶT trong khi ô CHỌN không phải mặt (`face_guard.CongMat`).
+# 28-11-2026: vùng đang bám TRÙNG KHUÔN MẶT trong khi ô CHỌN không phải mặt (`face_guard.CongMat`).
 # Vì sao phải nói ra thay vì chỉ ẩn: người dùng focus VẬT, thấy màn hình trống mà không biết hệ
 # đang làm gì thì sẽ tưởng hệ hỏng. Câu này nói đúng sự việc đã đo (phiên `demoip_1127-220109`:
 # bám mặt từ bước 219 tới hết phiên) và KHÔNG hứa gì thêm — không "tự tìm lại", không "bấm r".
-_BAM_MAT = "KHÔNG PHẢI VẬT — VÙNG ĐANG BÁM LÀ KHUÔN MẶT"
-_BAM_MAT_ASCII = "KHONG PHAI VAT - VUNG BAM LA KHUON MAT"
+# "TRÙNG" chứ không "LÀ": cổng đo được FP 0,4–0,7 % (ca bám chai dầu chỉ chạm cằm) ⇒ câu khẳng
+# định tuyệt đối là hứa hơn dữ liệu.
+_BAM_MAT = "KHÔNG PHẢI VẬT — VÙNG ĐANG BÁM TRÙNG KHUÔN MẶT"
+# "TRUNG" chứ không "LA": cổng đo được FP 0,4–0,7 % (ca bám chai dầu chỉ chạm cằm, 28-11) ⇒ câu
+# khẳng định tuyệt đối là hứa hơn dữ liệu. Người xem vẫn hiểu đúng việc: hệ không vẽ vì vùng bám
+# trùng khuôn mặt.
+_BAM_MAT_ASCII = "KHONG PHAI VAT - VUNG BAM TRUNG KHUON MAT"
 
 
 def lost_banner_text(tu_tim_lai, co_font=True):
@@ -360,8 +365,11 @@ class Visualizer:
                 self._put_text(img, "CHUA XAC MINH", (x1, y1 - 6))
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             cv2.rectangle(img, (x1, y1), (x2, y2), _COLOR_BOX, _LINE_THICKNESS)
-        elif dang_nghi and x2 > x1 and y2 > y1:
+        elif dang_nghi and not dang_bam_mat and x2 > x1 and y2 > y1:
             # 27-11: KHÔNG dán nhãn lên ô nữa — chữ "NGHI" đã bỏ khỏi HUD (xem mục 4).
+            # 28-11: cổng MẶT có thể NHẢY latch (`dang_nghi`) trong khi mask vẫn còn ⇒ thiếu
+            # `not dang_bam_mat` thì ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp đồng "bam_mat ⇒ không vẽ ô"
+            # (review độc lập 28-11).
             ve_o_net_dut(img, x1, y1, x2, y2)
 
         # 3) quỹ đạo — CHỈ vẽ (việc thêm điểm nằm ở consume(), mỗi lần suy luận 1 lần).

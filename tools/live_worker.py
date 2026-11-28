@@ -158,12 +158,13 @@ def main() -> int:
                         help="chỉ chạy detector mỗi N frame đang chờ (mặc định 5)")
     parser.add_argument("--auto-detect-conf", type=float, default=0.30,
                         help="ngưỡng conf của detector (mặc định 0.30; đo 22-11: 0.25 bắt nhầm)")
-    # CỔNG MẶT (28-11, `src/face_guard.CongMat`): BẬT mặc định trên đường web (worker do API dựng
-    # bằng danh sách cờ cố định ⇒ người dùng web không có kênh bật). Cờ này chỉ để TẮT khi cần tái
-    # lập hành vi trước 28-11 hoặc khi cổng báo oan trên một cảnh cụ thể.
-    parser.add_argument("--no-cong-mat", dest="cong_mat", action="store_false",
-                        help="TẮT cổng MẶT: vùng bám là khuôn mặt người vẫn được vẽ mask/ô như cũ "
-                             "(mặc định BẬT — chỉ đổi CÁCH VẼ, không đổi mask/số liệu)")
+    # CỔNG MẶT (28-11, `src/face_guard.CongMat`): vùng đang bám TRÙNG KHUÔN MẶT mà ô CHỌN không phải
+    # mặt ⇒ không vẽ mask/ô/quỹ đạo. MẶC ĐỊNH TẮT: đường web BẬT tường minh (`--cong-mat`, do
+    # `src/api/adapters/worker_source.py` truyền), còn script đo spawn worker trực tiếp thì KHÔNG —
+    # nếu bật ngầm, mọi artifact mới lệch khỏi bảng cũ mà không ai khai (review độc lập 28-11, P2).
+    parser.add_argument("--cong-mat", dest="cong_mat", action="store_true",
+                        help="BẬT cổng MẶT: vùng bám trùng khuôn mặt người (dù ô chọn không phải "
+                             "mặt) thì KHÔNG vẽ mask/ô/quỹ đạo (mặc định TẮT — đường web tự bật)")
     args = parser.parse_args()
 
     # Validate ở cửa vào: trước đây CLI clamp im lặng 0.0 → 0.05 còn schema API lại cho 0.0

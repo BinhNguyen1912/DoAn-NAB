@@ -130,9 +130,10 @@ def build_live_worker_command(source: str, out_dir, *, image_size: int | None = 
         # (số FPS đo ra sẽ bị gán sai thiết bị trong báo cáo). Ở đây không kiểm CUDA thật vì tiến
         # trình API không có torch — worker kiểm rồi báo lỗi rõ (xem `tools/live_worker.py`).
         args += ["--device", normalize_device(device)]
-    if cong_mat is False:
-        # CỔNG MẶT (28-11) BẬT mặc định ở worker; chỉ đường TẮT đi qua đây để lệnh chạy là bằng
-        # chứng (`run_info`/log) về phiên nào không có cổng. `None` = theo mặc định của worker.
-        args.append("--no-cong-mat")
+    if cong_mat:
+        # CỔNG MẶT (28-11). Mặc định của worker là TẮT (script đo spawn thẳng worker ⇒ artifact của
+        # chúng phải giữ hành vi trước 28-11). Đường WEB bật bằng tham số này (`True`) ⇒ lệnh chạy là
+        # bằng chứng phiên nào có cổng. `None`/`False` = không thêm cờ.
+        args.append("--cong-mat")
     inner = " ".join([shlex.quote(python_exe or "python")] + [shlex.quote(a) for a in args])
     return _wrap(inner, root)

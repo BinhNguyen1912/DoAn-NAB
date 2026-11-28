@@ -168,3 +168,25 @@ class TestCongMat:
         cong = self._cong()
         assert cong.kiem(self.FRAME, None) is False
         assert cong.chon(self.FRAME, None) is False
+
+
+class TestHieuLuc:
+    """`hieu_luc` ba trạng thái — clone sạch (không có `models/face/*.onnx`) phải đọc được là CÂM.
+
+    Thiếu phân biệt này thì `bam_mat_n = 0` trên máy không có model đọc y như "chưa bắt lần nào"
+    (review độc lập 28-11, P1) — cùng lớp lỗi ba trạng thái của `image_size_kiem_duoc` (15-11).
+    """
+
+    def test_chua_do_lan_nao_la_None(self):
+        assert BoDoMat(model="/khong/co/mat.onnx").hieu_luc is None
+
+    def test_thieu_model_la_False(self):
+        bo = BoDoMat(model="/khong/co/mat.onnx")
+        assert bo.detect(np.zeros((16, 16, 3), np.uint8)) == []
+        assert bo.hieu_luc is False
+
+    def test_cong_mat_uy_thac_xuong_bo_do(self):
+        cong = CongMat()
+        assert cong.hieu_luc is None
+        cong._bo_do._hong = True
+        assert cong.hieu_luc is False

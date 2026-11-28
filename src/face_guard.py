@@ -145,6 +145,11 @@ class CongMat:
         self._dem = 0
         self._dang_an = False
 
+    @property
+    def hieu_luc(self) -> bool | None:
+        """Model mặt có dùng được không (`None` = chưa dò lần nào) — xem `BoDoMat.hieu_luc`."""
+        return getattr(self._bo_do, "hieu_luc", None)
+
     def chon(self, frame, bbox_xyxy) -> bool:
         """Ghi nhớ lúc CHỌN: ô chọn có phủ khuôn mặt không. Trả `True` = được phép bám mặt.
 
@@ -247,6 +252,18 @@ class BoDoMat:
         except Exception:                      # fail-open: cảnh báo không được giết phiên
             self._hong = True
             return []
+
+    @property
+    def hieu_luc(self) -> bool | None:
+        """`True` = đã nạp được model; `False` = thiếu/hỏng (mọi `detect` trả `[]`); `None` = chưa thử.
+
+        Ba trạng thái này phải phân biệt được, cùng lý do `image_size_kiem_duoc` (AGENTS §6): trên
+        clone sạch `models/face/*.onnx` bị `.gitignore` ⇒ cổng **CÂM**, và `bam_mat_n = 0` ở đó KHÔNG
+        phải "chưa bắt được lần nào" (review độc lập 28-11, P1).
+        """
+        if self._det is not None:
+            return True
+        return False if self._hong else None
 
 
 def kiem_o_chon(frame, bbox_xywh, bo_do: "BoDoMat | None" = None) -> tuple[str | None, tuple | None]:

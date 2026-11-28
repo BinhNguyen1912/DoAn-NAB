@@ -101,6 +101,10 @@ class WorkerFrameSource(FrameSource):
             self._source, self._out, image_size=self._image_size,
             max_fps=self._max_fps, vos_every=self._vos_every,
             mask_smoothing=self._mask_smoothing, device=self._device,
+            # 28-11: đường WEB bật cổng MẶT tường minh. Worker mặc định TẮT để script đo (spawn
+            # thẳng `tools/live_worker.py`) giữ nguyên hành vi trước 28-11 — xem
+            # `LiveTrackConfig.cong_mat`.
+            cong_mat=True,
             python_exe=self._python, repo_root=REPO_ROOT,
         )
         self._proc = start_process(argv, log_path=self._log, cwd=REPO_ROOT)

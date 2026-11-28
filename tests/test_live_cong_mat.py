@@ -177,14 +177,28 @@ class TestCongMatDuongWeb:
         session = LiveTrackingSession(_Engine(), cfg)
         assert session._cong_mat is None, "`cong_mat=False` vẫn dựng cổng (nạp YuNet vô ích)"
 
-    def test_mac_dinh_bat_tren_duong_web(self, tmp_path):
-        """Mặc định của `LiveTrackConfig` là BẬT: worker do API dựng không có kênh bật cờ."""
-        assert LiveTrackConfig(source="0", out_dir=tmp_path).cong_mat is True
+    def test_mac_dinh_TAT_o_worker_va_API_bat_tuong_minh(self, tmp_path):
+        """Mặc định TẮT ở worker; đường WEB bật bằng `cong_mat=True` ⇒ `--cong-mat` trong lệnh chạy.
+
+        Đổi từ mặc-định-BẬT (review độc lập 28-11, P2): 6 script đo spawn thẳng
+        `tools/live_worker.py` nên bật ngầm làm artifact mới lệch khỏi bảng cũ mà không ai khai.
+        """
+        from src.worker import build_live_worker_command
+
+        assert LiveTrackConfig(source="0", out_dir=tmp_path).cong_mat is False
+        co = " ".join(build_live_worker_command("0", tmp_path, cong_mat=True, repo_root=tmp_path))
+        khong = " ".join(build_live_worker_command("0", tmp_path, repo_root=tmp_path))
+        assert "--cong-mat" in co, "đường web bật cổng mà lệnh chạy không khai"
+        assert "--cong-mat" not in khong, "script đo spawn worker mà bị bật cổng ngầm"
 
     def test_status_json_co_khoa_bam_mat(self, video_source, tmp_path):
         out = _dat_bbox(tmp_path)
-        stats = LiveTrackingSession(_Engine(), _config(video_source, tmp_path, stop_after_frames=3),
-                                    cong_mat=_CongMatGia(tra_ve=True)).run()
+        stats = LiveTrackingSession(
+            _Engine(),
+            # `cong_mat=True` cả ở CONFIG: `cau_hinh.cong_mat` phải nói đúng cổng có chạy hay không
+            # (đường web truyền `--cong-mat`; ở test thì tiêm cổng qua tham số).
+            _config(video_source, tmp_path, stop_after_frames=3, cong_mat=True),
+            cong_mat=_CongMatGia(tra_ve=True)).run()
 
         payload = status_payload(stats)
         assert payload["bam_mat"] is True
@@ -196,3 +210,90 @@ class TestCongMatDuongWeb:
         # Phiên phải TỰ KHAI cổng có bật hay không: cổng chỉ đổi cách vẽ, nên thiếu khoá này thì một
         # phiên ẩn 40 % frame và một phiên không ẩn đọc như cùng cấu hình.
         assert ghi["cau_hinh"]["cong_mat"] is True
+
+
+class _CongMatNem(_CongMatGia):
+    """Cổng NÉM lỗi ở tầng hình học (không phải lỗi model) — `BoDoMat` không nuốt loại này."""
+
+    def kiem(self, frame, bbox_xyxy):
+        raise RuntimeError("ô suy biến")
+
+
+class TestBatBienCuaCongMat:
+    """Các bất biến review độc lập 28-11 bắt được thiếu (P1/P2 trên đường web)."""
+
+    def test_cong_nem_loi_thi_phien_van_song(self, video_source, tmp_path):
+        """Fail-open THẬT: cổng ném lỗi KHÔNG được biến thành `state = error`."""
+        _dat_bbox(tmp_path)
+        stats = LiveTrackingSession(_Engine(), _config(video_source, tmp_path, stop_after_frames=3),
+                                    cong_mat=_CongMatNem()).run()
+
+        assert stats.frames >= 3, "cổng ném lỗi làm chết phiên (đáng lẽ chỉ bỏ qua bước đó)"
+        assert stats.bam_mat is False
+
+    def test_bam_mat_thi_shown_rong(self, video_source, tmp_path):
+        """Cổng ẩn sạch ⇒ `shown` phải TRỐNG, nếu không `shown.csv` nói ngược ảnh (P1 24-11)."""
+        import csv
+
+        _dat_bbox(tmp_path)
+        csv_path = tmp_path / "shown.csv"
+        session = LiveTrackingSession(_Engine(),
+                                      _config(video_source, tmp_path, stop_after_frames=3,
+                                              dump_shown_csv=str(csv_path)),
+                                      cong_mat=_CongMatGia(tra_ve=True))
+        session.run()
+
+        rows = list(csv.DictReader(csv_path.open(encoding="utf-8")))
+        assert rows, "không ghi được dòng nào ⇒ test vô nghĩa"
+        assert all(r["x1"] == "" and r["x2"] == "" for r in rows), (
+            f"ẩn mask/ô mà CSV vẫn ghi ô ({rows[0]})")
+
+    def test_bam_mat_thi_chua_xac_minh_phai_false(self, tmp_path):
+        """Bất biến đã công bố: `chua_xac_minh` ⇒ frame ĐANG vẽ kiểu chưa-xác-minh.
+
+        Cổng MẶT ẩn sạch nên hai trạng thái này không được cùng True — nếu không, `chua_xac_minh_n`
+        của các bảng 24-11 (4,24 % / 11,33 %) đổi nghĩa mà không ai thấy (review 28-11, P1).
+        """
+        # `IdentityWatch.chua_xac_minh` là property chỉ-đọc và cần cả chuỗi bước mới tới trạng thái
+        # đó ⇒ kiểm bất biến ngay tại hàm quyết định, với cổng theo dõi giả.
+        class _WatchChuaXacMinh:
+            nghi = False
+            chua_xac_minh = True
+
+        session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=_CongMatGia())
+        session._watch = _WatchChuaXacMinh()
+        session._stats.bam_mat = True
+
+        session._cap_nhat_bang_chung(lost=False)
+
+        assert session._stats.chua_xac_minh is False, "vừa ẩn sạch vừa báo `chua_xac_minh`"
+
+    def test_hai_cong_cung_bat_thi_khong_ve_o_net_dut(self, tmp_path):
+        """`bam_mat` ∧ `nghi_doi_tuong` (ca 21-11) ⇒ KHÔNG vẽ ô nét đứt trên mặt."""
+        session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=_CongMatGia())
+        frame = np.full((240, 320, 3), 90, np.uint8)
+        mask = np.zeros((240, 320), bool)
+        mask[100:160, 200:280] = True
+        result = _Result(0, (200, 100, 280, 160), mask)
+
+        session._stats.bam_mat = True
+        session._stats.bam = "nghi_doi_tuong"
+        anh = session._annotate(frame, result)
+
+        assert np.all(anh[100:160, 200:280] == 90), "ô nét đứt (hoặc mask) vẫn vẽ trên vùng mặt"
+
+    def test_confirm_la_duong_thoat_khoi_cong(self, tmp_path):
+        """Web không có phím `r`/`c`: nút "Vẫn đúng" phải mở lại được cổng."""
+        from src.live_tracking import CONFIRM_NAME
+
+        out = _dat_bbox(tmp_path)
+        cong = _CongMatGia(tra_ve=True)
+        session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=cong)
+        session._stats.bam_mat = True
+        (out / CONFIRM_NAME).write_text("{}", encoding="utf-8")
+
+        session._check_confirm(out)
+
+        assert cong.cho_phep_bam_mat is True, "bấm xác nhận mà cổng vẫn ẩn tới hết phiên"
+        assert session._stats.bam_mat is False
+        assert not (out / CONFIRM_NAME).exists(), "confirm.json phải được xoá sau khi xử lý"

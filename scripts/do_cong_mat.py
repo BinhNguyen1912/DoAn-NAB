@@ -86,11 +86,17 @@ def doan_lien_tiep(co: list) -> list:
 
 
 def chop(co: list, so_buoc: int = SO_BUOC_XAC_NHAN) -> list:
-    """Giữ lại đoạn dài ≥ `so_buoc` (mô phỏng luật "2 bước liên tiếp mới ẩn" của `CongMat`)."""
+    """`co` sau luật "phải `so_buoc` bước LIÊN TIẾP thoả mới ẩn" — y như `CongMat.kiem`.
+
+    `CongMat.kiem` chỉ ẩn từ bước THỨ `so_buoc` của mỗi đoạn (bước đầu mới đếm nhịp, xem
+    `face_guard.CongMat.kiem`) ⇒ đoạn `[a, b]` dài ≥ `so_buoc` chỉ đánh dấu `a + so_buoc - 1 … b`.
+    Bản đầu đánh dấu CẢ đoạn nên bảng số cao hơn thực tế đúng bằng số đoạn (review độc lập 28-11
+    bắt; `tests/test_do_cong_mat.py::TestChopKhopCongMat` chấm TỪNG bước bằng chính `CongMat`).
+    """
     ra = [False] * len(co)
     for a, b in doan_lien_tiep(co):
         if b - a + 1 >= so_buoc:
-            for i in range(a, b + 1):
+            for i in range(a + so_buoc - 1, b + 1):
                 ra[i] = True
     return ra
 
@@ -132,6 +138,9 @@ def tong_hop(buoc) -> dict:
         "tho_n": sum(tho),
         "moi_n": sum(moi),
         "sau_chop_n": sum(sau_chop),
+        # Số ĐOẠN bám mặt: `sau_chop_n` thấp hơn `moi_n` đúng bằng `so_doan_moi` vì mỗi đoạn mất
+        # bước đầu để đếm nhịp ⇒ đọc kèm cột này, đừng đọc chênh lệch thành "cổng bỏ sót".
+        "so_doan_moi": len(doan_lien_tiep(moi)),
         "doan_moi": [(buoc[a]["f"], buoc[b]["f"]) for a, b in doan_lien_tiep(moi)],
         "doan_sau_chop": [(buoc[a]["f"], buoc[b]["f"]) for a, b in doan_lien_tiep(sau_chop)],
     }

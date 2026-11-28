@@ -47,7 +47,10 @@ class TestDoanLienTiep:
         assert doan_lien_tiep([1, 1, 1]) == [(0, 2)]
 
     def test_chop_bo_doan_mot_buoc(self):
-        assert chop([1, 1, 0, 1, 0, 0]) == [True, True, False, False, False, False]
+        # Bước ĐẦU của mỗi đoạn chỉ ĐẾM nhịp (`CongMat.kiem` ẩn từ bước thứ `so_buoc`) ⇒ đoạn dài
+        # đúng 2 chỉ ẩn 1 bước. Bản đầu đánh dấu cả đoạn ⇒ số công bố cao hơn thực tế đúng bằng số
+        # đoạn (review độc lập 28-11, P1).
+        assert chop([1, 1, 0, 1, 0, 0]) == [False, True, False, False, False, False]
         assert chop([1, 0, 1], so_buoc=1) == [True, False, True]
 
 
@@ -59,8 +62,9 @@ class TestTongHop:
                 {"f": 2, "phu": 0.7, "chua": 0.9, "tam": True}]
         kh = tong_hop(buoc)
         assert kh["n"] == 3 and kh["tho_n"] == 3 and kh["moi_n"] == 2
-        assert kh["sau_chop_n"] == 2
-        assert kh["doan_sau_chop"] == [(1, 2)]
+        assert kh["so_doan_moi"] == 1
+        assert kh["sau_chop_n"] == 1, "đoạn 2 bước ⇒ ẩn đúng 1 bước (bước đầu chỉ đếm nhịp)"
+        assert kh["doan_sau_chop"] == [(2, 2)]
 
 
 class TestProvenance:
@@ -104,3 +108,64 @@ class TestProvenance:
         assert payload["schema"] == 1
         assert payload["phien"] == {"phien_A": {"n": 7}} and payload["video_hong"] == ["hong_B"]
         assert len(payload["ngay"]) == 10  # YYYY-MM-DD
+
+
+class TestChopKhopCongMat:
+    """`chop()` phải khớp TỪNG BƯỚC với `CongMat.kiem` THẬT — không chỉ "trông đúng".
+
+    Lỗi bản đầu (review độc lập 28-11, P1): `chop` đánh dấu CẢ đoạn `[a, b]`, còn `CongMat.kiem` chỉ
+    ẩn từ bước THỨ `so_buoc` (bước đầu mới đếm nhịp) ⇒ bảng số công bố cao hơn thực tế đúng bằng SỐ
+    ĐOẠN (5/4/9/5/4/2/0 bước ở 7 phiên). Test này nối hai bên bằng cổng THẬT + model mặt GIẢ.
+    """
+
+    @staticmethod
+    def _cong(day):
+        """`CongMat` với bộ dò giả: bước thứ `i` có mặt ⇔ `day[i]`."""
+        from src.face_guard import CongMat
+
+        class _BoDo:
+            def __init__(self):
+                self.i = -1
+
+            def detect(self, frame):
+                self.i += 1
+                return [(100.0, 100.0, 40.0, 40.0)] if day[self.i] else []
+
+            @property
+            def hieu_luc(self):
+                return True
+
+        return CongMat(bo_do=_BoDo(), moi_buoc=1, so_buoc=2)
+
+    @pytest.mark.parametrize("day", [
+        [False, False, False],
+        [True, True, True],
+        [True, False, True, True],
+        [True] * 5,
+        [False, True, True, False, True, False, True, True, True],
+        [True, True, False, False, True, True, True],
+    ])
+    def test_tung_buoc_khop_voi_kiem(self, day):
+        import numpy as np
+
+        cong = self._cong(day)
+        frame = np.zeros((240, 320, 3), np.uint8)
+        bbox = (100, 100, 140, 140)          # trùng khít ô mặt giả ⇒ phu = chua = 1,0
+
+        that = [bool(cong.kiem(frame, bbox)) for _ in day]
+
+        assert that == chop(day, so_buoc=2), (
+            f"chop lệch CongMat.kiem: chop={chop(day, so_buoc=2)} that={that}")
+        assert sum(that) == sum(chop(day, so_buoc=2))
+
+    def test_so_doan_moi_bang_chenh_lech(self):
+        """`moi_n - sau_chop_n` đúng bằng số ĐOẠN ⇒ đọc kèm cột `so_doan_moi`, không đoán."""
+        buoc = ([{"f": i, "phu": 1.0, "chua": 1.0, "tam": True} for i in range(3)]
+                + [{"f": 3, "phu": 0.0, "chua": 0.0, "tam": False}]
+                + [{"f": i, "phu": 1.0, "chua": 1.0, "tam": True} for i in (4, 5)])
+        ra = tong_hop(buoc)
+
+        assert ra["moi_n"] == 5
+        assert ra["so_doan_moi"] == 2
+        assert ra["sau_chop_n"] == 3, "mỗi đoạn mất đúng 1 bước để đếm nhịp"
+        assert ra["moi_n"] - ra["sau_chop_n"] == ra["so_doan_moi"]

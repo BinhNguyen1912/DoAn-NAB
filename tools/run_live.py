@@ -872,11 +872,16 @@ def _run_display(engine, args):
         # "cổng đổi hành vi thì artifact phải khai", P2 review 21-11 cho veto re-ID).
         cong_mat = None
         if getattr(args, "cong_mat", False):
-            from src.face_guard import CongMat
+            if not args.smooth:
+                # Đường mượt mới là đường dùng cổng (`src/smooth_display.py`). In "đã bật" ở đây mà
+                # không nối gì là nói dối người chạy (review độc lập 28-11, P2).
+                print("[pipeline] --cong-mat chỉ có tác dụng khi có --smooth: bỏ qua cổng MẶT")
+            else:
+                from src.face_guard import CongMat
 
-            cong_mat = CongMat()
-            print("[pipeline] cổng MẶT bật: vùng bám là khuôn mặt (dù ô chọn không phải mặt) "
-                  "⇒ không vẽ mask/ô; mặt ra khỏi vùng bám là tự vẽ lại")
+                cong_mat = CongMat()
+                print("[pipeline] cổng MẶT bật: vùng bám trùng khuôn mặt (dù ô chọn không phải mặt) "
+                      "⇒ không vẽ mask/ô; mặt ra khỏi vùng bám là tự vẽ lại")
         if args.smooth:
             # ĐÍNH CHÍNH 23-11: câu cũ hứa "video ~30 FPS" — SAI. Vòng hiển thị ngủ
             # `1/30 s` SAU khi đã làm việc (`smooth_display.py:528`) ⇒ nhịp thật ≈ 1/(0,016+0,033)

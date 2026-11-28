@@ -139,12 +139,14 @@ class LiveTrackConfig:
     # cho 3). Chuỗi rỗng = TẮT (mặc định) — không ghi gì thêm.
     dump_shown_csv: str = ""
     # CỔNG MẶT (28-11, `src/face_guard.CongMat`): vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải
-    # mặt ⇒ tầng vẽ KHÔNG chiếu mask/ô/quỹ đạo. Vì sao bật MẶC ĐỊNH ở đường web (khác CLI `--cong-mat`):
-    # worker live do API dựng bằng một danh sách cờ CỐ ĐỊNH (`src/worker/command.py`) nên người dùng
-    # web KHÔNG có đường nào bật cờ, trong khi đây là cổng CHỈ ĐỔI CÁCH VẼ — `mask_area`, `drift_iou`,
-    # `track_cos`, mIoU KHÔNG đổi (mask/ô của model vẫn nguyên trong `status.json`). Tắt bằng
-    # `--no-cong-mat` của `tools/live_worker.py` để tái lập hành vi trước 28-11.
-    cong_mat: bool = True
+    # mặt ⇒ tầng vẽ KHÔNG chiếu mask/ô/quỹ đạo.
+    # MẶC ĐỊNH TẮT, đường web BẬT tường minh (`src/api/adapters/worker_source.py` truyền
+    # `cong_mat=True` ⇒ `--cong-mat` trong lệnh chạy). Lý do đổi từ mặc định-BẬT (review độc lập
+    # 28-11, P2): 6 script đo (`bang_cau_hinh`, `measure_empty_window`, `ab_o_hien_thi_vs_gt`,
+    # `ab_lk_max_mad`, `ab_diem_am`, `bench_gpu_binh2`) spawn thẳng `tools/live_worker.py`, nên
+    # mặc định-BẬT làm MỌI artifact mới chạy cổng mà không ai khai ⇒ không so được với bảng
+    # 15-11/24-11. Người xem (web) bật; người đo (script) không.
+    cong_mat: bool = False
 
     def __post_init__(self) -> None:
         """Kiểm tra tham số ở MỘT chỗ — trước đây schema API cho 0.0 còn worker clamp 0.05,
@@ -426,7 +428,7 @@ def phien_live_dang_giu(out_dir) -> int | None:
 
 def cau_hinh_yeu_cau(*, source="", image_size=None, vos_every=3, display_fps=30.0,
                      mask_smoothing=1.0, device="", dump_mask_frames=(),
-                     lk_max_mad=DEFAULT_MAX_MAD, lk_scale=False, cong_mat=True) -> dict:
+                     lk_max_mad=DEFAULT_MAX_MAD, lk_scale=False, cong_mat=False) -> dict:
     """Cấu hình **được yêu cầu** (từ CLI/API) ở dạng ghi được vào `status.json`.
 
     Tách khỏi `LiveTrackStats` để giai đoạn `loading` (chưa có engine, 20–240 s) cũng ghi được cấu
@@ -465,6 +467,11 @@ def cau_hinh_yeu_cau(*, source="", image_size=None, vos_every=3, display_fps=30.
         # khai ra thì hai phiên — một ẩn 40 % frame vì bám vào mặt, một không — đọc như cùng cấu hình
         # và cùng hành vi. Cùng lý do `lk_scale`/`lk_max_mad` phải echo.
         "cong_mat": bool(cong_mat),
+        # Ba trạng thái, như `image_size_kiem_duoc` (15-11): `None` = CHƯA KIỂM ĐƯỢC (cổng chưa dò
+        # lần nào), `True` = model mặt nạp được, `False` = THIẾU/HỎNG model ⇒ cổng **CÂM**. Thiếu
+        # khoá này thì `bam_mat_n = 0` trên clone sạch (không có `models/face/*.onnx`, bị .gitignore)
+        # đọc y như "chưa bắt lần nào" (review độc lập 28-11, P1).
+        "cong_mat_hieu_luc": None,
         "mask_age_dinh_nghia": DINH_NGHIA_TUOI_MASK,
     }
 
@@ -1260,9 +1267,20 @@ class LiveTrackingSession:
         if self._cong_mat is None:
             return False
         co_mask = mask is not None and bool(getattr(mask, "any", lambda: False)())
-        bam_mat = bool(co_mask) and bool(self._cong_mat.kiem(frame, bbox))
+        try:
+            bam_mat = bool(co_mask) and bool(self._cong_mat.kiem(frame, bbox))
+        except Exception:                     # noqa: BLE001 — fail-open: cổng không được giết phiên
+            # `BoDoMat` đã nuốt lỗi của model, nhưng lỗi ở tầng HÌNH HỌC (`phan_bi_phu` với ô suy
+            # biến) thì không: gọi NGOÀI `try` biến nó thành `_on_worker_error` ⇒ `state = error`,
+            # giết cả phiên demo — ngược docstring "fail-open" (review độc lập 28-11, P2).
+            bam_mat = False
+            self._cong_mat.reset()
         with self._stats_lock:
             self._stats.bam_mat = bam_mat
+            # Cổng đã dò ≥ 1 lần ⇒ biết được model mặt có dùng được hay không (ba trạng thái).
+            hieu_luc = getattr(self._cong_mat, "hieu_luc", None)
+            if hieu_luc is not None and isinstance(self._stats.cau_hinh, dict):
+                self._stats.cau_hinh["cong_mat_hieu_luc"] = bool(hieu_luc)
         return bam_mat
 
     def _cap_nhat_danh_tinh(self, frame, result, frame_idx=None, mask=None) -> None:
@@ -2061,7 +2079,10 @@ class LiveTrackingSession:
         #   - `shown` = ô ĐÃ VẼ (nét đứt vẫn là ô được vẽ) ⇒ metric khớp ảnh;
         #   - `bam` (cột thứ 12 của CSV) đã phân biệt `nghi_doi_tuong` với `tracking` ⇒ ai cần
         #     "ô này chưa được kiểm" thì lọc theo cột đó, không cần bóp méo `shown`.
-        an_o = self._stats.bam == "no_evidence"
+        # 28-11: cổng MẶT ẩn SẠCH ⇒ `shown` phải TRỐNG, nếu không `shown.csv` +
+        # `scripts/ab_o_hien_thi_vs_gt.py::ty_le_o_ma` đếm "có vẽ ô" trên frame không có gì — đúng
+        # P1 ngày 24-11 (metric nói ngược ảnh).
+        an_o = self._stats.bam == "no_evidence" or bool(self._stats.bam_mat)
         if self._stats.bam == "nghi_doi_tuong":
             self._stats.nghi_doi_tuong_n = int(self._stats.nghi_doi_tuong_n or 0) + 1
         elif self._stats.chua_xac_minh:
@@ -2117,7 +2138,12 @@ class LiveTrackingSession:
                            "bam": (self._bam_of_locked(self._frame_index) or "") if khop_frame else "",
                            "lk_ok": self._lk_ok_of(self._frame_index) if khop_frame else None}
         self._stats.bbox = [int(v) for v in result.bbox]
-        if not lost:
+        if self._stats.bam_mat:
+            # 28-11: cổng MẶT ẩn cả quỹ đạo ⇒ không được nối điểm qua vùng mặt; xoá MỖI bước để khi
+            # cổng mở lại thì đường bắt đầu từ vùng mới (cùng luật `nghi` ngày 24-11). Không cắt thì
+            # được đúng lỗi "quỹ đạo nối qua cú nhảy" — đường tím vẽ xuyên khuôn mặt.
+            self._trail.clear()
+        elif not lost:
             x1, y1, x2, y2 = result.bbox
             self._trail.append((int((x1 + x2) / 2), int((y1 + y2) / 2)))
         return csv_row
@@ -2160,7 +2186,12 @@ class LiveTrackingSession:
             self._stats.nghi_doi_tuong = False
             # 24-11: đã bám ổn định lại nhưng chưa ai xác nhận ⇒ `bam` vẫn "tracking" (ô được vẽ)
             # nhưng KHÁC kiểu (xem `_annotate` + `_Stats.chua_xac_minh`).
-            self._stats.chua_xac_minh = self._watch.chua_xac_minh
+            # 28-11: cổng MẶT ẩn SẠCH ⇒ KHÔNG giữ `chua_xac_minh`, để bất biến đã công bố còn đúng:
+            # "`chua_xac_minh` ⇒ frame ĐANG vẽ kiểu chưa-xác-minh". Để nguyên là đổi nghĩa
+            # `chua_xac_minh_n` so với các bảng 24-11 (4,24 % / 11,33 %) mà không ai thấy
+            # (review độc lập 28-11, P1).
+            self._stats.chua_xac_minh = bool(self._watch.chua_xac_minh) and not bool(
+                self._stats.bam_mat)
             return
         if self._stats.bam is None:
             # FRAME ĐẦU TIÊN đã mất bằng chứng: dung sai 2 frame để chống NHẤP NHÁY giữa phiên, không
@@ -2252,7 +2283,10 @@ class LiveTrackingSession:
                 ve_o_net_dut(img, x1, y1, x2, y2)
                 cv2.putText(img, "CHUA XAC MINH", (x1, max(18, y1 - 6)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55, _COLOR_NGHI, 2)
-        elif dang_nghi:
+        elif dang_nghi and not bam_mat:
+            # 28-11: cổng MẶT chặn cả nhánh này. Hai cổng có thể cùng bật (`IdentityWatch` latch +
+            # mask còn nên `lost = 0`): thiếu `not bam_mat` là ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp
+            # đồng "bam_mat ⇒ không vẽ ô" (review độc lập 28-11).
             # import trong hàm: tránh vòng import nặng (visualizer cũng import ngược live_tracking)
             from src.visualizer import _COLOR_NGHI, ve_o_net_dut
 
@@ -2267,7 +2301,7 @@ class LiveTrackingSession:
         if bam_mat:
             # Nói ĐÚNG việc hệ đang thấy, không mời bấm phím: cổng không latch, vật/mặt ra khỏi vùng
             # bám là bước sau vẽ lại. ASCII vì font Hershey không có dấu.
-            hud += " | VUNG BAM LA KHUON MAT - khong phai vat da chon"
+            hud += " | VUNG BAM TRUNG KHUON MAT - khong phai vat da chon"
         elif khong_bang_chung:
             # Khắc lên CHÍNH ẢNH, không chỉ panel: panel có thể không ai nhìn khi đang chiếu.
             if self._stats.bam == "nghi_doi_tuong":
@@ -2316,6 +2350,13 @@ class LiveTrackingSession:
             # `nghi_doi_tuong_n`.
             self._stats.chua_xac_minh = False
             self._stats.chua_xac_minh_n = 0
+            # 28-11: cùng nút này là ĐƯỜNG THOÁT khỏi cổng MẶT trên đường web — web không có phím
+            # `r`/`c` như CLI, và tuy cổng không latch thì nó vẫn ẩn cho tới khi hết chuỗi mặt. Người
+            # dùng xác nhận "vùng này vẫn đúng" ⇒ cho phép bám (giữ tới lần chọn vật MỚI, vì
+            # `chon()` mới ghi đè `cho_phep_bam_mat`). Review độc lập 28-11, P2.
+            if self._cong_mat is not None:
+                self._cong_mat.cho_phep_bam_mat = True
+                self._stats.bam_mat = False
             if self._stats.bam == "nghi_doi_tuong":
                 self._stats.bam = "tracking"
                 self._stats.bam_ly_do = ""
