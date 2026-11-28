@@ -1,9 +1,9 @@
 {
- "git_rev": "468c26e",
+ "git_rev": "01449ff",
  "git_dirty": true,
  "git_dirty_code": false,
- "lenh": "scripts/eval_gate_rules.py --out data/eval_gate_rules_2026-11-28_metrics.json",
- "do_luc": "2026-11-28T21:45:33",
+ "lenh": "scripts/eval_gate_rules.py --round-trip 2 --tu-do 17 --chi-csv-da-commit --out data/eval_gate_rules_2026-11-28_metrics.json",
+ "do_luc": "2026-11-28T22:00:23",
  "frame_shape": [
   480,
   640
@@ -58,10 +58,38 @@
  "reacq_grace_steps": 2,
  "round_trip_steps": 2,
  "tu_ve_do_steps": 17,
+ "cau_hinh_duong": "cli-demoip",
  "khop_cau_hinh_ship": true,
+ "nguon_loc": "git-ls-files",
+ "so_csv_bi_loc": 20,
+ "ten_csv_bi_loc": [
+  "demoip_1127-174440_metrics.csv",
+  "demoip_1127-180352_metrics.csv",
+  "demoip_1127-215242_metrics.csv",
+  "demoip_1127-215448_metrics.csv",
+  "demoip_1127-220002_metrics.csv",
+  "demoip_1127-220109_metrics.csv",
+  "demoip_1127-223459_metrics.csv",
+  "demoip_1127-223612_metrics.csv",
+  "demoip_1127-225312_metrics.csv",
+  "demoip_1128-074023_metrics.csv",
+  "demoip_1128-074451_metrics.csv",
+  "demoip_1128-080248_metrics.csv",
+  "demoip_1128-081201_metrics.csv",
+  "demoip_1128-081611_metrics.csv",
+  "demoip_1128-081930_metrics.csv",
+  "demoip_1128-082053_metrics.csv",
+  "demoip_1128-082407_metrics.csv",
+  "demoip_1128-085825_metrics.csv",
+  "demoip_1128-092953_metrics.csv",
+  "demoip_1128-093429_metrics.csv"
+ ],
  "so_phien_doc_duoc": 31,
  "so_phien_bo_qua": 17,
- "so_phien_khop_100pct": 10,
+ "so_phien_dong_bang": 10,
+ "khop_pct_cua_nhom": [
+  100.0
+ ],
  "ghi_chu_nhan": "7 ca DUNG do 1 nguoi dan tren video HUD => chi dung de kiem 'co bo ca dung nao khong'; 0 ca SAI da xac nhan.",
  "tong": {
   "cham_noi_theo_dt": {
