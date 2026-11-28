@@ -1,0 +1,67 @@
+{
+ "do_luc": "2026-11-28T18:18:16+0700",
+ "lenh": "scripts/kiem_tich_hop_cong_mat.py",
+ "git_rev": "93936d1",
+ "git_dirty": true,
+ "git_dirty_code": false,
+ "loadavg_1m": 4.50146484375,
+ "cpu_count": 8,
+ "clip": "data/clip_be2.mp4",
+ "bbox_xywh": [
+  197,
+  136,
+  331,
+  390
+ ],
+ "max_frames": 441,
+ "image_size": 192,
+ "schema": 1,
+ "ngay": "2026-11-28",
+ "ket_qua": {
+  "yunet_ms": 10.22,
+  "khong_cong": {
+   "processed": 441,
+   "bam_mat_n": 0,
+   "an_n": 0,
+   "tong_dien_tich": 16645708
+  },
+  "khong_cong_lan2": {
+   "processed": 441,
+   "bam_mat_n": 0,
+   "an_n": 0,
+   "tong_dien_tich": 16694324
+  },
+  "co_cong": {
+   "processed": 441,
+   "bam_mat_n": 0,
+   "an_n": 0,
+   "tong_dien_tich": 7206931
+  },
+  "so_buoc_so": 441,
+  "so_buoc_mask_area_khac_nen": 441,
+  "so_buoc_mask_area_khac_co_cong": 441,
+  "buoc_khac_nen": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19
+  ],
+  "ket_luan": "cong KHONG ban (bam_mat_n=0); chenh mask_area la NHIEU SAM 2 — hai lan KHONG cong cung chenh cung muc"
+ }
+}
