@@ -342,7 +342,7 @@ EOF
     # `src/box_smoother.py`). KHÔNG đổi `result.bbox` (cổng nghi/metrics/mIoU dùng số model thật).
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
       --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" --image-size 192 \
-      --mask-threshold -1.0 --box-smooth-tau-ms 125 \
+      --mask-threshold -1.0 --box-smooth-tau-ms 125 --tu-do 17 \
       --record "data/demoip_${_stamp}.mp4" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
       --metrics-summary "data/demoip_${_stamp}_summary.json" "$@"

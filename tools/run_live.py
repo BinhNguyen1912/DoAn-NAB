@@ -1095,9 +1095,10 @@ def build_parser():
     ap.add_argument("--image-size", type=int, default=None,
                     help="độ phân giải đầu vào của model (512 = nhanh ~5-6x trên CPU; "
                          "mặc định giữ 1024 của config SAM 2)")
-    ap.add_argument("--nghi-tu-ve-do-steps", type=int, default=None,
-                    help="so buoc khong co cu nhay moi de tu tra o ve binh thuong; "
-                         "mac dinh TAT, 17 buoc ~2 s o 8,5 buoc/s")
+    ap.add_argument("--tu-do", "--nghi-tu-ve-do-steps", dest="nghi_tu_ve_do_steps",
+                    type=int, default=None, metavar="N",
+                    help="sau N buoc khong co cu nhay moi thi tu tra o ve binh thuong "
+                         "(het net dut vang); TAT neu khong truyen. 17 buoc ~2 s o 8,5 buoc/s")
     ap.add_argument("--settle-steps", type=int, default=None,
                     help="số bước ỔN ĐỊNH trước khi hạ 'nghi đổi đối tượng' xuống 'chưa xác minh' "
                          f"(mặc định {DEFAULT_SETTLE_STEPS}). Đổi cờ này ĐỔI số frame bị ẩn ⇒ số đo "
