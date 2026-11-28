@@ -288,6 +288,9 @@ class LiveTrackStats:
     # 28-11: cổng MẶT (`src/face_guard.CongMat`). `bam_mat = True` ⇒ tầng vẽ KHÔNG chiếu mask/ô/quỹ
     # đạo ở frame này (vùng bám là khuôn mặt người, không phải vật đã chọn). KHÔNG latch: mặt ra khỏi
     # vùng bám là bước sau vẽ lại. `bam_mat_n` = số frame ĐÃ PHÁT bị ẩn (0 = chưa từng ẩn).
+    # **CẤM cộng `bam_mat_n` + `nghi_doi_tuong_n` + `chua_xac_minh_n`** rồi gọi là "tỉ lệ ẩn": ba cột
+    # đếm BA trạng thái loại trừ nhau ở cùng một frame (`bam_mat` ép `chua_xac_minh = False`), và
+    # `nghi_doi_tuong` từ 23-11 vẫn VẼ (ô nét đứt) chứ không ẩn (review độc lập 28-11, P2).
     bam_mat: bool = False
     bam_mat_n: int = 0
     bbox: list = field(default_factory=list)
@@ -463,15 +466,22 @@ def cau_hinh_yeu_cau(*, source="", image_size=None, vos_every=3, display_fps=30.
         # Echo cả chế độ nội suy: artifact phải tự khai ô bao được đo ở "chỉ dịch" hay "dịch+tỉ lệ",
         # nếu không thì hai phiên khác chế độ đọc như cùng cấu hình (đúng lý do `cau_hinh` tồn tại).
         "lk_scale": bool(lk_scale),
-        # 28-11: cổng MẶT có bật không. Cổng chỉ đổi CÁCH VẼ (không đổi mask/số liệu), nhưng KHÔNG
-        # khai ra thì hai phiên — một ẩn 40 % frame vì bám vào mặt, một không — đọc như cùng cấu hình
-        # và cùng hành vi. Cùng lý do `lk_scale`/`lk_max_mad` phải echo.
+        # 28-11: cổng MẶT có bật không. Cổng KHÔNG đổi `mask_area`/`drift_iou`/`track_cos`/mIoU,
+        # nhưng **có** ăn ~14,5 ms/bước VOS vào pha `post_ms` (YuNet ~29 ms/lần, dò 1 trong 2 bước)
+        # ⇒ `post_ms`/`cycle_ms`/`mask_age_total_ms` tăng, `vos_fps` giảm ~12 % so với phiên trước
+        # 28-11 (review độc lập 28-11, P2 — câu "chỉ đổi CÁCH VẼ" là SAI với số hiệu năng).
+        # Không khai ra thì hai phiên — một ẩn 40 % frame vì bám vào mặt, một không — đọc như cùng
+        # cấu hình và cùng hành vi. Cùng lý do `lk_scale`/`lk_max_mad` phải echo.
         "cong_mat": bool(cong_mat),
         # Ba trạng thái, như `image_size_kiem_duoc` (15-11): `None` = CHƯA KIỂM ĐƯỢC (cổng chưa dò
         # lần nào), `True` = model mặt nạp được, `False` = THIẾU/HỎNG model ⇒ cổng **CÂM**. Thiếu
         # khoá này thì `bam_mat_n = 0` trên clone sạch (không có `models/face/*.onnx`, bị .gitignore)
         # đọc y như "chưa bắt lần nào" (review độc lập 28-11, P1).
         "cong_mat_hieu_luc": None,
+        # 28-11 (review P2): ô CHỌN phủ ≥ `NGUONG_IOU` một khuôn mặt ⇒ `CongMat.chon` tắt cổng cho
+        # CẢ PHIÊN (người dùng cố ý bám mặt) ⇒ `cong_mat = true` mà `bam_mat_n = 0` đọc như "cổng
+        # bật, chưa gặp mặt". Ô chọn hay ôm bàn tay/mép mặt nên ca này VỚI TỚI ĐƯỢC.
+        "cong_mat_tat_do_o_chon": False,
         "mask_age_dinh_nghia": DINH_NGHIA_TUOI_MASK,
     }
 
@@ -834,8 +844,12 @@ class LiveTrackingSession:
         # (xem `LiveTrackConfig.cong_mat`). `None` = TẮT ⇒ không nạp YuNet.
         # `cong_mat=` (tham số) để TEST tiêm cổng giả: `CongMat()` thật nạp YuNet (28,9 ms/lần, cần
         # file model trong `models/face/` mà CI không có).
-        self._cong_mat = (cong_mat if cong_mat is not None else
-                          (CongMat() if getattr(config, "cong_mat", False) else None))
+        # `cong_mat=False` phải hiểu là **TẮT**, không phải "cổng giả": bản trước chỉ loại trừ `None`
+        # ⇒ `self._cong_mat = False` rồi `False.chon(...)` → `AttributeError` → `state = error`, giết
+        # cả phiên demo. Người viết đường mới rất dễ viết `cong_mat=cfg.cong_mat` (review 28-11, P2).
+        self._cong_mat = (None if cong_mat is False else
+                          (cong_mat if cong_mat is not None else
+                           (CongMat() if getattr(config, "cong_mat", False) else None)))
         # 24-11 (review P1): cổng nghi chỉ được ăn **một BƯỚC VOS**, không phải mỗi frame phát.
         # `vos_every=3` ⇒ cùng một kết quả VOS được phát ~3,5 lần ⇒ đếm theo frame phát làm
         # `lost_reset_streak`/`reacq_grace_steps`/`settle_steps` co lại ~3,5 lần (xem docstring
@@ -923,6 +937,13 @@ class LiveTrackingSession:
                         # thì cổng phải im (`CongMat.chon` là hàm duy nhất quyết điều đó). Dò YuNet
                         # ở ĐÂY (28,9 ms, một lần mỗi lần chọn), không ở vòng lặp.
                         self._cong_mat.chon(frame, xywh_to_xyxy(bbox))
+                        # 28-11 (review P2): `chon()` tắt cổng cho CẢ PHIÊN khi ô chọn phủ ≥
+                        # `NGUONG_IOU` một mặt. Không echo thì `cau_hinh.cong_mat = true` +
+                        # `bam_mat_n = 0` đọc như "cổng bật, chưa gặp mặt" dù cổng đã bị tắt.
+                        if getattr(self._cong_mat, "cho_phep_bam_mat", False):
+                            with self._stats_lock:
+                                if isinstance(self._stats.cau_hinh, dict):
+                                    self._stats.cau_hinh["cong_mat_tat_do_o_chon"] = True
                     # 21-11: người dùng CHỌN LẠI ô = xoá trạng thái "nghi đổi đối tượng" của phiên
                     # trước (nếu không, ô vừa chọn vẫn bị ẩn và người xem tưởng hệ hỏng).
                     with self._stats_lock:
@@ -2085,7 +2106,11 @@ class LiveTrackingSession:
         an_o = self._stats.bam == "no_evidence" or bool(self._stats.bam_mat)
         if self._stats.bam == "nghi_doi_tuong":
             self._stats.nghi_doi_tuong_n = int(self._stats.nghi_doi_tuong_n or 0) + 1
-        elif self._stats.chua_xac_minh:
+        elif self._stats.chua_xac_minh and not self._stats.bam_mat:
+            # `and not bam_mat` là DÂY BẢO HIỂM: `_cap_nhat_bang_chung` đã ép `chua_xac_minh = False`
+            # khi `bam_mat`, nhưng nếu ai thêm đường gán khác thì bộ đếm vẫn không được đếm frame
+            # KHÔNG VẼ GÌ vào `chua_xac_minh_n` (đại lượng đã công bố 24-11: 4,24 % / 11,33 %) —
+            # review độc lập 28-11, P2.
             self._stats.chua_xac_minh_n = int(self._stats.chua_xac_minh_n or 0) + 1
         if self._stats.bam_mat:
             # 28-11: đếm theo frame ĐÃ PHÁT (cùng đơn vị với `nghi_doi_tuong_n`/`chua_xac_minh_n`)

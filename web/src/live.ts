@@ -286,3 +286,24 @@ export function chuaXacMinhLine(status: { chua_xac_minh?: boolean
     + 'mask chỉ được vẽ VIỀN NÉT ĐỨT (không tô). Bấm "Vẫn đúng, tiếp tục" nếu vẫn là vật đã chọn, '
     + 'hoặc chọn lại ô.' + dem
 }
+
+/**
+ * Câu chữ cho cổng MẶT: vùng đang bám là KHUÔN MẶT, không phải vật đã chọn (28-11).
+ *
+ * Vì sao phải có: cổng MẶT ẩn SẠCH mask/ô/quỹ đạo, nhưng `bam` vẫn là `'tracking'` ⇒ nếu UI chỉ đọc
+ * `bam` thì panel in "đang bám đối tượng" trong khi màn hình không có gì — đúng lỗi đã sửa cho
+ * `chua_xac_minh` ngày 24-11. `src/api/schemas.py` khẳng định UI phải đọc cờ `bam_mat`; câu này là
+ * chỗ đọc đó.
+ *
+ * Ba trạng thái KHÔNG được lẫn: `bam_mat` thiếu = **chưa biết** (worker bản cũ) ⇒ im lặng;
+ * `false` = cổng bật nhưng chưa gặp mặt ⇒ im lặng (bình thường); `true` = đang ẩn ⇒ phải nói.
+ */
+export function bamMatLine(status: { bam_mat?: boolean; bam_mat_n?: number }
+  | null | undefined): string | null {
+  if (!status || status.bam_mat !== true) return null
+  const n = status.bam_mat_n ?? 0
+  const dem = n > 0 ? ` · ${n} frame đã ẩn` : ''
+  return 'VÙNG BÁM LÀ KHUÔN MẶT, không phải vật đã chọn — hệ KHÔNG vẽ mask/ô/quỹ đạo để không khoanh '
+    + 'lên mặt người. Đưa vật trở lại khung rồi chọn lại ô; nếu bạn CỐ Ý bám khuôn mặt thì bấm '
+    + '"Vẫn đúng, tiếp tục".' + dem
+}

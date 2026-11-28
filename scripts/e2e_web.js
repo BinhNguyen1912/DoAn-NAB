@@ -543,6 +543,46 @@ async function waitJobState(page, wanted, timeout = 240000) {
     await page.unroute('**/api/live/confirm')
   }
 
+  // 28-11: cổng MẶT — vùng bám là KHUÔN MẶT, không phải vật đã chọn. `bam` vẫn là 'tracking' ⇒ nếu
+  // UI chỉ đọc `bam` thì panel in "đang bám" trong khi ảnh TRỐNG. Đây là lỗi P1 của review web 28-11
+  // (`grep -rn bam_mat web/src` = 0): cờ đi hết 7 tầng backend rồi dừng ở HTTP.
+  {
+    await page.unroute('**/api/live/status')
+    await page.route('**/api/live/status', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ state: 'running', source: 'stub', frames: 0, measured_fps: 0,
+          mask_fps: 8.5, device: 'cpu', message: 'stub', cau_hinh_lech: [],
+          image_size_hieu_luc: 192, suc_khoe: null, suc_khoe_cau: null,
+          bam: 'tracking', bam_ly_do: null, bam_no_evidence_n: 0,
+          nghi_doi_tuong: false, nghi_doi_tuong_n: 0,
+          bam_mat: true, bam_mat_n: 12 }) })
+    })
+    let goiConfirm3 = false
+    await page.route('**/api/live/confirm', async (route) => {
+      goiConfirm3 = true
+      await route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ state: 'running', source: 'stub', frames: 0, measured_fps: 0,
+          mask_fps: 8.5, device: 'cpu', message: 'da xac nhan', cau_hinh_lech: [],
+          image_size_hieu_luc: 192, suc_khoe: null, suc_khoe_cau: null, bam: 'tracking',
+          bam_ly_do: null, bam_no_evidence_n: 0, nghi_doi_tuong: false, nghi_doi_tuong_n: 0,
+          bam_mat: false, bam_mat_n: 0 }) })
+    })
+    await page.waitForTimeout(1300)
+    const chu4 = ((await liveCard.getByTestId('bam-mat').textContent().catch(() => '')) || '')
+      .replace(/\s+/g, ' ')
+    check('HUD báo VÙNG BÁM LÀ KHUÔN MẶT khi bam_mat (bam vẫn là tracking)',
+      /KHUÔN MẶT/.test(chu4) && /12 frame đã ẩn/.test(chu4), chu4 || '(không thấy dòng nào)')
+    check('KHÔNG hiện "không có bằng chứng" khi cổng MẶT ẩn (không báo oan)',
+      await liveCard.getByTestId('bam-no-evidence').count() === 0)
+    const nut4 = liveCard.getByTestId('live-confirm-bam-mat')
+    check('có nút "Vẫn đúng, tiếp tục" cho cổng MẶT', await nut4.count() === 1)
+    await nut4.click()
+    await page.waitForTimeout(400)
+    check('bấm nút cổng MẶT gọi ĐÚNG /api/live/confirm', goiConfirm3 === true,
+      `goiConfirm=${goiConfirm3}`)
+    await page.unroute('**/api/live/confirm')
+  }
+
   // "Có bằng chứng về vật" (21-11, plan P4): `state` = running KHÔNG có nghĩa là đang bám. Ba trạng
   // thái phải phân biệt được trên trình duyệt thật — mock route chỉ chứng minh được phần HIỂN THỊ,
   // phần DTO đã có test Python riêng (`TestBamXuyenTang`) vì e2e mock `**/api/live/status`.

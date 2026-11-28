@@ -8,6 +8,7 @@ import {
   configMismatchLine,
   bamLine,
   chuaXacMinhLine,
+  bamMatLine,
   maskAgeLine,
   maskRhythmLine,
   sucKhoeIsAlert,
@@ -417,5 +418,27 @@ describe('chuaXacMinhLine (24-11)', () => {
 
   it('KHÔNG được nhầm với "nghi" (nghi thì ẩn mask, chưa xác minh thì vẫn vẽ)', () => {
     expect(chuaXacMinhLine({ chua_xac_minh: true })).not.toContain('ô đã được ẩn')
+  })
+})
+
+describe('bamMatLine (28-11, cổng MẶT)', () => {
+  it('im lặng khi thiếu cờ (worker bản cũ ⇒ CHƯA BIẾT) và khi cổng không bắn', () => {
+    expect(bamMatLine(null)).toBeNull()
+    expect(bamMatLine({})).toBeNull()
+    expect(bamMatLine({ bam_mat: false, bam_mat_n: 0 })).toBeNull()
+  })
+
+  it('`bam` vẫn là tracking ⇒ panel KHÔNG được suy ra từ `bam` mà phải đọc cờ này', () => {
+    // Đây chính là lỗi P1 review 28-11: bam='tracking' + ảnh trống. Câu phải hiện.
+    const line = bamMatLine({ bam_mat: true, bam_mat_n: 12 }) || ''
+    expect(line).toContain('KHUÔN MẶT')
+    expect(line).toContain('12 frame đã ẩn')
+    expect(line).toContain('Vẫn đúng, tiếp tục')
+  })
+
+  it('nói rõ hệ KHÔNG vẽ mask/ô/quỹ đạo (không phải "đang bám")', () => {
+    const line = bamMatLine({ bam_mat: true }) || ''
+    expect(line).not.toContain('đang bám')
+    expect(line).toContain('KHÔNG vẽ mask/ô/quỹ đạo')
   })
 })

@@ -210,6 +210,16 @@ export interface LiveStatus {
   /** số frame ĐÃ PHÁT ở trạng thái `no_evidence` */
   bam_no_evidence_n: number
   /**
+   * 28-11 — cổng MẶT: `true` = vùng đang bám là KHUÔN MẶT, không phải vật đã chọn ⇒ worker KHÔNG
+   * vẽ mask/ô/quỹ đạo. Thiếu field = worker bản cũ / chưa chấm lần nào (KHÔNG đọc thành `false`).
+   * UI **không được** suy ra từ `bam`: với cổng này `bam` vẫn là `'tracking'` ⇒ panel sẽ in "đang
+   * bám" trong khi ảnh trống (đúng lỗi `chua_xac_minh` đã sửa 24-11).
+   */
+  bam_mat?: boolean
+  /** số frame ĐÃ PHÁT bị cổng MẶT ẩn (`0` = cổng bật nhưng chưa gặp mặt) — KHÔNG cộng với
+   * `nghi_doi_tuong_n`/`chua_xac_minh_n`, ba cột đếm cùng frame ở các trạng thái khác nhau */
+  bam_mat_n?: number
+  /**
    * Cổng nhảy CÓ NHỚ: `true` = worker ĐANG NGHI đã bám sang đối tượng khác; từ 23-11 worker VẼ ô
    * NÉT ĐỨT + nhãn "NGHI" (không tô mask) chứ KHÔNG ẩn ô nữa.
    * UI phải hiện banner + nút "vẫn đúng" (`confirmLive`) — im lặng thì người xem tưởng hệ hỏng.

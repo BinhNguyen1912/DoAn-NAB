@@ -41,6 +41,7 @@ import {
   sourceCheckLine,
   stallLine,
   bamLine,
+  bamMatLine,
   chuaXacMinhLine,
 } from '../live'
 import { SelectionCanvas } from './SelectionCanvas'
@@ -239,6 +240,9 @@ export function LivePanel(): JSX.Element {
   // 24-11: trạng thái thứ ba (vẫn VẼ, kiểu chưa xác minh). `bam` = 'tracking' ở cả hai ca ⇒ phải
   // có dòng riêng, nếu không người xem thấy viền nét đứt mà panel im lặng.
   const chuaXacMinhText = chuaXacMinhLine(status)
+  // 28-11: cổng MẶT ẩn SẠCH nhưng `bam` vẫn 'tracking' ⇒ không đọc cờ này thì panel in "đang bám"
+  // trong khi ảnh trống (cùng lớp lỗi `chua_xac_minh` ngày 24-11).
+  const bamMatText = bamMatLine(status)
   const cauHinhLech = configMismatchIsAlert(status)
   const ageCu = maskAgeIsStale(status)
   const driftText = driftLine(status)
@@ -431,6 +435,19 @@ export function LivePanel(): JSX.Element {
               Vẫn đúng, tiếp tục
             </button>
           )}
+        </div>
+      )}
+
+      {bamMatText && (
+        // Cổng MẶT (28-11): ảnh KHÔNG có mask/ô/quỹ đạo mà `bam` vẫn 'tracking' ⇒ nếu im lặng thì
+        // người xem tưởng hệ hỏng. Có nút xác nhận vì `confirm` mở lại cổng cho phần còn lại phiên
+        // (worker: `cho_phep_bam_mat = True`) — người CỐ Ý bám mặt vẫn dùng tiếp được.
+        <div className="error" data-testid="bam-mat" role="alert">
+          <p>{bamMatText}</p>
+          <button type="button" onClick={() => void onConfirmObject()}
+                  data-testid="live-confirm-bam-mat">
+            Vẫn đúng, tiếp tục
+          </button>
         </div>
       )}
 

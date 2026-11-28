@@ -96,7 +96,10 @@ def video_source(write_video, tmp_path):
 def _config(source, tmp_path, **kwargs):
     # vos_every=1 mặc định của test (chạy VOS mỗi frame); test nhịp cổng tự đặt 3.
     kwargs.setdefault("vos_every", 1)
-    return LiveTrackConfig(source=source, out_dir=tmp_path / "live", display_fps=100, **kwargs)
+    # `display_fps` phải đi qua `kwargs` (không hard-code) để test có thể hạ nhịp phát — test nhịp
+    # cổng cần ≥ 2 bước VOS trước khi hết frame (review 28-11, P3: 9 frame @100 fps ⇒ 90 ms).
+    kwargs.setdefault("display_fps", 100)
+    return LiveTrackConfig(source=source, out_dir=tmp_path / "live", **kwargs)
 
 
 def _dat_bbox(tmp_path, x=5, y=5, w=20, h=16):
@@ -152,7 +155,10 @@ class TestCongMatDuongWeb:
         _dat_bbox(tmp_path)
         cong = _CongMatGia(tra_ve=True)
         stats = LiveTrackingSession(
-            _Engine(), _config(video_source, tmp_path, vos_every=3, stop_after_frames=9),
+            _Engine(),
+            # `display_fps=30` (không phải 100) + 18 frame: 9 frame @100 fps chỉ 90 ms, trên máy tải
+            # cao worker VOS chưa kịp chạy 2 bước ⇒ `vos_runs >= 2` đỏ NGẪU NHIÊN (review 28-11, P3).
+            _config(video_source, tmp_path, vos_every=3, stop_after_frames=18, display_fps=30),
             cong_mat=cong).run()
 
         assert stats.vos_runs >= 2, "test cần ít nhất 2 bước VOS"
@@ -177,6 +183,32 @@ class TestCongMatDuongWeb:
         session = LiveTrackingSession(_Engine(), cfg)
         assert session._cong_mat is None, "`cong_mat=False` vẫn dựng cổng (nạp YuNet vô ích)"
 
+    def test_cong_mat_FALSE_la_TAT_chu_khong_phai_cong_gia(self, tmp_path):
+        """`cong_mat=False` (tham số) từng thành `False.chon(...)` → `AttributeError` → `state=error`.
+
+        Người viết đường mới rất dễ truyền `cong_mat=cfg.cong_mat` (review độc lập 28-11, P2).
+        """
+        session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=False)
+        assert session._cong_mat is None, "`cong_mat=False` phải là TẮT, không phải đối tượng `False`"
+
+    def test_chon_o_phu_mat_thi_phai_echo_da_tat_cong(self, video_source, tmp_path):
+        """Ô CHỌN phủ mặt ⇒ `CongMat.chon` tắt cổng cho CẢ PHIÊN.
+
+        Không echo thì `cau_hinh.cong_mat = true` + `bam_mat_n = 0` đọc y như "cổng bật mà chưa
+        gặp mặt", trong khi cổng đã bị tắt — và ca này VỚI TỚI ĐƯỢC vì ô chọn hay ôm bàn tay/mép
+        mặt (review độc lập 28-11, P2).
+        """
+        _dat_bbox(tmp_path)
+        cong = _CongMatGia(tra_ve=False)
+        cong.cho_phep_bam_mat = True           # `chon()` "thấy mặt trong ô chọn"
+        stats = LiveTrackingSession(
+            _Engine(),
+            _config(video_source, tmp_path, stop_after_frames=2, cong_mat=True),
+            cong_mat=cong).run()
+
+        assert stats.cau_hinh["cong_mat_tat_do_o_chon"] is True
+        assert status_payload(stats)["cau_hinh"]["cong_mat_tat_do_o_chon"] is True
+
     def test_mac_dinh_TAT_o_worker_va_API_bat_tuong_minh(self, tmp_path):
         """Mặc định TẮT ở worker; đường WEB bật bằng `cong_mat=True` ⇒ `--cong-mat` trong lệnh chạy.
 
@@ -190,6 +222,9 @@ class TestCongMatDuongWeb:
         khong = " ".join(build_live_worker_command("0", tmp_path, repo_root=tmp_path))
         assert "--cong-mat" in co, "đường web bật cổng mà lệnh chạy không khai"
         assert "--cong-mat" not in khong, "script đo spawn worker mà bị bật cổng ngầm"
+        # `cong_mat=False` phải là KHÔNG bật — nhánh này trước 28-11 không có test nào (review P2).
+        tat = " ".join(build_live_worker_command("0", tmp_path, cong_mat=False, repo_root=tmp_path))
+        assert "--cong-mat" not in tat, "`cong_mat=False` mà lệnh chạy vẫn bật cổng"
 
     def test_status_json_co_khoa_bam_mat(self, video_source, tmp_path):
         out = _dat_bbox(tmp_path)

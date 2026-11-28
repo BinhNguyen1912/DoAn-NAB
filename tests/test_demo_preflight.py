@@ -467,12 +467,14 @@ class _Clock:
 
 
 class TestRunChecks:
-    def test_10_muc_khi_khong_full(self, tmp_path, monkeypatch):
+    def test_11_muc_khi_khong_full(self, tmp_path, monkeypatch):
         monkeypatch.setattr(dp, "read_frames", lambda *a, **k: ([], "RuntimeError: không có nguồn"))
         args = self._args(tmp_path)
         checks = dp.run_checks(args)
-        # 10 mục từ 23-11-2026: thêm `thời lượng video` (ticket #44)
-        assert len(checks) == 10
+        # 11 mục: 10 mục từ 23-11-2026 (`thời lượng video`, ticket #44) + `model mặt` (28-11: thiếu
+        # YuNet thì cổng MẶT **CÂM** mà `bam_mat_n = 0` lại đọc như "cổng bật, chưa gặp mặt").
+        assert len(checks) == 11
+        assert _check(checks, "model mặt (cổng MẶT)") is not None
         assert dp.verdict(checks) == 1                 # thiếu nguồn là LỖI (bắt buộc)
 
     def test_nguon_che_la_che_khong_phai_clip(self, tmp_path, monkeypatch):
@@ -490,7 +492,7 @@ class TestRunChecks:
                             lambda *a, **k: ([np.zeros((4, 4, 3), np.uint8)] * 8, None))
         monkeypatch.setattr(dp, "_rehearsal", lambda *a: dp.Check("diễn tập phiên", True, "ok"))
         checks = dp.run_checks(self._args(tmp_path, full=True))
-        assert len(checks) == 11
+        assert len(checks) == 12
 
     @staticmethod
     def _args(tmp_path, **kw):

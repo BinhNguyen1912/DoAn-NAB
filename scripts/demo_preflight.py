@@ -231,6 +231,23 @@ def check_source_moving(frames) -> Check:
     return Check("frame có đổi", True, f"khác biệt trung bình {diff:.2f}/255")
 
 
+def check_face_model() -> Check:
+    """Model YuNet của cổng MẶT — KHÔNG chặn, nhưng thiếu thì cổng **CÂM**.
+
+    `models/` bị `.gitignore` ⇒ clone sạch không có file này. Khi đó `cau_hinh.cong_mat = true` mà
+    `bam_mat_n = 0`, đọc y như "cổng bật, chưa gặp mặt" — đúng bẫy "0 ≠ đã đo" của AGENTS §6
+    (review độc lập 28-11, P2). Trước mục này, `democheck` vẫn PASS trên máy thiếu model.
+    """
+    from src.face_guard import _duong_detector
+
+    path = _REPO_ROOT / _duong_detector()
+    if path.is_file() and path.stat().st_size > 0:
+        return Check("model mặt (cổng MẶT)", True, f"{path.name} ({path.stat().st_size // 1024} KB)")
+    return Check("model mặt (cổng MẶT)", False,
+                 f"KHÔNG thấy {path} ⇒ cổng MẶT CÂM (bam_mat_n = 0 KHÔNG phải \"chưa gặp mặt\")",
+                 bat_buoc=False)
+
+
 def check_git(provenance) -> Check:
     """Không chặn, nhưng in ra để mọi số đo buổi demo truy được về một commit cụ thể."""
     rev, dirty, dirty_code, err = provenance()
@@ -507,6 +524,7 @@ def run_checks(args) -> list:
         check_source_frames(source, frames, err, took_ms, timeout_s=args.timeout),
         check_source_moving(frames),
         check_git(_provenance),
+        check_face_model(),
         check_video_duration(),
     ]
     if args.full:

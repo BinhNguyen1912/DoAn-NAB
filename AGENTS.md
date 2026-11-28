@@ -953,3 +953,14 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   web bật tường minh `--cong-mat` qua `worker_source.start()`; `run_info` ghi `cong_mat` (bật không),
   `cong_mat_hieu_luc` (`None` = chưa dò lần nào, `False` = thiếu/hỏng model ⇒ cổng CÂM) và `bam_mat_n`
   (`None` = cổng không bật, KHÔNG phải "đo được 0"). Log: `docs/task/28-11-2026-cong-mat.md`.
+- **Cờ mới phải đi hết đường tới `web/src`, và cổng tự tắt thì phải tự khai.** Hai lỗi thật của 28-11
+  (review web, vòng 3): (a) `bam_mat` sống đủ 7 tầng `stats → status_payload → adapter → LiveTelemetry →
+  live.status() → routes → schemas` rồi **dừng ở HTTP** — `grep -rn bam_mat web/src` = **0**, nên `bam`
+  vẫn `'tracking'` ⇒ panel web in "đang bám" trong khi ảnh **trống**; nay `bamMatLine` + banner + nút
+  `confirm`. (b) `CongMat.chon()` tắt cổng cho **CẢ PHIÊN** khi ô CHỌN phủ ≥ `NGUONG_IOU` một mặt, nên
+  `cau_hinh.cong_mat = true` + `bam_mat_n = 0` đọc y như "cổng bật, chưa gặp mặt" ⇒ nay echo
+  `cong_mat_tat_do_o_chon`. Hai hệ quả khác đã sửa: `cong_mat=False` (tham số, không phải `None`) từng
+  thành `False.chon(...)` → `AttributeError` → `state = error` (giết phiên), và `models/face/*.onnx` bị
+  `.gitignore` nên `./run democheck` vẫn PASS trên máy **câm** cổng — nay có mục `model mặt (cổng MẶT)`
+  (cảnh báo). **`bam_mat_n + nghi_doi_tuong_n + chua_xac_minh_n` KHÔNG cộng được** thành "tỉ lệ ẩn":
+  `bam_mat` ép `chua_xac_minh = False`, còn `nghi_doi_tuong` từ 23-11 vẫn VẼ ô nét đứt.
