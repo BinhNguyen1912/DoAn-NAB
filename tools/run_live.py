@@ -764,7 +764,11 @@ def _write_run_info(args, metrics=None):
         # "cổng có bắt đúng ca bám mặt không" chỉ còn cách đọc lại video bằng mắt.
         cong_mat=(bool(getattr(args, "cong_mat", False))
                   if getattr(args, "smooth", False) else None),
-        bam_mat_n=getattr(args, "_bam_mat_n", None),
+        # `None` khi cổng KHÔNG bật: `0` chỉ có nghĩa "cổng bật mà không ẩn bước nào". Thiếu phân
+        # biệt này thì `bam_mat_n: 0` đứng cạnh `cong_mat: false` đọc thành "đã đo được 0" — đúng
+        # bẫy "0/None ≠ đã đo" (AGENTS §6, review độc lập 28-11 P3).
+        bam_mat_n=((getattr(args, "_bam_mat_n", None) or 0)
+                   if (getattr(args, "smooth", False) and getattr(args, "cong_mat", False)) else None),
         # `settle_steps` của cổng nghi — số frame ẩn phụ thuộc TRỰC TIẾP vào nó, và nó đổi theo nhịp
         # VOS (8 bước = 1,3 s ở 6,3 bước/s nhưng 1,94 s ở 4,12 bước/s). Thiếu trường này thì phiên
         # sau không so được với phiên trước (ticket #47).

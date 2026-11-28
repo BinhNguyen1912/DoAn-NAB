@@ -5,8 +5,8 @@ và ĐỎ ở CI (bài học 25-11 trong AGENTS §6).
 """
 import pytest
 
-from scripts.do_cong_mat import (PROVENANCE_KEYS, chop, doan_lien_tiep, loadavg_1m, map_frame_idx,
-                                 o_tu_dong, provenance, tao_payload, tong_hop)
+from scripts.do_cong_mat import (PROVENANCE_KEYS, chop, doan_lien_tiep, he_so_bu, loadavg_1m,
+                                 map_frame_idx, o_tu_dong, provenance, tao_payload, tong_hop)
 
 
 def _row(latency_ms, cx=100, cy=100, bw=40, bh=40, f=0):
@@ -17,16 +17,38 @@ def _row(latency_ms, cx=100, cy=100, bw=40, bh=40, f=0):
 
 class TestMapFrameIdx:
     def test_cong_don_latency_khong_chia_deu(self):
-        # 30 fps: 100 ms ⇒ frame 3; +2000 ms ⇒ 63; +100 ms ⇒ 66. Chia ĐỀU 4 s cho 3 bước sẽ ra
-        # 0/60/120 ⇒ lệch hẳn bước cuối (AGENTS §6: phiên `demoip_1125-121456` lệch 12 s).
-        rows = [_row(100), _row(2000), _row(100)]
-        assert map_frame_idx(rows, 300) == [3, 63, 66]
+        # Tổng latency KHỚP thời lượng video (3 s = 90 frame @30) ⇒ hệ số bù = 1,0, ánh xạ thuần
+        # cộng dồn: 1 s ⇒ 30; 2 s ⇒ 60; 3 s ⇒ 89 (kẹp frame cuối). Chia ĐỀU 3 bước ra 0/45/89.
+        rows = [_row(1000), _row(1000), _row(1000)]
+        assert map_frame_idx(rows, 90) == [30, 60, 89]
+
+    def test_bu_khi_tong_latency_hut_hon_video(self):
+        # `latency_ms` chỉ là thời gian ENGINE: 3 bước × 100 ms = 0,3 s cho video 300 frame = 10 s
+        # ⇒ phải bù 33,3×. Không bù thì bước cuối rơi vào frame 9 (hụt 2,9 s) — đúng lỗi P1 mà
+        # review độc lập 28-11 bắt (đo trên 7 phiên thật: hụt 1,8–7,4 s).
+        ra = map_frame_idx([_row(100), _row(100), _row(100)], 300)
+        assert ra[-1] == 299, "bước cuối phải chạm frame cuối khi đã bù thời gian"
+        assert ra == sorted(ra), "ánh xạ phải đơn điệu tăng"
 
     def test_kep_trong_so_frame(self):
         assert map_frame_idx([_row(10_000)], 5) == [4]
 
     def test_latency_rong_khong_nem(self):
         assert map_frame_idx([_row("")], 100) == [0]
+
+
+class TestHeSoBu:
+    def test_bang_mot_khi_tong_latency_khop_video(self):
+        assert he_so_bu([_row(1000)], 30) == pytest.approx(1.0)
+
+    def test_bang_mot_khi_khong_do_duoc(self):
+        # Không có latency (hoặc không có frame) ⇒ KHÔNG bịa hệ số, trả 1,0 và để số sai lộ ra.
+        assert he_so_bu([_row("")], 100) == pytest.approx(1.0)
+        assert he_so_bu([], 100) == pytest.approx(1.0)
+        assert he_so_bu([_row(100)], 0) == pytest.approx(1.0)
+
+    def test_lon_hon_mot_khi_hut(self):
+        assert he_so_bu([_row(100), _row(100), _row(100)], 300) == pytest.approx(300 / 9.0)
 
 
 class TestOTuDong:

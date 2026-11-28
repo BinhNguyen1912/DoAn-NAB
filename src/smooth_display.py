@@ -592,11 +592,13 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # vùng mặt ngay ở bước cổng mở lại (review độc lập 28-11).
                     if watch.nghi or bam_buoc:
                         visualizer.clear_trajectory()
-                    if watch.chua_xac_minh:
-                        summary.chua_xac_minh_n += 1
-                    if bam_buoc:
-                        # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
-                        summary.bam_mat_n += 1
+                # Bộ đếm nằm NGOÀI nhánh visualizer: phiên chạy cổng mà không có visualizer (headless)
+                # từng báo `bam_mat_n = 0` dù cổng đã ẩn (review độc lập 28-11, P3).
+                if watch.chua_xac_minh:
+                    summary.chua_xac_minh_n += 1
+                if bam_buoc:
+                    # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
+                    summary.bam_mat_n += 1
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,
                                              reacquired, reid_ncc,

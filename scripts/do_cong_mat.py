@@ -8,8 +8,9 @@ Cách làm (KHÔNG cần SAM 2, không cần model segment):
   1. `_metrics.csv` cho ô từng bước (`center_x/center_y/bbox_w/bbox_h`) — đúng `result.bbox`.
   2. `data/<phiên>.mp4` cho ảnh; dò mặt bằng YuNet trên TỪNG frame (ảnh đã bị vẽ overlay của
      phiên gốc ⇒ số dưới đây là CẬN DƯỚI: mặt bị mask tô/ô đè có thể không dò được).
-  3. Ánh xạ bước → frame video bằng CỘNG DỒN `latency_ms` rồi × 30 fps (AGENTS §6: chia đều
-     lệch tới 12 s ở phiên có bước dài).
+  3. Ánh xạ bước → frame video bằng CỘNG DỒN `latency_ms`, rồi NHÂN hệ số bù
+     `ti_le_bu = n_frames / (tổng latency × 30)` (AGENTS §6: chia đều lệch tới 12 s ở phiên có
+     bước dài; còn cộng dồn mà không bù thì hụt 1,8–7,4 s vì `latency_ms` không gồm đọc/vẽ/ghi).
 
 Dùng:
     ./.venv/bin/python scripts/do_cong_mat.py demoip_1127-220109 demoip_1127-220002 …
@@ -50,12 +51,33 @@ def nap_buoc(csv_path):
         return list(csv.DictReader(f))
 
 
+def he_so_bu(rows, n_frames, fps=RECORD_FPS):
+    """Hệ số bù `latency_ms` → thời lượng video: `n_frames / (tổng_latency × fps)`.
+
+    `latency_ms` chỉ là thời gian ENGINE, không gồm đọc frame / vẽ overlay / ghi ⇒ tổng latency
+    LUÔN nhỏ hơn thời lượng bản ghi, nên cộng dồn thuần vẫn HỤT (đo trên 7 phiên của artifact
+    28-11: hụt 1,8 s ở `1127-220109` … **7,4 s** ở `1128-074451` = 6,4 % phiên) ⇒ nửa sau phiên
+    chấm mặt trên frame lệch. Đây đúng luật đã dùng ở `tools/label_ui.py` (nhân hệ số bù), chỉ khác
+    là ở đây hệ số suy từ `n_frames` của video đã ghi. `1.0` = không bù được (không có latency).
+    """
+    tong_s = sum(float(r["latency_ms"] or 0.0) for r in rows) / 1000.0
+    if tong_s <= 0 or n_frames <= 0:
+        return 1.0
+    return n_frames / (tong_s * fps)
+
+
 def map_frame_idx(rows, n_frames, fps=RECORD_FPS):
-    """Bước VOS → chỉ số frame trong video ghi (CỘNG DỒN `latency_ms`, không chia đều)."""
+    """Bước VOS → chỉ số frame trong video ghi: CỘNG DỒN `latency_ms` rồi NHÂN HỆ SỐ BÙ.
+
+    Hai lần sai đã đo (AGENTS §6): chia đều `i/n × n_frames` lệch tới **12 s** ở phiên có bước dài
+    (`demoip_1125-121456`, review nhãn 25-11); và cộng dồn mà không bù thì hụt 1,8–7,4 s (xem
+    `he_so_bu`). Bước cuối phải chạm `n_frames - 1`, không được kẹp sớm.
+    """
+    bu = he_so_bu(rows, n_frames, fps)
     ra, t = [], 0.0
     for r in rows:
         t += float(r["latency_ms"] or 0.0) / 1000.0
-        ra.append(min(n_frames - 1, max(0, int(round(t * fps)))))
+        ra.append(min(n_frames - 1, max(0, int(round(t * fps * bu)))))
     return ra
 
 
@@ -102,7 +124,11 @@ def chop(co: list, so_buoc: int = SO_BUOC_XAC_NHAN) -> list:
 
 
 def do_phien(session, model=MODEL):
-    """Đo 1 phiên: `[{f, phu, chua, tam}, …]` hoặc `None` nếu video hỏng/rỗng."""
+    """Đo 1 phiên: `{"buoc": [{f, phu, chua, tam}], "ti_le_bu": float, "frames_video": int}`.
+
+    `None` khi video hỏng/rỗng. `ti_le_bu` nằm trong KẾT QUẢ (không chỉ trong log) vì số đo này
+    từng công bố trên frame lệch 1,8–7,4 s mà artifact không có trường nào cho thấy đã bù.
+    """
     rows = nap_buoc(os.path.join(REPO_ROOT, "data", f"{session}_metrics.csv"))
     det = cv2.FaceDetectorYN_create(model, "", (320, 320), score_threshold=0.6,
                                     nms_threshold=0.3, top_k=5000)
@@ -125,7 +151,8 @@ def do_phien(session, model=MODEL):
         phu, chua, tam = phan_bi_phu(o, faces[idx]) if o else (0.0, 0.0, False)
         ra.append({"f": int(r["frame_idx"]), "fr": idx, "phu": round(phu, 3),
                    "chua": round(chua, 3), "tam": bool(tam)})
-    return ra
+    return {"buoc": ra, "ti_le_bu": round(he_so_bu(rows, len(faces)), 4),
+            "frames_video": len(faces)}
 
 
 def tong_hop(buoc) -> dict:
@@ -185,7 +212,8 @@ def provenance(so_phien, chi_tiet, nguong, do_luc=None):
         "chi_tiet_buoc": bool(chi_tiet),
         "chiet_giai": ("`phu` = phần Ô bị mặt phủ, `chua` = phần MẶT nằm trong ô, `tam` = tâm ô nằm "
                        "trong ô mặt. Ảnh dò mặt là bản ghi ĐÃ VẼ overlay ⇒ số là CẬN DƯỚI. Bước → frame "
-                       "video bằng CỘNG DỒN `latency_ms` (không chia đều). `--chi-tiet` mới ghi từng bước."),
+                       "video bằng CỘNG DỒN `latency_ms` rồi NHÂN `ti_le_bu` (= n_frames / (tổng "
+                       "latency × fps); `1.0` = không có latency để bù). `--chi-tiet` mới ghi từng bước."),
     }
 
 
@@ -209,15 +237,19 @@ def main(argv=None):
         return 1
     ket, hong = {}, []
     for s in sessions:
-        buoc = do_phien(s)
-        if buoc is None:
+        do = do_phien(s)
+        if do is None:
             hong.append(s)
             print(f"{s}: video HỎNG/rỗng — bỏ (không phải 0 lần bắt)")
             continue
+        buoc = do["buoc"]
         kh = tong_hop(buoc)
         # Mặc định CHỈ ghi tổng hợp: 3 425 bước × 5 trường làm file 340 KB toàn số lẻ, trong khi
         # thứ cần tái lập là "bắt bao nhiêu bước, ở đoạn nào". `--chi-tiet` khi cần soi từng bước.
-        ket[s] = {**kh, **({"buoc": buoc} if chi_tiet else {})}
+        # `ti_le_bu` + `frames_video` LUÔN ghi: thiếu chúng thì người đọc không biết bước→frame đã
+        # được bù thời gian hay chưa (review độc lập 28-11, P1).
+        ket[s] = {**kh, "ti_le_bu": do["ti_le_bu"], "frames_video": do["frames_video"],
+                  **({"buoc": buoc} if chi_tiet else {})}
         n = max(1, kh["n"])
         print(f"{s}: n={kh['n']} | thô {kh['tho_n']} ({100.0*kh['tho_n']/n:.1f}%)"
               f" | cổng {kh['moi_n']} ({100.0*kh['moi_n']/n:.1f}%)"

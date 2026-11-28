@@ -554,3 +554,28 @@ class TestFrameShapeDoi:
         assert m.frame_shape_doi == 0
         m.note_frame_shape((720, 1280, 3))
         assert (m.frame_shape, m.frame_shape_doi) == ([480, 640], 1)
+
+
+class TestCotBamMat:
+    """`bam_mat` phải sống từ `FrameRecord` ra tới CSV — nếu không, số của cổng MẶT chết ở tầng ghi.
+
+    Đúng lớp lỗi "field sống ở tầng này, chết ở tầng kia" (AGENTS §6, ca `chua_xac_minh` chết ở
+    `routes._live_status` ngày 24-11): trước 28-11 chỉ có test khoá TÊN cột, không test nào chứng
+    giá trị đi ra đúng.
+    """
+
+    def test_ba_trang_thai(self, tmp_path):
+        import csv
+
+        from src.metrics_logger import CSV_HEADER, FrameRecord, MetricsLogger
+
+        m = MetricsLogger()
+        for idx, gt in enumerate((True, None, False)):
+            m.log(FrameRecord(frame_idx=idx, latency_ms=100.0, score=1.0, center=(10, 10),
+                              lost=False, bbox_w=76, bbox_h=76, bam_mat=gt))
+        out = tmp_path / "bam.csv"
+        m.write_csv(str(out))
+        rows = list(csv.DictReader(open(out, encoding="utf-8")))
+        # `None` = CHƯA ĐO ⇒ ô TRỐNG, không phải "0" (bẫy "0/None ≠ đã đo").
+        assert [r["bam_mat"] for r in rows] == ["1", "", "0"]
+        assert all(len(r) == len(CSV_HEADER) for r in rows)
