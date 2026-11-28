@@ -1,9 +1,9 @@
 {
- "git_rev": "01449ff",
+ "git_rev": "d29d9e2",
  "git_dirty": true,
  "git_dirty_code": false,
  "git_loi": null,
- "do_luc": "2026-11-28T22:00:17",
+ "do_luc": "2026-11-28T22:09:04",
  "lenh": "scripts/replay_latch_settle.py --glob data/demoip_*_metrics.csv --settle 0,8 --lost-reset 0,3 --round-trip 2 --tu-do 17 --chi-csv-da-commit --out data/replay_latch_settle_2026-11-28_metrics.json",
  "nguon": [
   "demoip_1104-212328_metrics.csv",
