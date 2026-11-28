@@ -303,12 +303,38 @@ class TestCanhBaoCoBiNuot:
         from tools.run_live import _canh_bao_co_bi_nuot, build_parser
 
         a = build_parser().parse_args(["--source", "0", "--settle-steps", "0",
-                                       "--lost-reset", "0", "--round-trip-steps", "0"])
+                                       "--lost-reset-streak", "0", "--round-trip-steps", "0"])
         _canh_bao_co_bi_nuot(a, "headless")
         out = capsys.readouterr().out
-        for ten in ("--settle-steps 0", "--lost-reset 0", "--round-trip-steps 0"):
+        for ten in ("--settle-steps 0", "--lost-reset-streak 0", "--round-trip-steps 0"):
             assert ten in out, ten
         assert "headless" in out
+
+    def test_tu_do_tren_headless_khuyen_dung_duong(self, capsys):
+        """`smooth_display: true` từ YAML + headless ⇒ câu khuyên phải nói HEADLESS, không phải `--smooth`.
+
+        Review độc lập 28-11 (P2): trong đúng ca đó `args.smooth` ĐÃ True ⇒ khuyên "thêm --smooth" là
+        khuyên điều không cứu được; thứ đang thiếu là `--display`.
+        """
+        from tools.run_live import _canh_bao_co_bi_nuot, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--smooth", "--tu-do", "17"])
+        assert a.smooth is True
+        _canh_bao_co_bi_nuot(a, "headless")
+        out = capsys.readouterr().out
+        assert "headless" in out
+        assert "chỉ có tác dụng khi có --smooth" not in out
+
+    def test_cong_mat_va_box_smooth_cung_duoc_khai_tren_headless(self, capsys):
+        """`--cong-mat` là cờ của chính việc 28-11 mà trước đó vẫn bị nuốt im lặng (review độc lập, P2)."""
+        from tools.run_live import _canh_bao_co_bi_nuot, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--cong-mat",
+                                       "--box-smooth-tau-ms", "125"])
+        _canh_bao_co_bi_nuot(a, "headless")
+        out = capsys.readouterr().out
+        assert "--cong-mat" in out
+        assert "--box-smooth-tau-ms" in out
 
     def test_khong_truyen_co_thi_im_lang(self, capsys):
         from tools.run_live import _canh_bao_co_bi_nuot, build_parser
@@ -342,5 +368,7 @@ class TestCanhBaoCoBiNuot:
         assert ghi(smooth=True)["round_trip_steps"] == 2
         assert ghi(smooth=True, _co_cong_nghi=False)["round_trip_steps"] is None
         # Lỗi cùng lớp tìm được 28-11 khi làm ô này: `smooth` bật từ YAML mà phiên đi đường HEADLESS
-        # ⇒ `tu_ve_do_steps` từng ghi 17 cho một luật CHƯA TỪNG chạy.
+        # ⇒ `tu_ve_do_steps` **sẽ** ghi 17 cho một luật CHƯA TỪNG chạy. (Lỗ hổng tiềm ẩn, KHÔNG phải
+        # lỗi đã xảy ra: `configs/default.yaml` đang `smooth_display: false` và `--tu-do 17` chỉ có ở
+        # `run:351` = đường `--display --smooth` — review độc lập 28-11, P3.)
         assert ghi(smooth=True, _co_cong_nghi=False)["tu_ve_do_steps"] is None

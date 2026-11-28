@@ -427,9 +427,17 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   canh mặc định đó, `tests/test_identity_guard.py::TestHangSoCauHinhShip` canh `DEMOIP_TU_VE_DO_STEPS` khớp
   dòng `--tu-do` trong `run`. Tái lập số cũ phải viết tường minh `--round-trip 0 --tu-do 0`.
   SỐ ĐÚNG (28-11, `git_dirty_code=false`, **chỉ CSV đã commit**: 48 file / **31 phiên ĐO ĐƯỢC / 6 002
-  frame**, settle 8 · lost 3): cấu hình cũ **ẩn 4,50 %** / chưa-xác-minh **16,11 %**; cấu hình ship
-  **ẩn 4,22 %** (ẩn-khi-còn-mask 3,53 %) / chưa-xác-minh **2,92 %**. Máy này còn 20 CSV **chưa commit**
-  (51 phiên / 13 196 frame ⇒ 4,58 %/18,28 % → 4,33 %/2,24 %) — **đừng trích**: clone sạch không tái lập được. Bảng luật trên 10 phiên đóng băng / 1 509 frame: `hien_tai` = `cham_noi_theo_dt`
+  frame**, settle 8 · lost 3): cột "cũ" **ẩn 4,50 %** / chưa-xác-minh **16,11 %** — nhưng đọc kỹ nhãn: đó là
+  `round_trip 0 · tu_do 0` **với `lost_reset 3`**, tức KHÔNG phải cấu hình đã công bố 24-11 (mà là
+  `lost_reset 0 · round_trip 0 · tu_do 0`). Cấu hình ship **ẩn 4,22 %** (ẩn-khi-còn-mask 3,53 %) /
+  chưa-xác-minh **2,92 %**. Máy này còn 20 CSV **chưa commit**
+  (51 phiên / 13 196 frame ⇒ 4,58 %/18,28 % → 4,33 %/2,24 %) — **đừng trích**: clone sạch không tái lập được.
+  **Tái lập 24-11 ở mức TỪNG FRAME: ĐÃ ĐẠT, 0/117 dòng lệch** (`lost_reset 0 · round_trip 0 · tu_do 0`, 39
+  phiên trong `phien` của `data/replay_latch_settle_2026-11-24_metrics.json`, 22 phiên đo được/4 346 frame):
+  settle 0 → **1 420 ẩn / 1 291 còn-mask / fire 14**, settle 8 → **181 / 1 239 / 18**, settle 12 → **243 /
+  1 177 / 18** — trùng khít artifact 24-11 ở cả 39 phiên × 3 settle. Chỉ hai núm (`round_trip 0 · tu_do 0`)
+  **KHÔNG** đủ: `lost_reset` mặc định nay là 3 nên ra 940/165/218 (lệch 34 % ở settle 0) — đó là lý do phải
+  nêu **đủ 3 núm** khi nói "cấu hình cũ". Bảng luật trên 10 phiên đóng băng / 1 509 frame: `hien_tai` = `cham_noi_theo_dt`
   **6 báo · ẩn 3,71 % · chưa-xác-minh 2,39 % · không-tin-cậy 6,10 % · đuôi 1,33 % · 7/7 ca đúng · vẫn báo ca
   SAI 1/1**; xếp hạng recall KHÔNG đổi (`theo_dt` 3/7 · `van_toc_lich_su` 6/7 · `chi_khi_cham_600` 1/7) ⇒
   "cấm nới ngưỡng" giữ nguyên. **Cái giá phải nói kèm:** `tu_do 17` chính là thứ kéo "chưa-xác-minh"

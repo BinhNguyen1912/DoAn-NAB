@@ -179,3 +179,33 @@ dòng, đối chiếu JSON), **VERDICT: merge được**, còn 4 P2/P3 mới:
 `test_identity_guard`, `test_replay_latch_settle`, `test_eval_gate_rules`, `test_provenance_csv`).
 Diễn tập chứng test **cắn**: bỏ guard `_co_cong_nghi` khỏi `_tu_ve_do_steps` ⇒
 `test_run_info_ghi_dung_ba_trang_thai` **ĐỎ**; khôi phục ⇒ xanh.
+
+## 🧪 Vòng review thứ 3 (commit `49647c5`) + tái lập 24-11 ở mức TỪNG FRAME
+
+**Review vòng 3** (diff `0080359..49647c5`, tiến trình `pi -p --tools read` độc lập): **0 P0 · 0 P1 · 2 P2 ·
+5 P3 — VERDICT: merge được**. Reviewer tự chạy lại `ruff` + 103 test và tự diễn tập "test có cắn" (thay
+`_tu_ve_do_steps` bằng bản cũ **trong bộ nhớ**, không sửa file ⇒ `run_info` ra `0` thay vì `None`).
+
+Đã sửa trong commit này:
+
+- **P2** — câu khuyên cho `--tu-do` dùng chung cho mọi đường: khi `smooth_display: true` (từ YAML) thì
+  `args.smooth` ĐÃ `True` ⇒ khuyên "thêm `--smooth`" là khuyên điều **không cứu được** (thứ thiếu là
+  `--display`). Nay lý do chọn theo đường: `headless` / `display` + smooth-từ-YAML / còn lại.
+- **P2** — `--cong-mat` vẫn bị nuốt **im lặng** trên đường headless (cờ của chính việc 28-11): `run_info`
+  ghi `cong_mat: null` mà người chạy tưởng đã bật ⇒ thêm vào cảnh báo.
+- **P3** — `--lost-reset` không phải tên cờ thật (`--lost-reset-streak`), trước chỉ chạy được nhờ viết tắt
+  argparse ⇒ dùng tên đầy đủ trong thông điệp + test; `--box-smooth-tau-ms` cũng bị nuốt ⇒ khai luôn; cảnh
+  báo headless in **trước** khi mở nguồn (nguồn hỏng thì trước đây không có dòng nào); sửa câu nói quá
+  "`tu_ve_do_steps` từng ghi 17" → "**sẽ** ghi 17" (lỗ hổng tiềm ẩn: `configs/default.yaml` đang
+  `smooth_display: false` nên chưa lệnh nào đi qua).
+
+**Tái lập 24-11 ở mức TỪNG FRAME — ĐẠT.** Chạy
+`replay_latch_settle.py --settle 0,8,12 --lost-reset 0 --round-trip 0 --tu-do 0` trên đúng 39 phiên trong
+`phien` của `data/replay_latch_settle_2026-11-24_metrics.json` (tất cả còn file; 22 phiên đo được/4 346
+frame): **0/117 dòng lệch** (39 phiên × 3 settle), tổng trùng khít — settle 0 → **1 420 ẩn / 1 291
+còn-mask / fire 14**, settle 8 → **181 / 1 239 / 18**, settle 12 → **243 / 1 177 / 18**.
+
+**Phát hiện khi làm (đã ghi vào AGENTS §6 + plan):** `round_trip 0 · tu_do 0` **một mình KHÔNG** tái lập
+24-11 — hồi đó `lost_reset` mặc định là **0**, nay là **3** ⇒ ra 940/165/218 (lệch **34 %** ở settle 0). Nên
+"cấu hình cũ" phải nêu **đủ 3 núm**, và artifact `data/replay_latch_settle_2026-11-28_cu_metrics.json`
+(`16,11 %`) là **"cũ-một-phần"** (`lost 3 · rt 0 · tu_do 0`), **không** phải cấu hình đã công bố 24-11.

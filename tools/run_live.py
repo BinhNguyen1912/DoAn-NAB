@@ -730,15 +730,30 @@ def _canh_bao_co_bi_nuot(args, duong):
     bo = []
     tu_do = getattr(args, "nghi_tu_ve_do_steps", None)
     if tu_do is not None and duong != "smooth":
-        bo.append(("--tu-do", tu_do, "chỉ có tác dụng khi có --smooth"))
+        # Câu khuyên phải theo ĐƯỜNG, không dùng một câu chung (review độc lập 28-11, P2): khi
+        # `smooth_display: true` trong YAML thì `args.smooth` ĐÃ True ⇒ khuyên "thêm --smooth" là
+        # khuyên điều không cứu được; thứ đang thiếu là `--display`.
+        if duong == "headless":
+            ly_do = "đường headless không dựng cổng nghi"
+        elif getattr(args, "smooth", False):
+            ly_do = "smooth bật từ YAML nhưng phiên không có --display"
+        else:
+            ly_do = "chỉ có tác dụng khi có --smooth"
+        bo.append(("--tu-do", tu_do, ly_do))
     if duong == "headless":
+        # `--cong-mat` cũng thuộc lớp lỗi này (review độc lập 28-11, P2): cờ của chính việc 28-11 mà
+        # `run_info` ghi `cong_mat: null` trong khi người chạy tưởng đã bật.
+        if getattr(args, "cong_mat", False):
+            bo.append(("--cong-mat", True, "chỉ có tác dụng khi có --display --smooth"))
         for ten, gt in (("--settle-steps", getattr(args, "settle_steps", None)),
-                        ("--lost-reset", getattr(args, "lost_reset_streak", None)),
+                        ("--lost-reset-streak", getattr(args, "lost_reset_streak", None)),
                         ("--round-trip-steps", getattr(args, "round_trip_steps", None)),
-                        ("--max-jump-ratio", None if getattr(args, "max_jump_ratio", None) is None
-                         else args.max_jump_ratio)):
+                        ("--max-jump-ratio", getattr(args, "max_jump_ratio", None))):
             if gt is not None:
                 bo.append((ten, gt, "đường headless không dựng cổng nghi"))
+        tau = getattr(args, "box_smooth_tau_ms", None)
+        if tau is not None:
+            bo.append(("--box-smooth-tau-ms", tau, "đường headless không vẽ ô ra màn hình"))
     for ten, gt, ly_do in bo:
         print(f"[pipeline] CẢNH BÁO: bỏ qua `{ten} {gt}` — {ly_do} (run_info sẽ ghi `null`)")
 
@@ -1030,6 +1045,9 @@ def _run_headless(engine, args):
     progress_total = None
     on_frame = None
     interrupted = False
+    # Khai cờ bị bỏ TRƯỚC khi mở nguồn (review độc lập 28-11, P3): nguồn hỏng thì phiên chết ngay và
+    # người chạy không bao giờ đọc được lời giải thích vì sao `--tu-do`/`--settle-steps` không có tác dụng.
+    _canh_bao_co_bi_nuot(args, "headless")
     try:
         # Đọc trước 1 frame để suy ra bbox mặc định (nguồn mở 2 lần — chấp nhận được với webcam)
         peek = open_video_source(args.source).open()
@@ -1076,7 +1094,6 @@ def _run_headless(engine, args):
             on_frame = _dump_mask_callback(dump_dir, dump_frames, info, base=on_frame)
         # Đường HEADLESS: `run_tracking` KHÔNG dựng `IdentityWatch` (cổng nghi chỉ tồn tại trên 3
         # đường tương tác) ⇒ `run_info` phải ghi `settle_steps/max_jump_ratio = None` thay vì 8/0.25.
-        _canh_bao_co_bi_nuot(args, "headless")
         args._co_cong_nghi = False
         summary = run_tracking(
             source=args.source,
