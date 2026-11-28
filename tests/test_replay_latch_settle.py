@@ -262,3 +262,35 @@ class TestCauHinhShip:
         assert p["so_csv_bi_loc"] == 1
         assert p["ten_csv_bi_loc"] == ["demoip_b_metrics.csv"]
         assert p["nguon"] == ["demoip_a_metrics.csv"], "chỉ file đã commit được dùng"
+
+    def test_chi_phien_tai_lap_dung_pool(self, tmp_path, monkeypatch):
+        """`--chi-phien` (review vòng 4, P2): tái lập ĐÚNG pool của artifact cũ bằng MỘT lệnh.
+
+        Claim "0/117 dòng lệch" mà lệnh ghi trong docs phải copy 39 CSV vào thư mục tạm là claim
+        không chạy được ⇒ không ai kiểm lại. Cờ này lọc theo `phien` của artifact cũ.
+        """
+        import scripts.provenance_csv as P
+
+        _ghi_csv(tmp_path / "demoip_a_metrics.csv", _phien([100] * 10 + [400] + [400] * 30))
+        _ghi_csv(tmp_path / "demoip_b_metrics.csv", _phien([100] * 10 + [400] + [400] * 30))
+        (tmp_path / "cu.json").write_text(
+            json.dumps({"phien": [{"ten": "demoip_a_metrics.csv"}]}), encoding="utf-8")
+        monkeypatch.setattr(rls, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
+        monkeypatch.setattr(P, "_git_ls_files",
+                            lambda root: {"demoip_a_metrics.csv", "demoip_b_metrics.csv"})
+        out = tmp_path / "kq.json"
+        assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "8",
+                         "--chi-csv-da-commit", "--chi-phien", "cu.json", "--out", str(out)]) == 0
+        p = json.loads(out.read_text(encoding="utf-8"))
+        assert p["nguon"] == ["demoip_a_metrics.csv"]
+        assert p["chi_phien"] == {"artifact": "cu.json", "giu": 1, "bo": 1}
+
+    def test_chi_phien_khong_co_danh_sach_thi_tu_choi(self, tmp_path, monkeypatch):
+        """Artifact không có `phien` ⇒ thoát 1, KHÔNG đo tiếp với pool đầy đủ (sẽ trông như khớp)."""
+        _ghi_csv(tmp_path / "demoip_a_metrics.csv", _phien([100] * 10 + [400]))
+        (tmp_path / "cu.json").write_text(json.dumps({"x": 1}), encoding="utf-8")
+        monkeypatch.setattr(rls, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
+        assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "8",
+                         "--chi-phien", "cu.json", "--out", str(tmp_path / "kq.json")]) == 1

@@ -727,35 +727,46 @@ def _canh_bao_co_bi_nuot(args, duong):
 
     Chỉ cảnh báo khi người dùng TRUYỀN cờ (`is not None`): cảnh báo mặc định là nhiễu.
     """
-    bo = []
+    bo = []                                  # [(tên cờ, giá trị | None nếu boolean, lý do)]
+    if duong == "headless":
+        ly_do_headless = "đường headless không dựng cổng nghi"
+        if getattr(args, "smooth", False):
+            # `smooth_display: true` từ YAML + KHÔNG `--display` vẫn đi headless ⇒ khuyên "thêm
+            # --smooth" là khuyên điều không cứu được (review vòng 3, P2).
+            ly_do_headless += " (`--smooth` bật từ YAML không cứu được vì thiếu `--display`)"
     tu_do = getattr(args, "nghi_tu_ve_do_steps", None)
     if tu_do is not None and duong != "smooth":
-        # Câu khuyên phải theo ĐƯỜNG, không dùng một câu chung (review độc lập 28-11, P2): khi
-        # `smooth_display: true` trong YAML thì `args.smooth` ĐÃ True ⇒ khuyên "thêm --smooth" là
-        # khuyên điều không cứu được; thứ đang thiếu là `--display`.
-        if duong == "headless":
-            ly_do = "đường headless không dựng cổng nghi"
-        elif getattr(args, "smooth", False):
-            ly_do = "smooth bật từ YAML nhưng phiên không có --display"
-        else:
-            ly_do = "chỉ có tác dụng khi có --smooth"
-        bo.append(("--tu-do", tu_do, ly_do))
+        bo.append(("--tu-do", tu_do,
+                   ly_do_headless if duong == "headless" else "chỉ có tác dụng khi có `--smooth`"))
+    tau = getattr(args, "box_smooth_tau_ms", None)
+    if tau is not None and duong != "smooth":
+        # `--box-smooth-tau-ms` cũng bị nuốt trên `--display` không `--smooth` (review vòng 4, P2):
+        # `run_interactive` không có tham số này nên cờ chết, `run_info` ghi `null`.
+        bo.append(("--box-smooth-tau-ms", tau,
+                   ly_do_headless if duong == "headless"
+                   else "chỉ có tác dụng khi có `--smooth`"))
     if duong == "headless":
-        # `--cong-mat` cũng thuộc lớp lỗi này (review độc lập 28-11, P2): cờ của chính việc 28-11 mà
-        # `run_info` ghi `cong_mat: null` trong khi người chạy tưởng đã bật.
+        # `--cong-mat` cũng thuộc lớp lỗi này (review vòng 4, P2): cờ của chính việc 28-11 mà `run_info`
+        # ghi `cong_mat: null` trong khi người chạy tưởng đã bật. In KHÔNG kèm giá trị: cờ boolean mà in
+        # `--cong-mat True` thì copy vào lệnh là argparse báo "unrecognized arguments: True" (P3).
         if getattr(args, "cong_mat", False):
-            bo.append(("--cong-mat", True, "chỉ có tác dụng khi có --display --smooth"))
+            bo.append(("--cong-mat", None, "chỉ có tác dụng khi có `--display --smooth`"))
         for ten, gt in (("--settle-steps", getattr(args, "settle_steps", None)),
                         ("--lost-reset-streak", getattr(args, "lost_reset_streak", None)),
                         ("--round-trip-steps", getattr(args, "round_trip_steps", None)),
                         ("--max-jump-ratio", getattr(args, "max_jump_ratio", None))):
             if gt is not None:
-                bo.append((ten, gt, "đường headless không dựng cổng nghi"))
-        tau = getattr(args, "box_smooth_tau_ms", None)
-        if tau is not None:
-            bo.append(("--box-smooth-tau-ms", tau, "đường headless không vẽ ô ra màn hình"))
+                bo.append((ten, gt, ly_do_headless))
+    if not bo:
+        return
+    # Đuôi "(run_info sẽ ghi null)" chỉ đúng khi phiên CÓ ghi run_info (review vòng 4, P3): không
+    # `--metrics*` thì `_write_run_info` trả `None` và không có file nào để ghi.
+    co_run_info = run_info_path_for(getattr(args, "metrics_csv", None),
+                                    getattr(args, "metrics_summary", None)) is not None
+    duoi = " (run_info sẽ ghi `null`)" if co_run_info else ""
     for ten, gt, ly_do in bo:
-        print(f"[pipeline] CẢNH BÁO: bỏ qua `{ten} {gt}` — {ly_do} (run_info sẽ ghi `null`)")
+        hien = ten if gt is None else f"{ten} {gt}"
+        print(f"[pipeline] CẢNH BÁO: bỏ qua `{hien}` — {ly_do}{duoi}")
 
 
 def _write_run_info(args, metrics=None):
@@ -833,13 +844,20 @@ def _write_run_info(args, metrics=None):
         # 28-11: cổng MẶT. `cong_mat` = cổng có bật không (chỉ `--smooth`), `bam_mat_n` = số bước
         # thật sự bị ẩn. Thiếu 2 trường này thì một phiên có/không cổng TRÔNG Y HỆT NHAU, và
         # "cổng có bắt đúng ca bám mặt không" chỉ còn cách đọc lại video bằng mắt.
+        # 28-11 (review vòng 4, P1): phải qua `_co_cong_nghi` như 4 cờ cổng kia. `--smooth` mà KHÔNG
+        # `--display` đi đường HEADLESS (`_run_headless` đặt `_co_cong_nghi = False`), không dựng
+        # `CongMat`, nhưng biểu thức cũ chỉ kiểm `args.smooth` ⇒ run_info khai cổng ĐANG BẬT (và
+        # `bam_mat_n: 0` đứng cạnh = đúng bẫy "0 ≠ chưa đo"), trái với chính câu cảnh báo in ra.
         cong_mat=(bool(getattr(args, "cong_mat", False))
-                  if getattr(args, "smooth", False) else None),
+                  if (getattr(args, "_co_cong_nghi", True)
+                      and getattr(args, "smooth", False)) else None),
         # `None` khi cổng KHÔNG bật: `0` chỉ có nghĩa "cổng bật mà không ẩn bước nào". Thiếu phân
         # biệt này thì `bam_mat_n: 0` đứng cạnh `cong_mat: false` đọc thành "đã đo được 0" — đúng
         # bẫy "0/None ≠ đã đo" (AGENTS §6, review độc lập 28-11 P3).
         bam_mat_n=((getattr(args, "_bam_mat_n", None) or 0)
-                   if (getattr(args, "smooth", False) and getattr(args, "cong_mat", False)) else None),
+                   if (getattr(args, "_co_cong_nghi", True)
+                       and getattr(args, "smooth", False)
+                       and getattr(args, "cong_mat", False)) else None),
         # `settle_steps` của cổng nghi — số frame ẩn phụ thuộc TRỰC TIẾP vào nó, và nó đổi theo nhịp
         # VOS (8 bước = 1,3 s ở 6,3 bước/s nhưng 1,94 s ở 4,12 bước/s). Thiếu trường này thì phiên
         # sau không so được với phiên trước (ticket #47).
@@ -864,9 +882,12 @@ def _write_run_info(args, metrics=None):
         # 25-11: `--box-smooth-tau-ms` ĐỔI THỨ NGƯỜI XEM THẤY (ô vẽ ra mượt hơn) mà không đổi
         # `result.bbox` ⇒ thiếu trường này thì 2 phiên TRÔNG KHÁC NHAU nhưng `run_info` y hệt, và
         # video dự phòng không tái lập được đúng cấu hình hiển thị (P2 do review độc lập 25-11 bắt).
-        # `None` = TẮT (hành vi trước 25-11); chỉ có tác dụng khi `--smooth`.
+        # `None` = TẮT (hành vi trước 25-11); chỉ có tác dụng khi `--smooth`. 28-11 (review vòng 4, P2):
+        # đường `--display` không `--smooth` cũng không dựng box smoother ⇒ phải qua `_co_cong_nghi`
+        # như `cong_mat`/`bam_mat_n`, nếu không `run_info` khai một bộ lọc chưa từng chạy.
         box_smooth_tau_ms=(getattr(args, "box_smooth_tau_ms", None)
-                          if getattr(args, "smooth", False) else None),
+                          if (getattr(args, "_co_cong_nghi", True)
+                              and getattr(args, "smooth", False)) else None),
         # 24-11: siêu tham số motion-memory ĐÃ ĐÈ (None = không đè). Thiếu trường này thì một phiên
         # thí nghiệm không phân biệt được với phiên mặc định ⇒ không tái lập được.
         model_overrides=_model_overrides(args) or None,

@@ -154,7 +154,7 @@ def _provenance():
 def tao_payload(phien, settle_list, lost_list, frame_shape, args,
                 round_trip_steps=DEFAULT_ROUND_TRIP_STEPS,
                 tu_ve_do_steps=DEMOIP_TU_VE_DO_STEPS,
-                nguon_loc="tat", bi_loc=()):
+                nguon_loc="tat", bi_loc=(), chi_phien=None):
     from src.identity_guard import DEFAULT_LOST_RESET_STREAK, DEFAULT_REACQ_GRACE_STEPS
     rev, dirty, dirty_code = _provenance()
     tong = {}
@@ -209,6 +209,9 @@ def tao_payload(phien, settle_list, lost_list, frame_shape, args,
         "nguon_loc": nguon_loc,
         "so_csv_bi_loc": len(bi_loc),
         "ten_csv_bi_loc": sorted(p.name for p in bi_loc)[:50],
+        # Pool giới hạn theo `phien` của một artifact cũ (review vòng 4, P2): phải KHAI, nếu không
+        # `--glob` đầy đủ trong `lenh` lại mô tả một pool khác với số đã đo.
+        "chi_phien": chi_phien,
         "cau_hinh_ship": {"round_trip_steps": DEFAULT_ROUND_TRIP_STEPS,
                           "tu_ve_do_steps": DEMOIP_TU_VE_DO_STEPS,
                           "nguon": "run:351 (CLI demoip) + smooth_display:476; đường web tu_do=0"},
@@ -236,6 +239,10 @@ def main(argv=None) -> int:
     ap.add_argument("--chi-csv-da-commit", action="store_true",
                     help="chỉ dùng CSV ĐÃ COMMIT (lọc bằng `git ls-files`) ⇒ `lenh` trong artifact "
                          "TÁI LẬP ĐƯỢC từ clone sạch; mặc định TẮT để không âm thầm bỏ phiên mới")
+    ap.add_argument("--chi-phien", default=None, metavar="ARTIFACT",
+                    help="chỉ dùng CSV có tên trong `phien` của một artifact replay CŨ ⇒ tái lập ĐÚNG "
+                         "pool của lần công bố trước (review độc lập vòng 4, P2: lệnh tái lập phải "
+                         "chạy được một dòng, không phải 'copy 39 file vào thư mục tạm')")
     args = ap.parse_args(argv)
 
     if args.round_trip < 0 or args.tu_do < 0:
@@ -290,6 +297,29 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 1
 
+    # Tái lập ĐÚNG pool của một artifact cũ — MỘT dòng lệnh, không cần copy file vào thư mục tạm
+    # (review độc lập vòng 4, P2: claim "0/117 dòng lệch" mà lệnh ghi trong docs không chạy được).
+    chi_phien = None
+    if args.chi_phien:
+        try:
+            cu = json.loads((Path(REPO_ROOT) / args.chi_phien).read_text(encoding="utf-8"))
+            ten_cu = {x["ten"] for x in cu.get("phien") or []}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"[LOI] không đọc được `--chi-phien {args.chi_phien}`: {exc}", file=sys.stderr)
+            return 1
+        if not ten_cu:
+            print(f"[LOI] `{args.chi_phien}` không có danh sách `phien` ⇒ không lọc được; "
+                  "KHÔNG đo tiếp với pool đầy đủ (sẽ trông như 'tái lập được')", file=sys.stderr)
+            return 1
+        giu = [p for p in paths if p.name in ten_cu]
+        chi_phien = {"artifact": args.chi_phien, "giu": len(giu), "bo": len(paths) - len(giu)}
+        print(f"[latch] CHỈ PHIÊN: {len(giu)}/{len(paths)} CSV khớp `phien` của "
+              f"{Path(args.chi_phien).name}")
+        paths = giu
+        if not paths:
+            print("[LOI] không CSV nào khớp `--chi-phien` — KHÔNG đo được", file=sys.stderr)
+            return 1
+
     phien = []
     for p in paths:
         rows = doc_cot(p)
@@ -309,7 +339,7 @@ def main(argv=None) -> int:
         return 1
 
     payload = tao_payload(phien, settle_list, lost_list, (h, w), args,
-                          args.round_trip, args.tu_do, nguon_loc, bi_loc)
+                          args.round_trip, args.tu_do, nguon_loc, bi_loc, chi_phien)
     tong0 = payload["tong"][f"{settle_list[0]}|{lost_list[0]}"]
     print(f"[latch] CẤU HÌNH: round_trip_steps={args.round_trip} · tu_ve_do_steps={args.tu_do} · "
           f"settle={settle_list} · lost_reset={lost_list} · đường={payload['cau_hinh_duong']}")

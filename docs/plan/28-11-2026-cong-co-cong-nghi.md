@@ -73,13 +73,15 @@ Chọn 1 việc: `build_watch` (replay = runtime).
         khi bỏ — đã diễn tập).
   - [x] Replay với cờ cũ tái lập số 24-11; với cờ ship ra bộ số mới **duy nhất** được phép trích;
         `git_dirty_code = false`. **Đo 28-11 — ĐẠT Ở MỨC TỪNG FRAME:** với đủ 3 núm cũ
-        (`--lost-reset 0 --round-trip 0 --tu-do 0`) trên 39 phiên trong `phien` của
-        `data/replay_latch_settle_2026-11-24_metrics.json` (22 phiên đo được/4 346 frame): **0/117 dòng
-        lệch**, tổng trùng khít (settle 0 → 1 420 ẩn/1 291 còn-mask/fire 14; settle 8 → 181/1 239/18;
-        settle 12 → 243/1 177/18). **Phát hiện khi làm:** `round_trip 0 · tu_do 0` một mình **KHÔNG** tái lập
-        24-11 — `lost_reset` mặc định nay là 3 (hồi đó 0) ⇒ ra 940/165/218, lệch 34 % ở settle 0. Nên
-        artifact `data/replay_latch_settle_2026-11-28_cu_metrics.json` là **"cũ-một-phần"** (`lost 3 · rt 0 ·
-        tu_do 0`, 16,11 %), không phải cấu hình 24-11; nhãn này phải nói đúng khi trích.
+        (`--lost-reset 0 --round-trip 0 --tu-do 0`) và `--chi-phien` trỏ artifact 24-11 (39 phiên; 22 đo
+        được/4 346 frame): **0/117 dòng lệch**. Đọc **đủ 4 cột** `ẩn / còn-mask / chưa-xác-minh / fire`:
+        settle 0 → **1 420 / 1 291 / 0 / 14**; settle 8 → **181 / 147 / 1 239 / 18**; settle 12 →
+        **243 / 205 / 1 177 / 18** (trùng khít artifact 24-11). Artifact:
+        `data/replay_latch_settle_2026-11-28_tailap2411_metrics.json`. **Phát hiện khi làm:** `round_trip 0
+        · tu_do 0` một mình **KHÔNG** tái lập 24-11 — `lost_reset` mặc định nay là 3 (hồi đó 0) ⇒ ra
+        940/165/218, lệch 34 % ở settle 0. Nên artifact `data/replay_latch_settle_2026-11-28_cu_metrics.json`
+        là **"cũ-một-phần"** (`lost 3 · rt 0 · tu_do 0`, 16,11 %), không phải cấu hình 24-11; nhãn này phải
+        nói đúng khi trích.
   - [x] Cấu hình ship trên 48 CSV đã commit: ẩn `4,22 %` · chưa-xác-minh `2,92 %`;
         `git_dirty_code = false` (`data/replay_latch_settle_2026-11-28_metrics.json`).
   - [x] Trên 10 phiên đóng băng/1 509 frame: `fire` 6 và **7/7 ca báo đúng** không đổi; `cham_noi_theo_dt`

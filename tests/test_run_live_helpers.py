@@ -335,6 +335,51 @@ class TestCanhBaoCoBiNuot:
         out = capsys.readouterr().out
         assert "--cong-mat" in out
         assert "--box-smooth-tau-ms" in out
+        # Cờ boolean KHÔNG in kèm giá trị: copy `--cong-mat True` vào lệnh là argparse báo lỗi
+        # "unrecognized arguments: True" (review vòng 4, P3).
+        assert "--cong-mat True" not in out
+
+    def test_box_smooth_tren_display_cung_duoc_khai(self, capsys):
+        """`--box-smooth-tau-ms` trên `--display` (không `--smooth`) cũng bị nuốt (review vòng 4, P2)."""
+        from tools.run_live import _canh_bao_co_bi_nuot, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--display",
+                                       "--box-smooth-tau-ms", "125"])
+        assert a.smooth is False
+        _canh_bao_co_bi_nuot(a, "display")
+        out = capsys.readouterr().out
+        assert "--box-smooth-tau-ms 125.0" in out
+        assert "--smooth" in out
+
+    def test_khong_co_metrics_thi_khong_hua_run_info(self, capsys):
+        """Không `--metrics*` ⇒ KHÔNG có `run_info` để ghi: đuôi "(run_info sẽ ghi null)" là hứa suông."""
+        from tools.run_live import _canh_bao_co_bi_nuot, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--settle-steps", "0"])
+        _canh_bao_co_bi_nuot(a, "headless")
+        out = capsys.readouterr().out
+        assert "CẢNH BÁO" in out
+        assert "run_info" not in out
+
+    def test_cong_mat_bam_mat_box_smooth_qua_co_cong_nghi(self, tmp_path):
+        """P1 review vòng 4: `cong_mat`/`bam_mat_n`/`box_smooth_tau_ms` cũng phải qua `_co_cong_nghi`.
+
+        `--smooth` mà KHÔNG `--display` đi đường headless ⇒ không dựng `CongMat`/box smoother, nhưng
+        biểu thức cũ chỉ kiểm `args.smooth` ⇒ `run_info` khai "cổng đang bật" + `bam_mat_n: 0`.
+        """
+        import json
+        from types import SimpleNamespace
+
+        from tools.run_live import _write_run_info
+
+        csv = str(tmp_path / "p_metrics.csv")
+        _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                        _bam_mat_n=5, box_smooth_tau_ms=125.0,
+                                        _co_cong_nghi=False))
+        d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+        assert d["cong_mat"] is None
+        assert d["bam_mat_n"] is None
+        assert d["box_smooth_tau_ms"] is None
 
     def test_khong_truyen_co_thi_im_lang(self, capsys):
         from tools.run_live import _canh_bao_co_bi_nuot, build_parser
@@ -372,3 +417,22 @@ class TestCanhBaoCoBiNuot:
         # lỗi đã xảy ra: `configs/default.yaml` đang `smooth_display: false` và `--tu-do 17` chỉ có ở
         # `run:351` = đường `--display --smooth` — review độc lập 28-11, P3.)
         assert ghi(smooth=True, _co_cong_nghi=False)["tu_ve_do_steps"] is None
+
+    def test_canh_bao_in_TRUOC_khi_mo_nguon(self, tmp_path, capsys):
+        """P3 review vòng 4: dời cảnh báo lên trước `open_video_source` phải có test canh.
+
+        Không có test thì ai chuyển lời gọi xuống dưới sẽ không ai bắt — mà nguồn hỏng là đúng ca
+        người chạy cần đọc lời giải thích nhất (phiên chết ngay, không có dòng nào khác).
+        """
+        import pytest
+
+        from tools.run_live import _run_headless, build_parser
+
+        a = build_parser().parse_args(["--source", str(tmp_path / "khong_co.mp4"),
+                                       "--settle-steps", "0",
+                                       "--metrics-csv", str(tmp_path / "x_metrics.csv")])
+        with pytest.raises((SystemExit, OSError, RuntimeError, ValueError)):
+            _run_headless(None, a)
+        out = capsys.readouterr().out
+        assert "CẢNH BÁO" in out
+        assert "--settle-steps 0" in out

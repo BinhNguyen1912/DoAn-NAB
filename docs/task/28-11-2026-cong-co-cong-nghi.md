@@ -200,12 +200,37 @@ Diễn tập chứng test **cắn**: bỏ guard `_co_cong_nghi` khỏi `_tu_ve_d
   `smooth_display: false` nên chưa lệnh nào đi qua).
 
 **Tái lập 24-11 ở mức TỪNG FRAME — ĐẠT.** Chạy
-`replay_latch_settle.py --settle 0,8,12 --lost-reset 0 --round-trip 0 --tu-do 0` trên đúng 39 phiên trong
-`phien` của `data/replay_latch_settle_2026-11-24_metrics.json` (tất cả còn file; 22 phiên đo được/4 346
-frame): **0/117 dòng lệch** (39 phiên × 3 settle), tổng trùng khít — settle 0 → **1 420 ẩn / 1 291
-còn-mask / fire 14**, settle 8 → **181 / 1 239 / 18**, settle 12 → **243 / 1 177 / 18**.
+`replay_latch_settle.py --glob 'data/demoip_*_metrics.csv' --chi-phien
+data/replay_latch_settle_2026-11-24_metrics.json --settle 0,8,12 --lost-reset 0 --round-trip 0 --tu-do 0`
+(39 phiên của artifact 24-11, tất cả đã commit; 22 phiên đo được/4 346 frame): **0/117 dòng lệch** (39
+phiên × 3 settle). Đọc **đủ 4 cột** `ẩn / còn-mask / chưa-xác-minh / fire`: settle 0 → **1 420 / 1 291 /
+0 / 14**; settle 8 → **181 / 147 / 1 239 / 18**; settle 12 → **243 / 205 / 1 177 / 18** — trùng khít
+artifact 24-11. Artifact: `data/replay_latch_settle_2026-11-28_tailap2411_metrics.json`.
 
 **Phát hiện khi làm (đã ghi vào AGENTS §6 + plan):** `round_trip 0 · tu_do 0` **một mình KHÔNG** tái lập
 24-11 — hồi đó `lost_reset` mặc định là **0**, nay là **3** ⇒ ra 940/165/218 (lệch **34 %** ở settle 0). Nên
 "cấu hình cũ" phải nêu **đủ 3 núm**, và artifact `data/replay_latch_settle_2026-11-28_cu_metrics.json`
 (`16,11 %`) là **"cũ-một-phần"** (`lost 3 · rt 0 · tu_do 0`), **không** phải cấu hình đã công bố 24-11.
+
+## 🧪 Vòng review thứ 4 + `--chi-phien` (để artifact TÁI LẬP ĐƯỢC)
+
+**Review vòng 4** (diff `49647c5..d3fc16c`, tiến trình `pi -p --tools read` độc lập): **2 P1 · 2 P2 · 4 P3
+— VERDICT: merge được sau khi sửa**. Hai P1 đều đúng và đều là lỗi của tôi:
+
+1. `run_info` vẫn khai `cong_mat` / `bam_mat_n` / `box_smooth_tau_ms` khi `--smooth` mà **KHÔNG** `--display`
+   (phiên đi headless, `_co_cong_nghi = False`) ⇒ đúng lớp lỗi mà cả nhánh này tồn tại để đóng, và **trái với
+   chính câu cảnh báo mới in ra** (`bam_mat_n: 0` là bẫy "0 ≠ chưa đo"). Nay cả 3 biểu thức qua
+   `_co_cong_nghi`; test `test_cong_mat_bam_mat_box_smooth_qua_co_cong_nghi` khẳng định `None` cho cả 3.
+2. Nhãn cột số tái lập **sai**: tôi viết "ẩn / còn-mask / fire" nhưng số thứ hai của settle 8/12 là
+   **chưa-xác-minh** (`147` và `205` mới là còn-mask) ⇒ đã sửa thành **đủ 4 cột** ở cả AGENTS §6, plan và
+   log. Đây đúng cặp đại lượng mà §6 cấm gọi lẫn.
+
+P2/P3 đã sửa: `--box-smooth-tau-ms` bị nuốt trên `--display`; thông điệp in `--cong-mat True` cho cờ
+boolean (copy vào lệnh là argparse báo `unrecognized arguments`); đuôi "(run_info sẽ ghi `null`)" in cả khi
+phiên không có `--metrics`; bỏ nhánh `elif` không bao giờ chạm; thêm test canh cảnh báo in **trước** khi mở
+nguồn.
+
+**P2 còn lại — claim tái lập không chạy được bằng một lệnh:** đã thêm `--chi-phien <artifact>` cho
+`scripts/replay_latch_settle.py` (lọc theo `phien` của artifact cũ, khai `chi_phien` trong payload, **từ
+chối** khi artifact không có danh sách) ⇒ claim "0/117 dòng lệch" nay tái lập bằng **một** lệnh, không phải
+copy 39 CSV vào thư mục tạm. Artifact: `data/replay_latch_settle_2026-11-28_tailap2411_metrics.json`.
