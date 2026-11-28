@@ -90,8 +90,10 @@ class TestSeedBangTrungVi:
 
         from src.metrics_logger import CSV_HEADER, FrameRecord, MetricsLogger
 
-        # 28-11: `bam_mat` (cổng MẶT) nằm SAU 2 cột này — 2 cột chẩn đoán tràn vẫn liền nhau.
-        assert CSV_HEADER[-3:-1] == ["bbox_area_ref", "bbox_area_n"]
+        # 29-11: canh theo TÊN, không theo vị trí tuyệt đối. Bản cũ (`CSV_HEADER[-3:-1]`) đã đỏ oan
+        # ngay khi thêm 4 cột nguyên liệu cổng MẶT vào cuối — mà đó là chỗ ĐÚNG để thêm cột mới.
+        i = CSV_HEADER.index("bbox_area_ref")
+        assert CSV_HEADER[i:i + 2] == ["bbox_area_ref", "bbox_area_n"], "2 cột chẩn đoán tràn phải liền nhau"
         m = MetricsLogger()
         for i in range(15):
             m.log(FrameRecord(frame_idx=i, latency_ms=10.0, score=1.0, center=(5, 5),

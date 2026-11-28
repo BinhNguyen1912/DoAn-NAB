@@ -132,3 +132,55 @@ lại ngưỡng cổng, vì `bam_mat` chỉ là **kết luận** (`1`/trống) v
 cong ngưỡng** + commit bảng nhãn; (b) phiên thật 40 s đúng kịch bản — **cần người** ngồi trước camera;
 (c) `mat_*` lên `status.json` phải đủ **6 tầng**; (d) `get_face_model.py` + sha256 + `demo_preflight`
 FAIL để clone sạch không "xanh với cổng CÂM".
+
+---
+
+## Bổ sung đêm 29-11: đóng ô "cổng MẶT có ích hay chỉ che"
+
+### Đã commit (`6cdfa00`, `82c1b54`)
+
+1. **Nguyên liệu cổng MẶT ra CSV từng bước** (`mat_phu`, `mat_chua`, `mat_tam`, `mat_n`) +
+   `CongMat.do_gan_day()` + `InferenceWorker.do_gan_day()`. **Không đổi hành vi** ⇒ không thể làm mất
+   `7/7` ca báo đúng. Test `test_replay_offline_tai_lap_dung_chuoi_bam_mat` chứng minh: chấm lại quyết
+   định cổng **offline** từ `mat_*` tái lập **đúng chuỗi `bam_mat`** (0 sai lệch) — đây là thứ trước
+   29-11 **không ai làm được** vì `bam_mat` chỉ là kết luận `1/trống`.
+2. `scripts/do_hieu_qua_cong_mat.py` — đo "ô có phủ mặt không" theo **`frame_idx` của chính phiên chạy**
+   (không cần `ti_le_bu`, không cần `_web.mp4`).
+3. `--max-mau 0` = **mọi bước** (trước đó `_chon_mau(10, 0)` trả **rỗng** ⇒ tham số "đo hết pool" của
+   plan là **câm**). Sửa + test.
+
+### Đính chính 3 số trong plan (phản biện vòng 2 bắt đúng)
+
+- "bắt 9/32, oan 3,7 %, 41 %" của ý kiến **loại cổng theo diện tích** là **bịa/không tái lập**: chỉ
+  **13/32** mẫu có `bbox_area_ratio`, và mẫu số "788 mẫu không phủ mặt" **không tồn tại**. Giữ nguyên
+  kết luận **bác** (đã có bằng chứng khác: `mask_area` hai chế độ 28-11, `NGHI` 50,5 % ngày 24-11) + nêu
+  **quy tắc đếm lại** trước khi trích.
+- "40/40 bước có `mat_phu`" — đo thật nhưng **chưa có artifact công bố** ⇒ **cấm trích** cho tới khi
+  sinh artifact trên **cây sạch** (`git_dirty_code=false`).
+- `phu`/`chua` từng bị viết **đảo nghĩa** trong chú thích: `phu` = phần **Ô** bị mặt phủ (ngưỡng 0,5);
+  `chua` = phần **MẶT** nằm trong ô (ngưỡng 0,6). Đã sửa.
+
+### Review độc lập vòng 5 — **KHÔNG chạy được** (nợ, không phải xanh)
+
+- Lần 1: `pi -p` trả **`402 billing_api_budget_exhausted`** (ghi ở log trước).
+- Lần 2 (29-11 đêm): **`401 {"type":"authentication_error","message":"Invalid credential"}`** ⇒
+  credential của `pi -p` hỏng, **không** phải lỗi code. Verdict v5 **chưa có**.
+- Hệ quả: nhánh **chưa merge-ready**. Cần một trong hai: (a) sửa credential rồi chạy lại review trên
+  `d3fc16c..HEAD`, hoặc (b) người phụ trách tự review và ghi rõ "miễn review vòng 5".
+- Làn nhanh đầy đủ đã chạy: lần 1 **1 đỏ** (`test_bbox_area_watch::test_cot_ref_va_n_kiem_lai_duoc`
+  canh `CSV_HEADER[-3:-1]` theo **vị trí tuyệt đối** ⇒ đỏ oan khi thêm 4 cột vào cuối — đúng chỗ **nên**
+  thêm). Đã đổi sang canh **theo tên**; lần 2 ghi kết quả ở dưới.
+
+### Việc tiếp theo (theo thứ tự)
+
+1. **Sinh artifact** cho `mat_*` trên cây sạch (`.scratch` phải cất đi) ⇒ mới được trích "N/N bước".
+2. **Chấm lại toàn pool theo tiêu chí CỦA CHÍNH CỔNG** (`tam ∧ phu≥0,5 ∧ chua≥0,6`, và luật 2 bước liền)
+   bằng `--max-mau 0` + `phan_bi_phu()`, kèm **đường cong ngưỡng** (`chua` 0,3/0,5/0,6/0,8 và "giao
+   >0"): mốc "3,90 %" chỉ là **một điểm** của đường cong (≥0,5 → 32 mẫu; ≥0,6 → 29; giao>0 → 123).
+   Đồng thời in **bảng lý do 17 phiên bị loại** (thiếu `bbox_w/h` — lược đồ CSV trước 21-11).
+3. **D1 (sửa cơ chế) chỉ sau khi có số**: `--tu-do`/`settle` hiện **không biết** bước bị cổng MẶT phủ
+   định; nghiệm thu phải là "≥ 3 phiên, ≥ 8 bước/đoạn có mask tô đặc lại trên **vùng mặt**". Dạng đúng
+   là **reset bộ đếm về 0** mỗi bước bị phủ định, **không** phải "đóng băng" (không có lối ra = lặp lại
+   lỗi 24-11: 44,3 % phiên trắng).
+4. **Cần người**: quay **một phiên 40 s** đúng kịch bản "vật → bỏ ra ngoài → mặt vào đúng chỗ → vật về"
+   (ô bằng chứng lớn nhất còn trống — agent không tự làm được vì cần webcam + người thật).
