@@ -414,9 +414,15 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
 - **MỌI SỐ CỦA CỔNG NGHI CÔNG BỐ TRƯỚC 28-11 LÀ CỦA CẤU HÌNH KHÔNG AI SHIP — ĐÃ SỬA 28-11, đọc kèm đủ 5 núm.**
   Bản cũ: `scripts/replay_latch_settle.py` / `scripts/eval_gate_rules.py` dựng `IdentityWatch` **không** truyền
   `round_trip_steps` (mặc định **0**, runtime **2**) và **không có** `tu_ve_do_steps` (mặc định **0**,
-  `./run demoip` **17**) ⇒ `7/7` · `4,24 %` · `16,20 %` là số của cấu hình *không ai chạy*. Nay hai script mặc
+  `./run demoip` **17**) ⇒ `7/7` · `4,24 %` · `16,20 %` là số của cấu hình *không ai chạy* **trên pool 26
+  phiên thời đó**; cùng cấu hình 0/0 đo trên pool 31 phiên ĐO ĐƯỢC hiện có ra `4,50 %`/`16,11 %` — đổi
+  pool là đổi mẫu số, **đừng trộn hai cột**. Nay hai script mặc
   định = cấu hình ship, artifact tự khai `round_trip_steps`/`tu_ve_do_steps`/`khop_cau_hinh_ship` và in CẢNH
-  BÁO khi lệch; `tests/test_replay_latch_settle.py::TestCauHinhShip` (3 test, **đã kiểm là ĐỎ** khi hạ mặc định)
+  BÁO khi lệch; `cau_hinh_duong` (`cli-demoip` = 2/17 · `web` = 2/0 · `khac`) thay cho một boolean "đang
+  ship" trả lời cho hai đường, và `--chi-csv-da-commit` lọc bằng `git ls-files` + payload tự khai
+  `nguon_loc`/`so_csv_bi_loc` (thiếu khai thì `lenh` ghi glob đầy đủ mà pool lại nhỏ hơn — đúng P1 mà
+  review 28-11 ném ra). `tests/test_replay_latch_settle.py::TestCauHinhShip` (4 test, **2/3 đã diễn tập
+  ĐỎ**: hạ mặc định hàm ⇒ 1 test đỏ, hạ mặc định CLI ⇒ 1 test đỏ)
   canh mặc định đó, `tests/test_identity_guard.py::TestHangSoCauHinhShip` canh `DEMOIP_TU_VE_DO_STEPS` khớp
   dòng `--tu-do` trong `run`. Tái lập số cũ phải viết tường minh `--round-trip 0 --tu-do 0`.
   SỐ ĐÚNG (28-11, `git_dirty_code=false`, **chỉ CSV đã commit**: 48 file / **31 phiên ĐO ĐƯỢC / 6 002

@@ -240,3 +240,31 @@ class TestBoxSmoothRunInfo:
         assert (getattr(a, "box_smooth_tau_ms", None) if getattr(a, "smooth", False) else None) is None
         b = build_parser().parse_args(["--source", "0", "--smooth", "--box-smooth-tau-ms", "125"])
         assert (getattr(b, "box_smooth_tau_ms", None) if b.smooth else None) == 125.0
+
+
+class TestRoundTripSteps:
+    """28-11 (review độc lập, P2): `_round_trip_steps` thiếu guard `_co_cong_nghi` ⇒ phiên headless
+    (`./run video`) ghi `run_info.round_trip_steps: 2` — khai một cổng CHƯA TỪNG CHẠY, đúng lớp lỗi
+    `_settle_steps` đã sửa ngày 24-11. Đường `--display` (không `--smooth`) cũng từng không được
+    forward cờ xuống `run_interactive` ⇒ `--round-trip-steps 0` bị nuốt im lặng.
+    """
+
+    def test_mac_dinh_va_0_khong_bi_nuot(self):
+        from types import SimpleNamespace
+
+        from src.identity_guard import DEFAULT_ROUND_TRIP_STEPS
+        from tools.run_live import _round_trip_steps
+
+        assert _round_trip_steps(SimpleNamespace()) == DEFAULT_ROUND_TRIP_STEPS == 2
+        assert _round_trip_steps(SimpleNamespace(round_trip_steps=None)) == DEFAULT_ROUND_TRIP_STEPS
+        assert _round_trip_steps(SimpleNamespace(round_trip_steps=0)) == 0
+        assert _round_trip_steps(SimpleNamespace(round_trip_steps=-1)) == 0
+
+    def test_headless_ghi_none(self):
+        """Headless KHÔNG dựng `IdentityWatch` ⇒ `None` (chưa chạy), không phải 2 (đã chạy)."""
+        from types import SimpleNamespace
+
+        from tools.run_live import _round_trip_steps
+
+        a = SimpleNamespace(round_trip_steps=0, _co_cong_nghi=False)
+        assert _round_trip_steps(a) is None

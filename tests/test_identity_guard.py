@@ -698,6 +698,9 @@ class TestHangSoCauHinhShip:
         from src.identity_guard import DEMOIP_TU_VE_DO_STEPS
 
         text = (Path(__file__).resolve().parents[1] / "run").read_text(encoding="utf-8")
-        moi = re.findall(r"--tu-do\s+(\d+)", text)
+        # Chỉ đọc DÒNG LỆNH: quét cả comment thì ai thêm chú thích "`--tu-do 0` = tắt" là test đỏ oan
+        # (review độc lập 28-11, P3).
+        lenh = [d for d in text.splitlines() if not d.lstrip().startswith("#")]
+        moi = re.findall(r"--tu-do\s+(\d+)", "\n".join(lenh))
         assert moi, "không thấy `--tu-do` trong `run` — đổi lệnh thì phải cập nhật hằng số + test"
         assert {int(v) for v in moi} == {DEMOIP_TU_VE_DO_STEPS}

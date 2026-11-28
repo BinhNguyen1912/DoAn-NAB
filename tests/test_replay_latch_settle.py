@@ -216,6 +216,7 @@ class TestCauHinhShip:
         assert p["round_trip_steps"] == DEFAULT_ROUND_TRIP_STEPS
         assert p["tu_ve_do_steps"] == DEMOIP_TU_VE_DO_STEPS
         assert p["khop_cau_hinh_ship"] is True
+        assert p["cau_hinh_duong"] == "cli-demoip"
         # 41 frame (10 êm · nhảy · 30 êm): `tu_do=17` ⇒ ẨN 8 frame rồi CHƯA XÁC MINH 9, tổng 17 —
         # KHÔNG phải 31 (số của `tu_do=0`). Đây là chỗ bắt được "mặc định bị bỏ rơi".
         t = p["tong"][f"8|{DEFAULT_LOST_RESET_STREAK}"]
@@ -227,9 +228,10 @@ class TestCauHinhShip:
         """`--tu-do 0 --round-trip 0` = tái lập số công bố cũ, và PHẢI in cảnh báo."""
         p = self._chay(tmp_path, monkeypatch, ("--round-trip", "0", "--tu-do", "0"))
         assert p["khop_cau_hinh_ship"] is False
+        assert p["cau_hinh_duong"] == "khac"
         t = p["tong"][f"8|{DEFAULT_LOST_RESET_STREAK}"]
         assert t["frame_an"] + t["frame_chua_xac_minh"] == 31
-        assert "KHÔNG phải cấu hình đang ship" in capsys.readouterr().out
+        assert "KHÔNG khớp đường nào đang ship" in capsys.readouterr().out
 
     def test_ham_replay_cung_phai_co_mac_dinh_ship(self):
         """Canh cả HÀM (không chỉ `main`): nơi khác import `replay()` cũng không được rơi về 0/0."""
@@ -238,3 +240,25 @@ class TestCauHinhShip:
         sig = inspect.signature(rls.replay).parameters
         assert sig["round_trip_steps"].default == DEFAULT_ROUND_TRIP_STEPS
         assert sig["tu_ve_do_steps"].default == DEMOIP_TU_VE_DO_STEPS
+
+    def test_chi_csv_da_commit_duoc_khai_trong_payload(self, tmp_path, monkeypatch):
+        """P1 (review độc lập 28-11): lọc file CHƯA commit phải KHAI, không được im lặng.
+
+        Nếu chỉ lọc mà không ghi `nguon_loc`/`so_csv_bi_loc` thì `lenh` trong artifact ghi glob đầy đủ
+        trong khi pool nhỏ hơn ⇒ chạy lại ra số khác mà người đọc không biết vì sao.
+        """
+        import scripts.provenance_csv as P
+
+        for ten in ("demoip_a_metrics.csv", "demoip_b_metrics.csv"):
+            _ghi_csv(tmp_path / ten, _phien([100] * 10 + [400] + [400] * 30))
+        monkeypatch.setattr(rls, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
+        monkeypatch.setattr(P, "_git_ls_files", lambda root: {"demoip_a_metrics.csv"})
+        out = tmp_path / "kq.json"
+        assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "8",
+                         "--chi-csv-da-commit", "--out", str(out)]) == 0
+        p = json.loads(out.read_text(encoding="utf-8"))
+        assert p["nguon_loc"] == "git-ls-files"
+        assert p["so_csv_bi_loc"] == 1
+        assert p["ten_csv_bi_loc"] == ["demoip_b_metrics.csv"]
+        assert p["nguon"] == ["demoip_a_metrics.csv"], "chỉ file đã commit được dùng"

@@ -119,6 +119,9 @@ Bảng luật (10 phiên đóng băng / 1 509 frame, cấu hình ship): `hien_ta
 sau 17 bước bám êm, có thể trên VÙNG SAI. Bộ đo này không phân biệt "về đúng" với "về sai" (cần nhãn người
 trên chính phiên đó) ⇒ **cấm** đọc 2,92 % thành "bám đúng hơn".
 
-**Artifact.** `data/replay_latch_settle_2026-11-28_metrics.json` (cấu hình ship, 51 phiên) ·
-`data/eval_gate_rules_2026-11-28_metrics.json` (10 phiên đóng băng, cấu hình ship) — cả hai có
-`round_trip_steps`, `tu_ve_do_steps`, `khop_cau_hinh_ship: true`, `git_dirty_code: false`.
+**Artifact.** `data/replay_latch_settle_2026-11-28_metrics.json` (cấu hình ship; **48 file đã commit /
+31 phiên ĐO ĐƯỢC / 6 002 frame**; 20 CSV chưa commit bị loại bằng `--chi-csv-da-commit`) ·
+`data/replay_latch_settle_2026-11-28_cu_metrics.json` (`--round-trip 0 --tu-do 0`, **cùng pool** — cột
+"cũ" của bảng trên) ·
+`data/eval_gate_rules_2026-11-28_metrics.json` (10 phiên đóng băng, cấu hình ship) — cả ba có
+`round_trip_steps`, `tu_ve_do_steps`, `cau_hinh_duong`, `nguon_loc`, `git_dirty_code: false`.

@@ -56,8 +56,10 @@ from src.identity_guard import (  # noqa: E402
     TRANG_THAI_CHUA_XAC_MINH,
     TRANG_THAI_NGHI,
     IdentityWatch,
+    duong_dung_cua_cong,
     search_window_radius,
 )
+from scripts.provenance_csv import loc_da_commit  # noqa: E402
 
 ZERO = (0, 0, 0, 0)
 FRAME_SHAPE = (480, 640)          # relay/webcam demo; CSV không lưu kích thước khung
@@ -327,17 +329,31 @@ def main(argv=None) -> int:
                     help="tự về `ok` sau N bước bám êm KHÔNG có cú nhảy mới "
                          f"(mặc định {DEMOIP_TU_VE_DO_STEPS} = giá trị `./run demoip` ship; "
                          "0 = tắt, đường web đang là 0)")
+    ap.add_argument("--chi-csv-da-commit", action="store_true",
+                    help="chỉ dùng CSV ĐÃ COMMIT (lọc bằng `git ls-files`) ⇒ `lenh` trong artifact "
+                         "TÁI LẬP ĐƯỢC từ clone sạch; mặc định TẮT để không âm thầm bỏ phiên mới")
     args = ap.parse_args(argv)
 
     if args.round_trip < 0 or args.tu_do < 0:
         print("[LOI] --round-trip và --tu-do phải >= 0", file=sys.stderr)
         return 2
-    khop_ship = (args.round_trip == DEFAULT_ROUND_TRIP_STEPS
-                 and args.tu_do == DEMOIP_TU_VE_DO_STEPS)
+    duong = duong_dung_cua_cong(args.round_trip, args.tu_do)
+    khop_ship = duong == "cli-demoip"
 
     paths = sorted(Path(REPO_ROOT).glob(args.glob))
     if not paths:
         print(f"[LOI] không có CSV nào khớp {args.glob!r}", file=sys.stderr)
+        return 1
+    # P1 (review độc lập 28-11): cùng lỗi với `replay_latch_settle` — `lenh` ghi glob nhưng pool nhỏ
+    # hơn (file chưa commit bị bỏ) ⇒ chạy lại ra số khác. Nay lọc TƯỜNG MINH và KHAI vào payload.
+    paths, bi_loc, nguon_loc = loc_da_commit(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    if nguon_loc == "git-loi":
+        print("[cong] CẢNH BÁO: không đọc được `git ls-files` ⇒ KHÔNG lọc được file chưa commit; "
+              "artifact này có thể không tái lập được", file=sys.stderr)
+    elif bi_loc:
+        print(f"[cong] LỌC: chỉ CSV ĐÃ COMMIT — bỏ {len(bi_loc)} file chưa commit khỏi pool")
+    if not paths:
+        print(f"[LOI] lọc xong KHÔNG còn CSV nào (bỏ {len(bi_loc)})", file=sys.stderr)
         return 1
 
     luat_list = ["cham_noi_theo_dt", "hien_tai", "theo_dt", "van_toc_lich_su", "theo_dt_va_dien_tich",
@@ -442,20 +458,35 @@ def main(argv=None) -> int:
         # ai trích nhầm nữa.
         "round_trip_steps": args.round_trip,
         "tu_ve_do_steps": args.tu_do,
+        # HAI đường runtime ship HAI cấu hình (CLI `2/17`, web `2/0`) ⇒ `cau_hinh_duong` mới là nhãn
+        # đúng; `khop_cau_hinh_ship` giữ nghĩa hẹp "đúng đường CLI demoip" (review 28-11, P2).
+        "cau_hinh_duong": duong,
         "khop_cau_hinh_ship": khop_ship,
+        # P1 (review 28-11): lọc file chưa commit thì phải KHAI, nếu không `lenh` không tái lập được.
+        "nguon_loc": nguon_loc,
+        "so_csv_bi_loc": len(bi_loc),
+        "ten_csv_bi_loc": sorted(p.name for p in bi_loc)[:50],
         "so_phien_doc_duoc": len(phien), "so_phien_bo_qua": bo_qua,
-        "so_phien_khop_100pct": len(dung_config),
+        # P3 (review 28-11): tên cũ `so_phien_khop_100pct` đọc thành "số phiên khớp 100 %" nhưng thực
+        # chất = số phiên trong DANH SÁCH ĐÓNG BĂNG (sinh 24-11 dưới cấu hình 0/0 ⇒ dưới cấu hình
+        # ship không còn bảo đảm khớp 100 %).
+        "so_phien_dong_bang": len(dung_config),
+        "khop_pct_cua_nhom": sorted({p.get("khop_pct") for p in dung_config
+                                     if p.get("khop_pct") is not None}),
         "ghi_chu_nhan": "7 ca DUNG do 1 nguoi dan tren video HUD => chi dung de kiem 'co bo ca dung "
                         "nao khong'; 0 ca SAI da xac nhan.",
         "tong": tong, "phien": phien,
     }
 
     print(f"[cong] CẤU HÌNH: round_trip_steps={args.round_trip} · tu_ve_do_steps={args.tu_do} · "
-          f"settle={args.settle} · lost_reset={DEFAULT_LOST_RESET_STREAK}")
-    if not khop_ship:
-        print(f"[cong] CẢNH BÁO: cấu hình NÀY KHÔNG phải cấu hình đang ship "
-              f"(round_trip={DEFAULT_ROUND_TRIP_STEPS} · tu_do={DEMOIP_TU_VE_DO_STEPS}) ⇒ chỉ dùng để "
-              f"TÁI LẬP bảng cũ, KHÔNG trích vào báo cáo")
+          f"settle={args.settle} · lost_reset={DEFAULT_LOST_RESET_STREAK} · đường={duong}")
+    if duong == "khac":
+        print(f"[cong] CẢNH BÁO: cấu hình này KHÔNG khớp đường nào đang ship — CLI demoip là "
+              f"({DEFAULT_ROUND_TRIP_STEPS}, {DEMOIP_TU_VE_DO_STEPS}), đường web là "
+              f"({DEFAULT_ROUND_TRIP_STEPS}, 0) ⇒ chỉ dùng để TÁI LẬP bảng cũ")
+    elif duong == "web":
+        print("[cong] LƯU Ý: đây là cấu hình đường WEB (không có `--tu-do`), KHÔNG phải CLI demoip "
+              "⇒ ghi rõ đường khi trích số")
     print(f"[cong] {len(phien)} phiên ĐỌC ĐƯỢC (bỏ {bo_qua} phiên thiếu cột `mask_area`); "
           f"nhóm SO SÁNH CHI PHÍ = **{len(nhom)} phiên / {n_nhom} frame** "
           f"(mọi số dưới đây cùng mẫu số này)")

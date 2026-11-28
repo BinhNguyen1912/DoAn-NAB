@@ -653,9 +653,15 @@ def _round_trip_steps(args):
     `None` ⇒ mặc định của `IdentityWatch` (2, số đã đo là an toàn). `0` = TẮT (hành vi trước 25-11,
     để tái lập số phiên cũ). Luật này KHÔNG phải "sửa báo oan": đo trên 10 phiên có nhãn ⇒ không đổi
     frame nào; ca báo oan đã xác nhận `085815#47` vẫn báo.
+
+    `None` cũng là giá trị ĐÚNG cho đường headless (`run_tracking` không dựng `IdentityWatch`): thiếu
+    guard `_co_cong_nghi` thì `./run video` ghi `round_trip_steps: 2` — khai một cổng CHƯA TỪNG CHẠY
+    (review độc lập 28-11, P2; cùng lớp với `_settle_steps` 24-11).
     """
     from src.identity_guard import DEFAULT_ROUND_TRIP_STEPS
 
+    if not getattr(args, "_co_cong_nghi", True):
+        return None
     v = getattr(args, "round_trip_steps", None)
     return DEFAULT_ROUND_TRIP_STEPS if v is None else max(0, int(v))
 
@@ -958,6 +964,9 @@ def _run_display(engine, args):
                 settle_steps=_settle_steps(args),
                 lost_reset_streak=_lost_reset_streak(args),
                 max_jump_ratio=args.max_jump_ratio,
+                # 28-11 (review độc lập, P2): trước đây KHÔNG forward ⇒ `--round-trip-steps 0` bị nuốt
+                # im lặng trên đường `--display` (không `--smooth`) trong khi `run_info` ghi 0.
+                round_trip_steps=_round_trip_steps(args),
             )
     except KeyboardInterrupt:
         interrupted = True

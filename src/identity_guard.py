@@ -174,6 +174,24 @@ DEFAULT_ROUND_TRIP_THETA = 0.3          # × max(w,h) của ô tin cậy
 # `tests/test_identity_guard.py` canh hằng số này khớp dòng `--tu-do` trong `run`.
 DEMOIP_TU_VE_DO_STEPS = 17
 
+# Hai ĐƯỜNG runtime ship cấu hình cổng KHÁC nhau ⇒ đừng gộp thành một nhãn "đang ship" duy nhất.
+# (Tên riêng của từng cặp núm, dùng để dán nhãn số đo — review độc lập 28-11, P2.)
+DUONG_CUA_CONG = {
+    (DEFAULT_ROUND_TRIP_STEPS, DEMOIP_TU_VE_DO_STEPS): "cli-demoip",
+    (DEFAULT_ROUND_TRIP_STEPS, 0): "web",
+}
+
+
+def duong_dung_cua_cong(round_trip_steps, tu_ve_do_steps) -> str:
+    """Tên đường runtime dùng đúng cặp núm này (`"cli-demoip"` · `"web"`), hay `"khac"`.
+
+    Vì sao phải có (review 28-11, P2): một boolean `khop_cau_hinh_ship` trả lời cho HAI đường sẽ in
+    "KHÔNG phải cấu hình đang ship" khi chạy `--tu-do 0` — mà `(2, 0)` **chính là** cấu hình đường web
+    (`live_tracking.py:857` không truyền cờ) ⇒ nhãn sai làm người đọc vứt một số hợp lệ, hoặc tệ hơn là
+    trích số CLI mà tưởng là số web.
+    """
+    return DUONG_CUA_CONG.get((max(0, int(round_trip_steps)), max(0, int(tu_ve_do_steps))), "khac")
+
 
 def _kich_thuoc(bbox) -> float:
     return max(abs(bbox[2] - bbox[0]), abs(bbox[3] - bbox[1]))
