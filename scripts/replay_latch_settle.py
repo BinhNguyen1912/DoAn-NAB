@@ -58,7 +58,7 @@ from src.identity_guard import (  # noqa: E402
     IdentityWatch,
     duong_dung_cua_cong,
 )
-from scripts.provenance_csv import loc_da_commit  # noqa: E402
+from scripts.provenance_csv import loc_da_commit_chi_tiet  # noqa: E402
 
 ZERO = (0, 0, 0, 0)
 
@@ -154,7 +154,7 @@ def _provenance():
 def tao_payload(phien, settle_list, lost_list, frame_shape, args,
                 round_trip_steps=DEFAULT_ROUND_TRIP_STEPS,
                 tu_ve_do_steps=DEMOIP_TU_VE_DO_STEPS,
-                nguon_loc="tat", bi_loc=(), chi_phien=None):
+                nguon_loc="tat", bi_loc=(), sua_loc=(), chi_phien=None):
     from src.identity_guard import DEFAULT_LOST_RESET_STREAK, DEFAULT_REACQ_GRACE_STEPS
     rev, dirty, dirty_code = _provenance()
     tong = {}
@@ -208,6 +208,10 @@ def tao_payload(phien, settle_list, lost_list, frame_shape, args,
         # pool lại nhỏ hơn ⇒ chạy lại ra số khác (51 phiên thay vì 31) mà không ai biết.
         "nguon_loc": nguon_loc,
         "so_csv_bi_loc": len(bi_loc),
+        # ticket #57: file ĐÃ COMMIT mà bị sửa tay cũng làm `lenh` không tái lập được (mà
+        # `git_dirty_code` bỏ qua `data/`) ⇒ phải khai RIÊNG, không gộp với "chưa commit".
+        "so_csv_sua": len(sua_loc),
+        "ten_csv_sua": sorted(p.name for p in sua_loc)[:50],
         "ten_csv_bi_loc": sorted(p.name for p in bi_loc)[:50],
         # Pool giới hạn theo `phien` của một artifact cũ (review vòng 4, P2): phải KHAI, nếu không
         # `--glob` đầy đủ trong `lenh` lại mô tả một pool khác với số đã đo.
@@ -284,7 +288,11 @@ def main(argv=None) -> int:
         return 1
     # P1 (review độc lập 28-11): `lenh` ghi `--glob data/demoip_*_metrics.csv` nhưng trước đây chỉ dùng
     # 48/68 file ⇒ chạy lại ra pool KHÁC (51 phiên thay vì 31) mà artifact không nói gì.
-    paths, bi_loc, nguon_loc = loc_da_commit(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    loc = loc_da_commit_chi_tiet(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    paths, bi_loc, nguon_loc, sua_loc = loc["giu"], loc["bo"], loc["nguon_loc"], loc["sua"]
+    if sua_loc:
+        print(f"[latch] CẢNH BÁO: loại {len(sua_loc)} CSV ĐANG BỊ SỬA (đã commit nhưng khác HEAD): "
+              f"{', '.join(sorted(p.name for p in sua_loc)[:5])}", file=sys.stderr)
     if nguon_loc == "git-loi":
         print("[latch] CẢNH BÁO: không đọc được `git ls-files` ⇒ KHÔNG lọc được file chưa commit; "
               "artifact này có thể không tái lập được (dùng `--chi-csv-da-commit` trong clone sạch)",
@@ -339,7 +347,7 @@ def main(argv=None) -> int:
         return 1
 
     payload = tao_payload(phien, settle_list, lost_list, (h, w), args,
-                          args.round_trip, args.tu_do, nguon_loc, bi_loc, chi_phien)
+                          args.round_trip, args.tu_do, nguon_loc, bi_loc, sua_loc, chi_phien)
     tong0 = payload["tong"][f"{settle_list[0]}|{lost_list[0]}"]
     print(f"[latch] CẤU HÌNH: round_trip_steps={args.round_trip} · tu_ve_do_steps={args.tu_do} · "
           f"settle={settle_list} · lost_reset={lost_list} · đường={payload['cau_hinh_duong']}")

@@ -59,7 +59,7 @@ from src.identity_guard import (  # noqa: E402
     duong_dung_cua_cong,
     search_window_radius,
 )
-from scripts.provenance_csv import loc_da_commit  # noqa: E402
+from scripts.provenance_csv import loc_da_commit_chi_tiet  # noqa: E402
 
 ZERO = (0, 0, 0, 0)
 FRAME_SHAPE = (480, 640)          # relay/webcam demo; CSV không lưu kích thước khung
@@ -346,7 +346,11 @@ def main(argv=None) -> int:
         return 1
     # P1 (review độc lập 28-11): cùng lỗi với `replay_latch_settle` — `lenh` ghi glob nhưng pool nhỏ
     # hơn (file chưa commit bị bỏ) ⇒ chạy lại ra số khác. Nay lọc TƯỜNG MINH và KHAI vào payload.
-    paths, bi_loc, nguon_loc = loc_da_commit(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    loc = loc_da_commit_chi_tiet(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    paths, bi_loc, nguon_loc, sua_loc = loc["giu"], loc["bo"], loc["nguon_loc"], loc["sua"]
+    if sua_loc:
+        print(f"[cong] CẢNH BÁO: loại {len(sua_loc)} CSV ĐANG BỊ SỬA (đã commit nhưng khác HEAD): "
+              f"{', '.join(sorted(p.name for p in sua_loc)[:5])}", file=sys.stderr)
     if nguon_loc == "git-loi":
         print("[cong] CẢNH BÁO: không đọc được `git ls-files` ⇒ KHÔNG lọc được file chưa commit; "
               "artifact này có thể không tái lập được", file=sys.stderr)
@@ -465,6 +469,9 @@ def main(argv=None) -> int:
         # P1 (review 28-11): lọc file chưa commit thì phải KHAI, nếu không `lenh` không tái lập được.
         "nguon_loc": nguon_loc,
         "so_csv_bi_loc": len(bi_loc),
+        # ticket #57: file ĐÃ COMMIT mà bị sửa tay cũng làm `lenh` không tái lập được ⇒ khai riêng.
+        "so_csv_sua": len(sua_loc),
+        "ten_csv_sua": sorted(p.name for p in sua_loc)[:50],
         "ten_csv_bi_loc": sorted(p.name for p in bi_loc)[:50],
         "so_phien_doc_duoc": len(phien), "so_phien_bo_qua": bo_qua,
         # P3 (review 28-11): tên cũ `so_phien_khop_100pct` đọc thành "số phiên khớp 100 %" nhưng thực

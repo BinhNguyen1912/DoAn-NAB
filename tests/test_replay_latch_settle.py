@@ -254,6 +254,9 @@ class TestCauHinhShip:
         monkeypatch.setattr(rls, "REPO_ROOT", tmp_path)
         monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
         monkeypatch.setattr(P, "_git_ls_files", lambda root: {"demoip_a_metrics.csv"})
+        # ticket #57: bộ lọc nay hỏi thêm `git status` (file đã commit mà ĐANG SỬA); trong `tmp_path`
+        # không có repo nên phải stub, nếu không nó trả `git-loi` và test này đỏ vì lý do khác.
+        monkeypatch.setattr(P, "_git_dang_sua", lambda root: set())
         out = tmp_path / "kq.json"
         assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "8",
                          "--chi-csv-da-commit", "--out", str(out)]) == 0

@@ -44,7 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from provenance_csv import loc_da_commit  # noqa: E402
+from provenance_csv import loc_da_commit_chi_tiet  # noqa: E402
 
 MAT_MODEL_MAC_DINH = "models/face/face_detection_yunet_2023mar.onnx"
 # Hai mép của khoảng "ánh xạ tin được" (xem docstring). Ngoài khoảng này thì KHÔNG cộng vào tổng.
@@ -268,7 +268,17 @@ def main(argv=None):
     if not paths:
         print(f"[LOI] không CSV nào khớp `{args.glob}` — KHÔNG đo được", file=sys.stderr)
         return 1
-    paths, bi_loc, nguon_loc = loc_da_commit(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    loc = loc_da_commit_chi_tiet(paths, REPO_ROOT, bat=args.chi_csv_da_commit)
+    paths, bi_loc, nguon_loc = loc["giu"], loc["bo"], loc["nguon_loc"]
+    if loc["sua"]:
+        # ticket #57: file ĐÃ COMMIT mà bị sửa tay vẫn làm `lenh` không tái lập được, mà
+        # `git_dirty_code` bỏ qua `data/` nên không có tín hiệu nào khác ⇒ phải in TÊN.
+        print(f"[bam-mat] CẢNH BÁO: loại {len(loc['sua'])} CSV ĐANG BỊ SỬA (đã commit nhưng khác HEAD): "
+              f"{', '.join(sorted(p.name for p in loc['sua'])[:5])}")
+    if not paths:
+        print("[LOI] sau khi lọc còn 0 CSV — KHÔNG đo được (không công bố số từ pool rỗng)",
+              file=sys.stderr)
+        return 1
 
     mat_file = REPO_ROOT / args.mat_model
     if not mat_file.exists():
@@ -329,6 +339,10 @@ def main(argv=None):
         "loadavg_1m": _loadavg_1m(),
         "nguon_loc": nguon_loc,
         "so_csv_bi_loc": len(bi_loc),
+        # ticket #57: hai lý do loại phải tách — "chưa commit" (không tái lập được) khác
+        # "đã commit nhưng bị sửa" (lenh trên clone ra pool khác dù file có trong git).
+        "so_csv_sua": len(loc["sua"]),
+        "ten_csv_sua": sorted(p.name for p in loc["sua"])[:50],
         "nguong_phu": args.nguong_phu,
         "mat_model": args.mat_model,
         "mat_score": args.mat_score,

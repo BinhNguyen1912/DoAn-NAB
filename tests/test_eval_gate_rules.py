@@ -61,7 +61,9 @@ class TestCauHinhDuong:
         """`--tu-do 0` = cấu hình WEB thật ⇒ được phép trích, chỉ phải NÓI RÕ đường."""
         monkeypatch.setattr(E, "REPO_ROOT", tmp_path)
         monkeypatch.setattr(E, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
-        monkeypatch.setattr(E, "loc_da_commit", lambda paths, root, bat=True: (list(paths), [], "tat"))
+        monkeypatch.setattr(E, "loc_da_commit_chi_tiet",
+                            lambda paths, root, bat=True: {"giu": list(paths), "bo": [], "sua": [],
+                                                           "nguon_loc": "tat"})
         csv_path = tmp_path / "data"
         csv_path.mkdir()
         _ghi_csv(csv_path / "demoip_x_metrics.csv")
