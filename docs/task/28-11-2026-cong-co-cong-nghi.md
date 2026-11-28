@@ -245,9 +245,10 @@ tầng, không phải bỏ bước; nhưng theo §9.4 thì **chưa được báo
 **Đã tự xác minh (không thay được review độc lập):**
 
 - `ruff check .` = *All checks passed*.
-- Làn nhanh đầy đủ (`pytest -m "not slow"`): không có `FAILED`/`ERROR` nào trong log; **số đếm cuối chưa
-  lấy được** (tiến trình nền bị ngắt trước khi in dòng tổng kết) ⇒ phải chạy lại và đọc đúng dòng
-  `N passed`.
+- Làn nhanh đầy đủ (`pytest -m "not slow"`): **2 394 test** thu thập (`--co -q`), lần chạy đầy đủ chạm
+  **100 %** với chỉ `.` và **một** `s` (skip) — **không có `F`/`E`** nào (pytest in `F` xen trong dòng tiến
+  độ). Dòng tổng kết `N passed` **không lấy được**: tiến trình nền qua `nohup wsl` bị ngắt đúng lúc kết
+  thúc, hai lần liền. Muốn con số chính xác thì chạy `./run test` ở terminal thật.
 - Artifact `data/replay_latch_settle_2026-11-28_tailap2411_metrics.json`: `git_rev 50f82db`,
   `git_dirty_code false`, `chi_phien = {giu 39, bo 9}`, `nguon 39`, `tong` = **1420/1291/0/14**,
   **181/147/1239/18**, **243/205/1177/18** — khớp **từng số** với artifact 24-11 và với 4 cột trong
