@@ -759,6 +759,12 @@ def _write_run_info(args, metrics=None):
         # `None` = đường HEADLESS (`run_tracking`) không đếm trạng thái này (chỉ 2 đường tương tác
         # đếm) — KHÔNG phải "đo được 0". Đường tương tác không hạ mức lần nào thì ghi `0` thật.
         chua_xac_minh_n=getattr(args, "_chua_xac_minh_n", None),
+        # 28-11: cổng MẶT. `cong_mat` = cổng có bật không (chỉ `--smooth`), `bam_mat_n` = số bước
+        # thật sự bị ẩn. Thiếu 2 trường này thì một phiên có/không cổng TRÔNG Y HỆT NHAU, và
+        # "cổng có bắt đúng ca bám mặt không" chỉ còn cách đọc lại video bằng mắt.
+        cong_mat=(bool(getattr(args, "cong_mat", False))
+                  if getattr(args, "smooth", False) else None),
+        bam_mat_n=getattr(args, "_bam_mat_n", None),
         # `settle_steps` của cổng nghi — số frame ẩn phụ thuộc TRỰC TIẾP vào nó, và nó đổi theo nhịp
         # VOS (8 bước = 1,3 s ở 6,3 bước/s nhưng 1,94 s ở 4,12 bước/s). Thiếu trường này thì phiên
         # sau không so được với phiên trước (ticket #47).
@@ -862,6 +868,15 @@ def _run_display(engine, args):
         metrics = _make_metrics(args)
         args._metrics = metrics          # `_write_run_info` đọc `frame_shape` từ đây
         reid_session = _make_reid_session(engine, args)
+        # Cổng MẶT (28-11) — dựng Ở ĐÂY để `run_info` ghi được nó có bật hay không (cùng luật
+        # "cổng đổi hành vi thì artifact phải khai", P2 review 21-11 cho veto re-ID).
+        cong_mat = None
+        if getattr(args, "cong_mat", False):
+            from src.face_guard import CongMat
+
+            cong_mat = CongMat()
+            print("[pipeline] cổng MẶT bật: vùng bám là khuôn mặt (dù ô chọn không phải mặt) "
+                  "⇒ không vẽ mask/ô; mặt ra khỏi vùng bám là tự vẽ lại")
         if args.smooth:
             # ĐÍNH CHÍNH 23-11: câu cũ hứa "video ~30 FPS" — SAI. Vòng hiển thị ngủ
             # `1/30 s` SAU khi đã làm việc (`smooth_display.py:528`) ⇒ nhịp thật ≈ 1/(0,016+0,033)
@@ -887,10 +902,13 @@ def _run_display(engine, args):
                 tu_ve_do_steps=getattr(args, "nghi_tu_ve_do_steps", None),
                 max_jump_ratio=args.max_jump_ratio,
                 box_smooth_tau_ms=getattr(args, "box_smooth_tau_ms", None),
+                cong_mat=cong_mat,
                 source_max_fps=30.0 if _la_nguon_live(getattr(args, "source", None)) else None,
             )
             args._prompt_bbox = summary.prompt_bbox
             args._reselect_n = summary.reselect_n
+            # 28-11: số bước cổng MẶT đã ẩn — phiên tự sinh số, không phải suy từ video.
+            args._bam_mat_n = getattr(summary, "bam_mat_n", 0)
             # ticket #47: đếm được "chưa xác minh" trên đường CLI ⇒ phiên live tự sinh số, không phải
             # suy từ replay. `0` = cổng không hạ mức lần nào (đúng nghĩa 0, không phải "chưa đo").
             args._chua_xac_minh_n = getattr(summary, "chua_xac_minh_n", 0)
@@ -1099,6 +1117,12 @@ def build_parser():
                     type=int, default=None, metavar="N",
                     help="sau N buoc khong co cu nhay moi thi tu tra o ve binh thuong "
                          "(het net dut vang); TAT neu khong truyen. 17 buoc ~2 s o 8,5 buoc/s")
+    ap.add_argument("--cong-mat", action="store_true",
+                    help="CỔNG MẶT: nếu vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải mặt thì "
+                         "KHÔNG vẽ mask/ô (chỉ nói lý do). Bắt ca 'focus vật → vật rời khung → hệ "
+                         "bám vào mặt người' (đo 28-11: `demoip_1127-220109` bám mặt từ bước 219 "
+                         "tới hết phiên). Mặc định TẮT để artifact cũ tái lập được; `./run demoip` "
+                         "bật. Chỉ có tác dụng khi `--smooth`.")
     ap.add_argument("--settle-steps", type=int, default=None,
                     help="số bước ỔN ĐỊNH trước khi hạ 'nghi đổi đối tượng' xuống 'chưa xác minh' "
                          f"(mặc định {DEFAULT_SETTLE_STEPS}). Đổi cờ này ĐỔI số frame bị ẩn ⇒ số đo "

@@ -167,7 +167,11 @@ class TestLiveTrackingSession:
                                # 24-11: trạng thái thứ ba "đã bám ổn định lại nhưng CHƯA xác nhận"
                                # (`_Stats.chua_xac_minh`). `bam` = "tracking" ở CẢ hai ca (vẫn vẽ)
                                # ⇒ UI KHÔNG suy ra được từ `bam`, phải có khoá riêng.
-                               "chua_xac_minh", "chua_xac_minh_n"}
+                               "chua_xac_minh", "chua_xac_minh_n",
+                               # 28-11: cổng MẶT (`src/face_guard.CongMat`). BẮT BUỘC — `bam` vẫn
+                               # là "tracking" khi cổng ẩn mask ⇒ thiếu hai khoá này thì một phiên
+                               # ẩn 40 % số frame TRÔNG Y HỆT phiên không ẩn.
+                               "bam_mat", "bam_mat_n"}
         cho_phep = bat_buoc | {"chan_doan_lk", "bam", "bam_ly_do", "bam_no_evidence_n"}
         assert bat_buoc <= set(status), f"thiếu khoá: {bat_buoc - set(status)}"
         la = set(status) - cho_phep

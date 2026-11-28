@@ -244,7 +244,10 @@ class LiveStreamService:
                             # 24-11: trạng thái thứ ba (vẫn VẼ, kiểu chưa xác minh) — `bam` vẫn là
                             # `"tracking"` ở cả hai ca nên UI không suy ra được.
                             chua_xac_minh=detail.chua_xac_minh,
-                            chua_xac_minh_n=detail.chua_xac_minh_n)
+                            chua_xac_minh_n=detail.chua_xac_minh_n,
+                            # 28-11: cổng MẶT (xem `LiveStatus.bam_mat`).
+                            bam_mat=detail.bam_mat,
+                            bam_mat_n=detail.bam_mat_n)
         return LiveStatus(**base)
 
     def latest_jpeg(self) -> bytes | None:

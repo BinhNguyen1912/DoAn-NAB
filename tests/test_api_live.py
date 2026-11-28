@@ -241,6 +241,8 @@ class TestLiveRoutes:
                              # `TestChuaXacMinhXuyenTang` (allowlist một mình từng bỏ lọt field chết
                              # trong `routes._live_status`).
                              "chua_xac_minh", "chua_xac_minh_n",
+                             # 28-11: cổng MẶT (vùng bám là khuôn mặt ⇒ không chiếu mask/ô).
+                             "bam_mat", "bam_mat_n",
                              "message"}
 
         assert _wait(lambda: live_client.get("/api/live/status").json()["frames"] >= 2)

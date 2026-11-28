@@ -115,10 +115,17 @@ class StampedResult:
 class InferenceWorker:
     """Luồng suy luận: luôn lấy frame mới nhất, không xếp hàng; đổi đối tượng = set_bbox()."""
 
-    def __init__(self, engine, frame_source, reid_session=None, frozen_poll_interval=0.04):
+    def __init__(self, engine, frame_source, reid_session=None, frozen_poll_interval=0.04,
+                 cong_mat=None):
         self._engine = engine
         self._frames = frame_source
         self._reid = reid_session       # ReIdSession (ADR-0003) — None = không tái nhận diện
+        # Cổng "vùng đang bám là KHUÔN MẶT" (`src/face_guard.CongMat`, 28-11). `None` = TẮT.
+        # Đặt ở luồng SUY LUẬN chứ không ở vòng hiển thị: YuNet 28,9 ms/lần, mà vòng hiển thị chạy
+        # ~20-30 fps ⇒ dò trong đó là rơi khung; ở đây bước VOS đã 117 ms nên 29 ms là +25 % bước.
+        self._cong_mat = cong_mat
+        self._bam_mat = False           # bước gần nhất: vùng bám LÀ mặt (⇒ tầng vẽ không chiếu)
+        self._cho_phep_bam_mat = False  # ô CHỌN phủ mặt ⇒ người dùng muốn bám mặt, cổng thôi áp
         self._frozen_poll = float(frozen_poll_interval)  # nhịp vòng khi đóng băng (xem _loop)
         self._lock = threading.Lock()
         self._stamped = None
@@ -236,6 +243,11 @@ class InferenceWorker:
         with self._lock:
             return self._reid_vetoed
 
+    def bam_mat(self) -> bool:
+        """Bước gần nhất: vùng đang bám LÀ khuôn mặt (dù ô chọn không phải mặt) ⇒ đừng chiếu lên ảnh."""
+        with self._lock:
+            return self._bam_mat
+
     def _loop(self):
         while not self._stop.is_set():
             # 1) Xử lý yêu cầu từ main thread (chỉ nơi này được chạm vào engine)
@@ -253,6 +265,13 @@ class InferenceWorker:
                     # Vật MỚI ⇒ neo ngoại hình của vật CŨ không được dùng để chấm (cùng lớp lỗi
                     # "rò số giữa hai lần chọn" đã sửa cho `verify_cos` ngày 23-11).
                     self._neo.xoa()
+                if self._cong_mat is not None:
+                    # Chọn vật mới ⇒ quên phán quyết cũ. KHÔNG reset khi `reanchor` ("vẫn đúng"):
+                    # người dùng vừa xác nhận vùng hiện tại, xoá cổng là mở lại đúng cái vừa chặn.
+                    if action != "reanchor":
+                        self._cong_mat.reset()
+                        self._cho_phep_bam_mat = False
+                    self._bam_mat = False
                 with self._lock:
                     self._started = False
                     self._bbox = bbox_req if action in ("start", "reanchor") else None
@@ -298,6 +317,10 @@ class InferenceWorker:
                     else:
                         result = self._engine.start(frame, bbox)
                     warn_if_bad_selection(result)
+                    if self._cong_mat is not None:
+                        # Ô CHỌN phủ mặt ⇒ người dùng muốn bám MẶT: cổng phải im (`chon()` ghi nhớ).
+                        self._cho_phep_bam_mat = bool(self._cong_mat.chon(frame, bbox))
+                        self._bam_mat = False
                     with self._lock:
                         self._started = True
                 elif self._reid is not None:
@@ -343,14 +366,28 @@ class InferenceWorker:
                     self._loi_lien_tiep = 0
                 time.sleep(0.1)
                 continue
-            # 2b) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
+            # 2b) CỔNG MẶT (28-11): vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải mặt ⇒ tầng vẽ
+            # ngừng chiếu mask/ô (xem `face_guard.CongMat`). Chỉ chấm khi model THẬT SỰ trả mask:
+            # mask rỗng thì không có gì để chiếu, và mọi luật trên ô đều vô nghĩa. Không set cổng
+            # nào ở đây — `IdentityWatch` giữ nguyên trách nhiệm của nó, hai cổng độc lập.
+            bam_mat = False
+            if self._cong_mat is not None and not self._cho_phep_bam_mat:
+                mask_buoc = getattr(result, "mask", None)
+                if mask_buoc is not None and bool(mask_buoc.any()):
+                    bam_mat = bool(self._cong_mat.kiem(frame, getattr(result, "bbox", None)))
+                with self._lock:
+                    self._bam_mat = bam_mat
+            # 2c) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
             # Đường KHÔNG re-ID trước đây bỏ trắng `track_cos` ⇒ không có số để chốt ngưỡng "bám
             # nhầm sang vật khác". Fail-open: lỗi đo không được giết phiên (cos = None = "chưa đo").
             if self._reid is None:
                 try:
                     mask_do = getattr(result, "mask", None)
                     cos = cos_voi_neo(self._neo, frame, mask_do)
-                    self._neo.thu(frame, mask_do, getattr(result, "bbox", None))
+                    if not bam_mat:
+                        # Neo phải là NEO của VẬT: bám mặt mà vẫn học neo thì cổng ngoại hình
+                        # (việc tiếp theo) sẽ lấy khuôn mặt làm chuẩn.
+                        self._neo.thu(frame, mask_do, getattr(result, "bbox", None))
                 except Exception:                 # noqa: BLE001 — đo đạc không giết phiên
                     cos = None
                 with self._lock:
@@ -379,11 +416,16 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                        on_result=None, reid_session=None, source_max_fps=None, *,
                        settle_steps=None, max_jump_ratio=None,
                        lost_reset_streak=None, box_smooth_tau_ms=None,
-                       round_trip_steps=None, tu_ve_do_steps=None) -> InteractiveSummary:
+                       round_trip_steps=None, tu_ve_do_steps=None,
+                       cong_mat=None) -> InteractiveSummary:
     """Vòng lặp hiển thị mượt: video ~30 FPS, overlay cập nhật mỗi lần suy luận xong.
 
     display: callable(img, mode) -> key (int) — với chạy thật là cv2.imshow + waitKey.
     Trả InteractiveSummary(processed = số lần suy luận).
+
+    `cong_mat`: `src.face_guard.CongMat` — cổng "vùng đang bám là KHUÔN MẶT" (28-11). `None` = TẮT
+    (giữ hành vi cũ cho artifact tái lập được); `./run demoip` bật. Cổng KHÔNG sửa ô, KHÔNG reset
+    model: nó chỉ khiến tầng vẽ ngừng chiếu mask/ô khi vùng bám đã là mặt người.
 
     `box_smooth_tau_ms`: làm mượt **ô VẼ RA** (hằng số thời gian, ms; `None`/0 = TẮT, hành vi cũ).
     Mặc định TẮT để số của artifact cũ tái lập được; `./run demoip` bật 125 ms — đo trên video HUD
@@ -399,7 +441,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     # nhất có thể để replay đúng thứ tự frame.
     frames = LatestFrameSource(open_video_source(source).open(),
                                max_fps=source_max_fps).start()
-    worker = InferenceWorker(engine, frames, reid_session=reid_session).start()
+    worker = InferenceWorker(engine, frames, reid_session=reid_session,
+                             cong_mat=cong_mat).start()
     consumed_seq = 0
     last_bbox = None
     # Ô VẼ RA được làm mượt (chỉ đường hiển thị; xem `src/box_smoother.py`). Tách khỏi `last_bbox`
@@ -476,6 +519,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 selector_bound = True
 
             stamped = worker.latest_result() if worker.is_tracking() else None
+            # Cổng MẶT (28-11) đọc MỖI frame hiển thị: cùng một phán quyết được dán lên mọi frame
+            # vẽ cho tới khi có kết quả suy luận mới (§ADR-0002: overlay là của lần suy luận gần nhất).
+            dang_bam_mat = worker.bam_mat() if stamped is not None else False
             img = None
             if stamped is not None and stamped.seq != consumed_seq:  # mỗi kết quả 1 lần
                 consumed_seq = stamped.seq
@@ -533,6 +579,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         visualizer.clear_trajectory()
                     if watch.chua_xac_minh:
                         summary.chua_xac_minh_n += 1
+                    if worker.bam_mat():
+                        # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
+                        summary.bam_mat_n += 1
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,
                                              reacquired, reid_ncc,
@@ -541,7 +590,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              nghi_doi_tuong=True if watch.nghi else None,
                                              verify_cos=worker.verify_cos(),
                                              cos_truoc_cong=worker.cos_truoc_cong(),
-                                             cand_n=worker.cand_n()))
+                                             cand_n=worker.cand_n(),
+                                             bam_mat=True if worker.bam_mat() else None))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:
@@ -566,6 +616,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                             display_fps=display_fps,
                                             switch_warning=switch,
                                             chua_xac_minh=watch.chua_xac_minh,
+                                            bam_mat=dang_bam_mat,
                                             reid_state=reid_state, reid_score=reid_score,
                                             reid_vetoed=reid_vetoed)
                 else:                       # không có HUD: vẫn phải giữ chế độ track

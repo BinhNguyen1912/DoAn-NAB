@@ -160,6 +160,12 @@ class LiveStatus:
     # vẫn xanh (đúng bẫy "trường số liệu mới chết trong adapter", `src/api/live.py`).
     chua_xac_minh: bool = False
     chua_xac_minh_n: int = 0
+    # 28-11: cổng MẶT (`src/face_guard.CongMat`) — vùng đang bám là KHUÔN MẶT người trong khi ô
+    # CHỌN không phải mặt ⇒ worker KHÔNG chiếu mask/ô/quỹ đạo. Phải là field RIÊNG: `bam` vẫn là
+    # `"tracking"` (vẫn có bằng chứng) ở cả hai ca, nên nếu không có cờ này thì UI in "đang bám"
+    # trong khi màn hình trống — đúng kiểu im lặng đã bị bắt ngày 24-11 (`chua_xac_minh`).
+    bam_mat: bool = False
+    bam_mat_n: int = 0
     message: str = ""
 
 
@@ -203,6 +209,10 @@ class LiveTelemetry:
     # Xem `LiveStatus.chua_xac_minh` (24-11).
     chua_xac_minh: bool = False
     chua_xac_minh_n: int = 0
+    # Xem `LiveStatus.bam_mat` (28-11). Khoá VẮNG MẶT trong `status.json` = worker bản cũ (không có
+    # cổng MẶT) ⇒ `False`/`0` là đúng sự thật, không phải "chưa đo".
+    bam_mat: bool = False
+    bam_mat_n: int = 0
 
 
 @dataclass(frozen=True)

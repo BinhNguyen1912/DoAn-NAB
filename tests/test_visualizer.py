@@ -1024,3 +1024,33 @@ class TestGuardMaskKhacCo:
                             score=1.0, elapsed_ms=1.0)
         viz.render(frame, r2, chua_xac_minh=True)
         assert goi, "mask đúng cỡ mà không vẽ viền ⇒ test trên không chứng minh được gì"
+
+
+class TestCongMat:
+    """Cổng MẶT 28-11: vùng đang bám là khuôn mặt (ô chọn không phải mặt) ⇒ không vẽ mask/ô.
+
+    Vì sao khoá bằng pixel: người dùng báo đúng ca này ("focus vật mà nó focus vào mặt tao") và
+    phiên `demoip_1127-220109` cho thấy hệ vẽ mask LÊN MẶT suốt 83 bước. Test phải chứng minh
+    KHÔNG còn lớp overlay nào ở vùng mask/ô, và banner nói đúng lý do.
+    """
+
+    def test_khong_to_mask_khong_ve_o(self):
+        frame = _frame()
+        # mask ở (100,150)-(140,190), ô ở (200,200)-(220,220): hai vùng tách rời
+        img = Visualizer().update(frame, _result(bbox=(200, 200, 220, 220)), bam_mat=True)
+        assert np.array_equal(img[150:190, 100:140], frame[150:190, 100:140])   # không tô mask
+        assert np.array_equal(img[200:220, 200:220], frame[200:220, 200:220])   # không vẽ ô
+
+    def test_co_banner_noi_dung_ly_do(self):
+        from src.visualizer import _BAM_MAT, _BAM_MAT_ASCII
+
+        frame = _frame()
+        img = Visualizer().update(frame, _result(bbox=(200, 200, 220, 220)), bam_mat=True)
+        band = img[92:116, 4:316]                    # dòng banner ở y=104
+        assert not np.array_equal(band, frame[92:116, 4:316])
+        assert "KHUÔN MẶT" in _BAM_MAT and _BAM_MAT_ASCII.isascii()
+
+    def test_bam_mat_False_thi_ve_binh_thuong(self):
+        frame = _frame()
+        img = Visualizer().update(frame, _result(bbox=(200, 200, 220, 220)), bam_mat=False)
+        assert not np.array_equal(img[150:190, 100:140], frame[150:190, 100:140])   # mask được tô

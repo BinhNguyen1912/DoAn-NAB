@@ -114,6 +114,13 @@ _LOST_KHONG_REID = "MẤT DẤU — chờ vật vào lại khung"
 # suốt phiên). Câu "tự tìm lại" trong ca đó là hứa suông.
 _LOST_CO_REID = "MẤT DẤU — ĐANG TÌM LẠI"
 
+# 28-11-2026: vùng đang bám LÀ KHUÔN MẶT trong khi ô CHỌN không phải mặt (`face_guard.CongMat`).
+# Vì sao phải nói ra thay vì chỉ ẩn: người dùng focus VẬT, thấy màn hình trống mà không biết hệ
+# đang làm gì thì sẽ tưởng hệ hỏng. Câu này nói đúng sự việc đã đo (phiên `demoip_1127-220109`:
+# bám mặt từ bước 219 tới hết phiên) và KHÔNG hứa gì thêm — không "tự tìm lại", không "bấm r".
+_BAM_MAT = "KHÔNG PHẢI VẬT — VÙNG ĐANG BÁM LÀ KHUÔN MẶT"
+_BAM_MAT_ASCII = "KHONG PHAI VAT - VUNG BAM LA KHUON MAT"
+
 
 def lost_banner_text(tu_tim_lai, co_font=True):
     """Câu banner khi mất dấu — CÙNG một luật cho mọi đường vẽ (ticket #43).
@@ -185,7 +192,7 @@ class Visualizer:
     # ---------- API công khai ----------
 
     def update(self, frame, result, switch_warning=False, reid_state=None, reid_score=None,
-               reid_vetoed=False, chua_xac_minh=False):
+               reid_vetoed=False, chua_xac_minh=False, bam_mat=False):
         """Vẽ HUD lên bản sao frame; trả ảnh (H, W, 3) uint8; ghi ra mp4 nếu recorder mở.
 
         Dùng cho vòng lặp tuần tự (1 lần suy luận = 1 lần hiển thị). Chế độ hiển thị tách
@@ -194,7 +201,8 @@ class Visualizer:
         self.consume(result)
         return self.render(frame, result, switch_warning=switch_warning,
                            reid_state=reid_state, reid_score=reid_score,
-                           reid_vetoed=reid_vetoed, chua_xac_minh=chua_xac_minh)
+                           reid_vetoed=reid_vetoed, chua_xac_minh=chua_xac_minh,
+                           bam_mat=bam_mat)
 
     def consume(self, result):
         """Cập nhật trạng thái tích luỹ theo 1 KẾT QUẢ suy luận: quỹ đạo, latency, mất dấu.
@@ -275,8 +283,13 @@ class Visualizer:
 
     def render(self, frame, result, overlay_age_ms=None, display_fps=None,
                switch_warning=False, reid_state=None, reid_score=None, reid_vetoed=False,
-               chua_xac_minh=False):
-        """Vẽ mask + ô bao + quỹ đạo + HUD lên bản sao frame (KHÔNG đổi trạng thái tích luỹ)."""
+               chua_xac_minh=False, bam_mat=False):
+        """Vẽ mask + ô bao + quỹ đạo + HUD lên bản sao frame (KHÔNG đổi trạng thái tích luỹ).
+
+        `bam_mat`: vùng đang bám là KHUÔN MẶT (cổng `src/face_guard.CongMat`, 28-11) ⇒ KHÔNG vẽ
+        mask/ô/quỹ đạo, chỉ nói lý do. Khác `switch_warning` ở chỗ nó KHÔNG latch: mặt ra khỏi
+        vùng bám là bước sau vẽ lại bình thường, không cần bấm phím.
+        """
         img = frame.copy()
         if self._t_ve_dau is None:
             self._t_ve_dau = time.monotonic()
@@ -314,10 +327,18 @@ class Visualizer:
         # t≈40 s mà vẫn bị ẩn ⇒ 109/246 = 44,3 % phiên chỉ có ô nét đứt. Ẩn tiếp là SAI (mất cả
         # buổi demo), vẽ y như đã kiểm cũng SAI (ca 21-11 bám sang cửa/tường cùng tông, 65 frame) ⇒
         # vẽ được nhưng KHÁC kiểu: viền nét đứt, KHÔNG tô, KHÔNG quỹ đạo, kèm câu xin xác nhận.
-        dang_chua_xac_minh = (bool(chua_xac_minh) and not dang_mat_dau and not dang_nghi)
+        dang_chua_xac_minh = (bool(chua_xac_minh) and not dang_mat_dau and not dang_nghi
+                              and not bam_mat)
+
+        # 28-11: cổng MẶT — vùng đang bám LÀ khuôn mặt người, không phải vật được chọn. Không vẽ
+        # gì của "vật" (mask/ô/quỹ đạo): vùng đó không phải thứ đang cần theo dõi. Cũng KHÔNG dùng
+        # kiểu "chưa xác minh" (nét đứt mời bấm `c`): không có gì để xác minh — đây là mặt người,
+        # xác nhận nó chỉ khoá cái sai vào engine.
+        dang_bam_mat = bool(bam_mat)
+        dang_an = dang_mat_dau or dang_bam_mat
 
         # 1) tô mask bán trong suốt
-        if not dang_mat_dau and not dang_nghi and result.mask is not None and result.mask.any():
+        if not dang_an and not dang_nghi and result.mask is not None and result.mask.any():
             if dang_chua_xac_minh:
                 self._ve_vien_mask(img, result.mask)
             else:
@@ -333,11 +354,11 @@ class Visualizer:
         # phiên `demoip_1125-100334` t≈37,8 s). Banner dài ở `y=104` LUÔN được vẽ ở cả hai trạng thái
         # này, nên bỏ nhãn ngắn không mất thông tin.
         co_cho_nhan = (y1 - 6) >= _HUD_DAY
-        if not dang_mat_dau and not dang_nghi and dang_chua_xac_minh and x2 > x1 and y2 > y1:
+        if not dang_an and not dang_nghi and dang_chua_xac_minh and x2 > x1 and y2 > y1:
             ve_o_net_dut(img, x1, y1, x2, y2)
             if co_cho_nhan:
                 self._put_text(img, "CHUA XAC MINH", (x1, y1 - 6))
-        elif not dang_mat_dau and not dang_nghi and x2 > x1 and y2 > y1:
+        elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             cv2.rectangle(img, (x1, y1), (x2, y2), _COLOR_BOX, _LINE_THICKNESS)
         elif dang_nghi and x2 > x1 and y2 > y1:
             # 27-11: KHÔNG dán nhãn lên ô nữa — chữ "NGHI" đã bỏ khỏi HUD (xem mục 4).
@@ -345,7 +366,7 @@ class Visualizer:
 
         # 3) quỹ đạo — CHỈ vẽ (việc thêm điểm nằm ở consume(), mỗi lần suy luận 1 lần).
         #    `chua_xac_minh` cũng KHÔNG vẽ: quỹ đạo là "dấu vết của vật ĐANG được quan sát".
-        if (not dang_mat_dau and not dang_chua_xac_minh and self.show_trajectory
+        if (not dang_an and not dang_chua_xac_minh and self.show_trajectory
                 and len(self._trajectory) >= 2):
             pts = np.array(self._trajectory, dtype=np.int32).reshape(-1, 1, 2)
             cv2.polylines(img, [pts], isClosed=False, color=_COLOR_TRAJECTORY,
@@ -358,7 +379,11 @@ class Visualizer:
         if overlay_age_ms is not None:
             self._put_text(img, f"Overlay: {overlay_age_ms:.0f} ms truoc",
                            (8, 80))
-        if self.consecutive_lost > 0 and not switch_warning:
+        if dang_bam_mat:
+            # Nói ĐÚNG việc hệ đang thấy, không mời bấm gì: vật quay lại khung là ô tự hiện lại
+            # (cổng không latch). Chữ có dấu cần font; không có font thì `_put_text` tự hạ ASCII.
+            self._put_text(img, _BAM_MAT if self._font_path else _BAM_MAT_ASCII, (8, 104))
+        elif self.consecutive_lost > 0 and not switch_warning:
             # 24-11: khi đang NGHI thì KHÔNG in chồng banner "MẤT DẤU" (phiên `demoip_1124-125109`
             # t≈47 s có 2 banner cùng lúc, hai câu nói hai chuyện). Từ 27-11 trạng thái nghi không
             # còn chữ nào, nên càng không được để banner "MẤT DẤU" nói sai sự thật.

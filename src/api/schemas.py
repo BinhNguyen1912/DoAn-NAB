@@ -224,6 +224,17 @@ class LiveStatusResponse(BaseModel):
         default=0, ge=0,
         description="Số frame ĐÃ PHÁT ở trạng thái 'chưa xác minh' (`0` = chưa từng)",
     )
+    bam_mat: bool = Field(
+        default=False,
+        description="28-11 — CỔNG MẶT: `true` = vùng đang bám là KHUÔN MẶT người trong khi ô CHỌN "
+                    "không phải mặt ⇒ worker KHÔNG vẽ mask/ô/quỹ đạo ở frame này (chỉ đổi CÁCH VẼ, "
+                    "mask của model vẫn nguyên). `bam` vẫn là `'tracking'` ⇒ UI KHÔNG được suy ra "
+                    "từ `bam`; phải đọc cờ này",
+    )
+    bam_mat_n: int = Field(
+        default=0, ge=0,
+        description="Số frame ĐÃ PHÁT bị cổng MẶT ẩn (`0` = chưa từng ẩn)",
+    )
     bam_no_evidence_n: int = Field(
         default=0, ge=0,
         description="Số frame ĐÃ PHÁT ở trạng thái no_evidence (đếm được, không suy ra) — "

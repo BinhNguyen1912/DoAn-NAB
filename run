@@ -340,9 +340,15 @@ EOF
     # Mô phỏng lại chính dãy ô đó với EMA τ=125 ms: dịch chuyển/frame med 0 → **1,35 px**,
     # max 118 → **41,8 px**, tương quan chéo cực đại ở **lag 0** ⇒ trễ ổn định ~0 (xem
     # `src/box_smoother.py`). KHÔNG đổi `result.bbox` (cổng nghi/metrics/mIoU dùng số model thật).
+    # `--cong-mat` (28-11): người dùng focus VẬT, vật rời khung, ĐẦU/MẶT vào đúng chỗ vật cũ ⇒
+    # SAM 2 gán mask cho đầu và bám luôn vào đó (đo: `demoip_1127-220109` bám mặt từ bước 219 tới
+    # hết phiên; `220002` bám mặt bước 136–172 trong khi vật là chiếc điện thoại). Cổng này nói
+    # đúng sự việc: không vẽ mask/ô lên mặt người, và TỰ vẽ lại khi mặt ra khỏi vùng bám (không
+    # latch, không cần bấm phím). Đo 28-11 trên 7 phiên có video: báo đúng giữ nguyên (13,9 % ở
+    # `220109`, 21,0 % ở `220002`), báo oan 3,6 % → 0,5 % (`223612`), 3,3 % → 0,7 % (`074451`).
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
       --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" --image-size 192 \
-      --mask-threshold -1.0 --box-smooth-tau-ms 125 --tu-do 17 \
+      --mask-threshold -1.0 --box-smooth-tau-ms 125 --tu-do 17 --cong-mat \
       --record "data/demoip_${_stamp}.mp4" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
       --metrics-summary "data/demoip_${_stamp}_summary.json" "$@"

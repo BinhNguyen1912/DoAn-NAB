@@ -1,4 +1,4 @@
-"""Cảnh báo lúc CHỌN Ô: ô chọn có phủ KHUÔN MẶT không.
+"""Khuôn mặt ở hai thời điểm: lúc CHỌN Ô (cảnh báo) và lúc ĐANG BÁM (cổng ẩn mask, 28-11).
 
 Vì sao có file này (đo 21-11-2026, hai phiên demo webcam liên tiếp): người dùng chọn một ô mà
 **chính nó là khuôn mặt** rồi thắc mắc "hệ bám nhầm chỗ khác". Kiểm bằng YuNet trên frame đầu của
@@ -15,6 +15,10 @@ Không cổng nào chữa được chuyện đó; chữa ở chỗ **chọn ô**
 Nguyên tắc: chỉ CẢNH BÁO, KHÔNG tự sửa ô của người dùng (bám mặt là hợp lệ nếu ai đó muốn bám mặt).
 Chi phí: YuNet 28,9 ms một lần cho mỗi lần chọn (đo trên CPU máy này, 640×480) — không nằm trong vòng
 lặp suy luận.
+
+Phần thứ hai của file (28-11-2026): `CongMat` — cổng chạy TRONG vòng lặp suy luận, cho ca ngược
+lại: chọn VẬT nhưng hệ bám sang MẶT khi vật rời khung. Nó nằm trong vòng lặp nên chi phí có trần:
+YuNet 28,9 ms/lần trên bước VOS 117 ms ⇒ cổng chỉ dò mỗi 2 bước (`CongMat.moi_buoc`).
 """
 from __future__ import annotations
 
@@ -53,6 +57,154 @@ def mat_bi_phu(bbox_xywh: Sequence[float], faces: Sequence[Sequence[float]],
         if iou >= nguong and (tot_nhat is None or iou > tot_nhat[1]):
             tot_nhat = (tuple(float(v) for v in face[:4]), iou)
     return tot_nhat
+
+
+# ── CỔNG "VÙNG ĐANG BÁM LÀ KHUÔN MẶT" (28-11-2026) ───────────────────────────────────────────
+# Vì sao có: người dùng focus VẬT, vật rời khung, ĐẦU/MẶT vào đúng chỗ vật cũ ⇒ SAM 2 gán mask
+# cho đầu và bám luôn vào đó. Ca thật `demoip_1127-220109`: bám mặt từ bước 219 tới hết phiên
+# (302 bước, đo 28-11: 42/302 bước có ô phủ mặt); `demoip_1127-220002`: bám mặt bước 136–172
+# trong khi vật đang cầm là chiếc điện thoại. Cổng NHẢY (`src/identity_guard.py`) im lặng vì
+# camera lia mượt (`0` lần bật trong `220109`), `score` **TĂNG** khi bám đầu, và `track_cos`
+# KHÔNG tách được vùng sai cùng tông (AGENTS §6) ⇒ tín hiệu duy nhất còn lại là thứ CÓ CẤU TRÚC:
+# một khuôn mặt. Vật được chọn KHÔNG phải mặt (kiểm lúc chọn, `face_guard.kiem_o_chon`) mà vùng
+# đang bám LẠI là mặt ⇒ chắc chắn không còn là vật.
+#
+# Ba đại lượng (đo 28-11 trên 7 phiên có video, bảng trong `docs/task/28-11-2026-cong-mat.md`):
+#   `phu`  = phần diện tích Ô bị mặt phủ            (luật thô: `phu ≥ 0,5`)
+#   `chua` = phần diện tích MẶT nằm trong ô         (mặt nằm TRỌN trong ô)
+#   `tam`  = tâm ô có nằm trong ô mặt
+# Chỉ `phu` là KHÔNG đủ: phiên `demoip_1128-074451` bám chai dầu (f460/f716) chỉ CHẠM cằm ⇒ phu
+# 0,5–0,6 mà ô vẫn là vật. Thêm `tam` + `chua`: báo đúng giữ nguyên trên 2 phiên bám mặt
+# (13,9 % → 13,9 % ở `220109`; 21,0 % → 21,0 % ở `220002`) và báo oan giảm 3,6 % → 0,5 %
+# (`223612`), 3,3 % → 0,7 % (`074451`), 7,2 % → 3,1 % (`225312`).
+NGUONG_PHU_O = 0.5        # phần diện tích Ô bị mặt phủ
+NGUONG_PHU_MAT = 0.6      # phần diện tích MẶT nằm trong ô
+# Hai bước LIÊN TIẾP mới ẩn: chớp 1 bước (mặt thoáng qua trong ô) không đủ để nói "đang bám mặt".
+# Đo: thêm ràng buộc này giữ 40/42 bước đúng ở `220109` và 40/41 ở `220002`, đồng thời đưa
+# `223612` 0,5 % → 0,0 % và `074451` 0,7 % → 0,4 %.
+SO_BUOC_XAC_NHAN = 2
+
+
+def phan_bi_phu(bbox_xywh: Sequence[float], faces: Sequence[Sequence[float]]
+                ) -> tuple[float, float, bool]:
+    """`(phu, chua, tam)` của khuôn mặt **che nhiều nhất** ô `bbox_xywh`; không có mặt ⇒ `(0, 0, False)`.
+
+    Hàm THUẦN (không model) để đo lại được bằng CSV + video, không cần chạy SAM 2.
+    """
+    ax, ay, aw, ah = (float(v) for v in bbox_xywh[:4])
+    if aw <= 0 or ah <= 0:
+        return 0.0, 0.0, False
+    a_o = aw * ah
+    cx, cy = ax + aw / 2.0, ay + ah / 2.0
+    tot_nhat = (0.0, 0.0, False)
+    for face in faces or ():
+        fx, fy, fw, fh = (float(v) for v in face[:4])
+        if fw <= 0 or fh <= 0:
+            continue
+        x1, y1 = max(ax, fx), max(ay, fy)
+        x2, y2 = min(ax + aw, fx + fw), min(ay + ah, fy + fh)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        inter = (x2 - x1) * (y2 - y1)
+        phu = inter / a_o
+        if phu > tot_nhat[0]:
+            tot_nhat = (phu, inter / (fw * fh), fx <= cx <= fx + fw and fy <= cy <= fy + fh)
+    return tot_nhat
+
+
+class CongMat:
+    """Cổng: vùng đang bám có phải KHUÔN MẶT (khi vật được chọn KHÔNG phải mặt) hay không.
+
+    Dùng (đường `--no-reid`, xem `src/smooth_display.py`):
+        cong = CongMat()
+        cong.chon(frame, bbox)      # lúc chọn vật: ô chọn có phủ mặt thì cổng TỰ TẮT
+        cong.kiem(frame, bbox)      # mỗi bước: True = vùng bám là MẶT ⇒ không được chiếu lên ảnh
+
+    Nguyên tắc giống `IdentityWatch`: cổng KHÔNG tự sửa ô, KHÔNG reset model — nó chỉ nói "vùng
+    này không phải vật" để tầng hiển thị NGỪNG VẼ. Người chọn MẶT làm đối tượng vẫn bám mặt bình
+    thường (`chon()` ghi nhớ điều đó), vì bám mặt là hợp lệ nếu ai đó muốn thế (`face_guard`).
+
+    Chi phí: YuNet đo 28,9 ms/lần trên CPU máy này (640×480, input 320×320) nên cổng chỉ DÒ mỗi
+    `moi_buoc` lần gọi và dùng lại danh sách mặt của lần trước — mặt không đổi chỗ trong 1 bước
+    (một bước VOS ~117 ms). Fail-open: thiếu model/`detect` ném ⇒ `detect()` của `BoDoMat` đã
+    nuốt lỗi và trả `[]` ⇒ cổng im lặng, phiên không chết.
+    """
+
+    def __init__(self, bo_do: "BoDoMat | None" = None, moi_buoc: int = 2,
+                 nguong_phu: float = NGUONG_PHU_O, nguong_phu_mat: float = NGUONG_PHU_MAT,
+                 so_buoc: int = SO_BUOC_XAC_NHAN, nguong_chon: float = NGUONG_IOU):
+        self._bo_do = bo_do or BoDoMat()
+        self.moi_buoc = max(1, int(moi_buoc))
+        self.nguong_phu = float(nguong_phu)
+        self.nguong_phu_mat = float(nguong_phu_mat)
+        self.so_buoc = max(1, int(so_buoc))
+        self.nguong_chon = float(nguong_chon)
+        self.cho_phep_bam_mat = False
+        self._lan_goi = 0
+        self._faces: list = []
+        self._dem = 0
+        self._dang_an = False
+
+    def chon(self, frame, bbox_xyxy) -> bool:
+        """Ghi nhớ lúc CHỌN: ô chọn có phủ khuôn mặt không. Trả `True` = được phép bám mặt.
+
+        `bbox_xyxy` = `(x1, y1, x2, y2)` (cùng hệ với `result.bbox` cả repo).
+        """
+        self._dem = 0
+        self._dang_an = False
+        if bbox_xyxy is None:
+            self.cho_phep_bam_mat = False
+            return False
+        # Dò NGAY cho lần chọn (không dùng danh sách mặt còn nhớ từ vật trước) — test
+        # `test_reset_xoa_trang_thai` bắt đúng lỗi này ở bản đầu: `reset()` xoá danh sách mặt
+        # nhưng để nguyên bộ đếm nhịp ⇒ bước kế tiếp dùng danh sách RỖNG mà không dò.
+        self._lan_goi = 0
+        x1, y1, x2, y2 = (float(v) for v in bbox_xyxy[:4])
+        mat = mat_bi_phu((x1, y1, max(1.0, x2 - x1), max(1.0, y2 - y1)), self._detect(frame),
+                         nguong=self.nguong_chon)
+        self.cho_phep_bam_mat = mat is not None
+        return self.cho_phep_bam_mat
+
+    def kiem(self, frame, bbox_xyxy) -> bool:
+        """Bước này có phải "vùng bám là MẶT" (và giữ được `so_buoc` bước) ⇒ ẩn mask/ô.
+
+        Vào sau `so_buoc` bước LIÊN TIẾP thoả, ra ngay khi hết thoả (không latch): vật quay lại
+        thì ô hiện lại trong đúng 1 bước, không cần bấm phím — cùng tinh thần "tự nhận lại" 28-11.
+        """
+        if self.cho_phep_bam_mat or bbox_xyxy is None:
+            self._dem = 0
+            self._dang_an = False
+            return False
+        x1, y1, x2, y2 = (float(v) for v in bbox_xyxy[:4])
+        if x2 <= x1 or y2 <= y1:
+            self._dem = 0
+            self._dang_an = False
+            return False
+        phu, chua, tam = phan_bi_phu((x1, y1, x2 - x1, y2 - y1), self._detect(frame))
+        dat = bool(tam) and phu >= self.nguong_phu and chua >= self.nguong_phu_mat
+        if dat:
+            self._dem += 1
+        else:
+            self._dem = 0
+            self._dang_an = False
+        if self._dem >= self.so_buoc:
+            self._dang_an = True
+        return self._dang_an
+
+    def _detect(self, frame) -> list:
+        """Danh sách mặt của frame GẦN NHẤT — chỉ dò mỗi `moi_buoc` lần gọi (YuNet 28,9 ms)."""
+        self._lan_goi += 1
+        if (self._lan_goi - 1) % self.moi_buoc == 0:
+            self._faces = list(self._bo_do.detect(frame) or ())
+        return self._faces
+
+    def reset(self) -> None:
+        """Quên trạng thái (chọn lại vật / dừng bám)."""
+        self.cho_phep_bam_mat = False
+        self._dem = 0
+        self._dang_an = False
+        self._faces = []
+        self._lan_goi = 0      # để lần `kiem()`/`chon()` kế tiếp DÒ lại, không dùng danh sách rỗng
 
 
 def _duong_detector() -> str:

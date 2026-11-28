@@ -158,6 +158,12 @@ def main() -> int:
                         help="chỉ chạy detector mỗi N frame đang chờ (mặc định 5)")
     parser.add_argument("--auto-detect-conf", type=float, default=0.30,
                         help="ngưỡng conf của detector (mặc định 0.30; đo 22-11: 0.25 bắt nhầm)")
+    # CỔNG MẶT (28-11, `src/face_guard.CongMat`): BẬT mặc định trên đường web (worker do API dựng
+    # bằng danh sách cờ cố định ⇒ người dùng web không có kênh bật). Cờ này chỉ để TẮT khi cần tái
+    # lập hành vi trước 28-11 hoặc khi cổng báo oan trên một cảnh cụ thể.
+    parser.add_argument("--no-cong-mat", dest="cong_mat", action="store_false",
+                        help="TẮT cổng MẶT: vùng bám là khuôn mặt người vẫn được vẽ mask/ô như cũ "
+                             "(mặc định BẬT — chỉ đổi CÁCH VẼ, không đổi mask/số liệu)")
     args = parser.parse_args()
 
     # Validate ở cửa vào: trước đây CLI clamp im lặng 0.0 → 0.05 còn schema API lại cho 0.0
@@ -264,7 +270,10 @@ def main() -> int:
                                # thi hành (config của session cũng `sorted(set(...))`); để `6,0,6` thì
                                # hai giai đoạn của CÙNG phiên khai hai giá trị khác nhau (P3 review 4).
                                dump_mask_frames=sorted(set(dump_frames)),
-                               lk_max_mad=args.lk_max_mad, lk_scale=args.lk_scale)
+                               lk_max_mad=args.lk_max_mad, lk_scale=args.lk_scale,
+                               # 28-11: cổng MẶT — khai ngay từ giai đoạn `loading` (cùng giá trị mà
+                               # `LiveTrackConfig` sẽ thi hành; lệch thì `status.json` nói dối).
+                               cong_mat=args.cong_mat)
     _write_loading(out_dir, device=device_hint, cau_hinh=cau_hinh)
 
     try:
@@ -314,6 +323,7 @@ def main() -> int:
         auto_detect=args.auto_detect,
         auto_detect_every=args.auto_detect_every,
         auto_detect_conf=args.auto_detect_conf,
+        cong_mat=args.cong_mat,
     )
     stats = LiveTrackingSession(engine, config).run(stop)
     print(f"[worker] kết thúc: {stats.frames} frame phát, {stats.vos_runs} lần VOS | "

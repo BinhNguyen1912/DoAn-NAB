@@ -174,6 +174,10 @@ def build_router(service: JobService, live, sources=None) -> APIRouter:
             nghi_doi_tuong_n=status.nghi_doi_tuong_n,
             chua_xac_minh=status.chua_xac_minh,
             chua_xac_minh_n=status.chua_xac_minh_n,
+            # 28-11: cổng MẶT — cùng lý do như hai cờ trên: thiếu map ở ĐÂY thì pydantic trả mặc
+            # định và web không bao giờ thấy cổng đã ẩn mask, dù `status.json` có.
+            bam_mat=status.bam_mat,
+            bam_mat_n=status.bam_mat_n,
             message=status.message,
         )
 

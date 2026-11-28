@@ -13,7 +13,6 @@ Lưu ý  : đây là **cảnh báo**, không phải sửa lỗi. Re-identificati
          không bị coi là "đổi danh tính".
 """
 import math
-from collections import deque
 
 DEFAULT_MAX_JUMP_RATIO = 0.25
 

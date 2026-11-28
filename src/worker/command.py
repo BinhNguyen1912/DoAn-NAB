@@ -101,6 +101,7 @@ def build_command(job_dir, *, params: dict, bbox, device: str | None = None,
 def build_live_worker_command(source: str, out_dir, *, image_size: int | None = None,
                               max_fps: float = 30.0, vos_every: int | None = None,
                               mask_smoothing: float | None = None, device: str | None = None,
+                              cong_mat: bool | None = None,
                               python_exe: str | None = None,
                               repo_root: Path | None = None) -> list[str]:
     """Trả argv chạy worker bám trực tiếp (tools/live_worker.py) trong conda env.
@@ -129,5 +130,9 @@ def build_live_worker_command(source: str, out_dir, *, image_size: int | None = 
         # (số FPS đo ra sẽ bị gán sai thiết bị trong báo cáo). Ở đây không kiểm CUDA thật vì tiến
         # trình API không có torch — worker kiểm rồi báo lỗi rõ (xem `tools/live_worker.py`).
         args += ["--device", normalize_device(device)]
+    if cong_mat is False:
+        # CỔNG MẶT (28-11) BẬT mặc định ở worker; chỉ đường TẮT đi qua đây để lệnh chạy là bằng
+        # chứng (`run_info`/log) về phiên nào không có cổng. `None` = theo mặc định của worker.
+        args.append("--no-cong-mat")
     inner = " ".join([shlex.quote(python_exe or "python")] + [shlex.quote(a) for a in args])
     return _wrap(inner, root)

@@ -144,7 +144,7 @@ def _switch_warning(prev_bbox, cur_bbox):
 def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
                  vetoed=None, track_cos=None, nghi_doi_tuong=None, verify_cos=None,
                  cos_truoc_cong=None, cand_n=None, cand_sinh_n=None,
-                 cand_ncc_loai=None) -> FrameRecord:
+                 cand_ncc_loai=None, bam_mat=None) -> FrameRecord:
     """TrackingResult → FrameRecord cho MetricsLogger: tâm từ bbox, mất dấu khi mask rỗng."""
     x1, y1, x2, y2 = [int(v) for v in result.bbox]
     mask = getattr(result, "mask", None)
@@ -171,6 +171,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
         cand_n=cand_n,
         cand_sinh_n=cand_sinh_n,
         cand_ncc_loai=cand_ncc_loai,
+        bam_mat=bam_mat,
     )
 
 
@@ -303,6 +304,10 @@ class InteractiveSummary:
     # bố "44,3 % → 10,6 % + 33,7 %" chỉ kiểm được bằng replay trên CSV. `0` = chưa từng (KHÔNG phải
     # "chưa đo" — cổng không bật thì đúng là 0).
     chua_xac_minh_n: int = 0
+    # 28-11: số bước ĐÃ PHÁT bị cổng MẶT ẩn mask (vùng bám là khuôn mặt dù ô chọn không phải mặt).
+    # Có số này mới kiểm được "cổng có bắt đúng ca bám mặt không" bằng artifact của chính phiên,
+    # không phải suy từ video. `0` = chưa từng ẩn.
+    bam_mat_n: int = 0
 
 
 def _canh_bao_neu_chon_mat(frame, bbox, visualizer=None) -> None:

@@ -38,6 +38,7 @@ import numpy as np
 from src.device import normalize_device
 from src.drift_samples import DRIFT_CSV_NAME, DriftSampleLog
 from src import tracking_health
+from src.face_guard import CongMat
 from src.identity_guard import DEFAULT_ROUND_TRIP_STEPS, IdentityWatch
 from src.open_vocab_detector import OpenVocabDetector
 from src.track_identity import NeoDanhTinh, cos_voi_neo
@@ -137,6 +138,13 @@ class LiveTrackConfig:
     # nên không chấm được ô người xem thấy ở các frame GT lẻ (`binh1`: 91/181/211/241 không chia hết
     # cho 3). Chuỗi rỗng = TẮT (mặc định) — không ghi gì thêm.
     dump_shown_csv: str = ""
+    # CỔNG MẶT (28-11, `src/face_guard.CongMat`): vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải
+    # mặt ⇒ tầng vẽ KHÔNG chiếu mask/ô/quỹ đạo. Vì sao bật MẶC ĐỊNH ở đường web (khác CLI `--cong-mat`):
+    # worker live do API dựng bằng một danh sách cờ CỐ ĐỊNH (`src/worker/command.py`) nên người dùng
+    # web KHÔNG có đường nào bật cờ, trong khi đây là cổng CHỈ ĐỔI CÁCH VẼ — `mask_area`, `drift_iou`,
+    # `track_cos`, mIoU KHÔNG đổi (mask/ô của model vẫn nguyên trong `status.json`). Tắt bằng
+    # `--no-cong-mat` của `tools/live_worker.py` để tái lập hành vi trước 28-11.
+    cong_mat: bool = True
 
     def __post_init__(self) -> None:
         """Kiểm tra tham số ở MỘT chỗ — trước đây schema API cho 0.0 còn worker clamp 0.05,
@@ -275,6 +283,11 @@ class LiveTrackStats:
     # latch không có đường xoá (re-ID tắt) ⇒ 109/246 = 44,3 % phiên trắng overlay.
     chua_xac_minh: bool = False
     chua_xac_minh_n: int = 0
+    # 28-11: cổng MẶT (`src/face_guard.CongMat`). `bam_mat = True` ⇒ tầng vẽ KHÔNG chiếu mask/ô/quỹ
+    # đạo ở frame này (vùng bám là khuôn mặt người, không phải vật đã chọn). KHÔNG latch: mặt ra khỏi
+    # vùng bám là bước sau vẽ lại. `bam_mat_n` = số frame ĐÃ PHÁT bị ẩn (0 = chưa từng ẩn).
+    bam_mat: bool = False
+    bam_mat_n: int = 0
     bbox: list = field(default_factory=list)
     message: str = ""
 
@@ -413,7 +426,7 @@ def phien_live_dang_giu(out_dir) -> int | None:
 
 def cau_hinh_yeu_cau(*, source="", image_size=None, vos_every=3, display_fps=30.0,
                      mask_smoothing=1.0, device="", dump_mask_frames=(),
-                     lk_max_mad=DEFAULT_MAX_MAD, lk_scale=False) -> dict:
+                     lk_max_mad=DEFAULT_MAX_MAD, lk_scale=False, cong_mat=True) -> dict:
     """Cấu hình **được yêu cầu** (từ CLI/API) ở dạng ghi được vào `status.json`.
 
     Tách khỏi `LiveTrackStats` để giai đoạn `loading` (chưa có engine, 20–240 s) cũng ghi được cấu
@@ -448,6 +461,10 @@ def cau_hinh_yeu_cau(*, source="", image_size=None, vos_every=3, display_fps=30.
         # Echo cả chế độ nội suy: artifact phải tự khai ô bao được đo ở "chỉ dịch" hay "dịch+tỉ lệ",
         # nếu không thì hai phiên khác chế độ đọc như cùng cấu hình (đúng lý do `cau_hinh` tồn tại).
         "lk_scale": bool(lk_scale),
+        # 28-11: cổng MẶT có bật không. Cổng chỉ đổi CÁCH VẼ (không đổi mask/số liệu), nhưng KHÔNG
+        # khai ra thì hai phiên — một ẩn 40 % frame vì bám vào mặt, một không — đọc như cùng cấu hình
+        # và cùng hành vi. Cùng lý do `lk_scale`/`lk_max_mad` phải echo.
+        "cong_mat": bool(cong_mat),
         "mask_age_dinh_nghia": DINH_NGHIA_TUOI_MASK,
     }
 
@@ -552,6 +569,11 @@ def status_payload(stats: "LiveTrackStats") -> dict:
         # không phải suy từ `bam` (bam = "tracking" trong cả hai ca).
         "chua_xac_minh": bool(stats.chua_xac_minh),
         "chua_xac_minh_n": int(stats.chua_xac_minh_n),
+        # 28-11: cổng MẶT. Khoá RIÊNG chứ không nhồi vào `bam`: `bam` vẫn là "tracking" ở cả hai ca,
+        # nên thiếu hai khoá này thì một phiên ẩn 40 % số frame TRÔNG Y HỆT phiên không ẩn — đúng bẫy
+        # "trường số liệu mới chết trong adapter" (24-11).
+        "bam_mat": bool(stats.bam_mat),
+        "bam_mat_n": int(stats.bam_mat_n),
         "bbox": stats.bbox,
         "message": stats.message,
     }
@@ -693,7 +715,8 @@ class _VosWorker(threading.Thread):
 class LiveTrackingSession:
     """Một phiên bám trực tiếp: đọc frame → (chờ bbox) → VOS (luồng riêng) + LK → ghi ảnh/trạng thái."""
 
-    def __init__(self, engine, config: LiveTrackConfig, *, lk_tracker=None) -> None:
+    def __init__(self, engine, config: LiveTrackConfig, *, lk_tracker=None,
+                 cong_mat=None) -> None:
         self._engine = engine
         self._cfg = config
         # Cả hai tracker dùng CÙNG cửa MAD của phiên: `_lk` (bám từ frame trước) và `_interp` (nội suy
@@ -717,7 +740,8 @@ class LiveTrackingSession:
                              image_size=getattr(engine, "image_size", None),
                              vos_every=config.vos_every, display_fps=config.display_fps,
                              mask_smoothing=config.mask_smoothing, device=config.device,
-                             dump_mask_frames=config.dump_mask_frames),
+                             dump_mask_frames=config.dump_mask_frames,
+                             cong_mat=getattr(config, "cong_mat", False)),
             engine,
         )
         self._stats.cau_hinh_lech = so_khop_cau_hinh(self._stats.cau_hinh)
@@ -799,6 +823,12 @@ class LiveTrackingSession:
         # hoặc người dùng chọn ô mới (`start()`).
         # 25-11: `round_trip_steps` MẶC ĐỊNH (2) — "nhảy rồi quay về chỗ cũ" ≠ mất vật.
         self._watch = IdentityWatch(round_trip_steps=DEFAULT_ROUND_TRIP_STEPS)
+        # 28-11: cổng MẶT — cùng luật với CLI (`tools/run_live.py --cong-mat`), khác đường bật
+        # (xem `LiveTrackConfig.cong_mat`). `None` = TẮT ⇒ không nạp YuNet.
+        # `cong_mat=` (tham số) để TEST tiêm cổng giả: `CongMat()` thật nạp YuNet (28,9 ms/lần, cần
+        # file model trong `models/face/` mà CI không có).
+        self._cong_mat = (cong_mat if cong_mat is not None else
+                          (CongMat() if getattr(config, "cong_mat", False) else None))
         # 24-11 (review P1): cổng nghi chỉ được ăn **một BƯỚC VOS**, không phải mỗi frame phát.
         # `vos_every=3` ⇒ cùng một kết quả VOS được phát ~3,5 lần ⇒ đếm theo frame phát làm
         # `lost_reset_streak`/`reacq_grace_steps`/`settle_steps` co lại ~3,5 lần (xem docstring
@@ -881,6 +911,11 @@ class LiveTrackingSession:
                     # trước đây truyền thẳng nên hộp chọn trên live bị seed sai (w,h thành x2,y2)
                     bbox = selection.bbox
                     self._chon_bbox = tuple(bbox)      # vào manifest.json của mask dump
+                    if self._cong_mat is not None:
+                        # 28-11: ghi nhớ "ô CHỌN này có phải mặt không" — người dùng cố ý bám mặt
+                        # thì cổng phải im (`CongMat.chon` là hàm duy nhất quyết điều đó). Dò YuNet
+                        # ở ĐÂY (28,9 ms, một lần mỗi lần chọn), không ở vòng lặp.
+                        self._cong_mat.chon(frame, xywh_to_xyxy(bbox))
                     # 21-11: người dùng CHỌN LẠI ô = xoá trạng thái "nghi đổi đối tượng" của phiên
                     # trước (nếu không, ô vừa chọn vẫn bị ẩn và người xem tưởng hệ hỏng).
                     with self._stats_lock:
@@ -888,6 +923,8 @@ class LiveTrackingSession:
                         self._last_good_bbox = None
                         self._stats.nghi_doi_tuong = False
                         self._stats.bam = None
+                        # 28-11: phán quyết cổng MẶT của VẬT TRƯỚC không được dùng cho vật mới.
+                        self._stats.bam_mat = False
                     if selection.points is not None and selection.labels is not None:
                         result = self._engine.start(
                             frame,
@@ -1209,6 +1246,25 @@ class LiveTrackingSession:
         self._after_vos(frame, result)
         return result
 
+    def _cap_nhat_cong_mat(self, frame, mask, bbox) -> bool:
+        """Chấm cổng MẶT cho MỘT bước VOS; trả `True` = vùng bám là khuôn mặt ⇒ tầng vẽ không chiếu.
+
+        Vì sao đặt ở đây: hàm này được gọi từ **cả hai** đường VOS (`_after_vos` khi `vos_every=1`,
+        `_store_vos` khi có luồng) và đúng MỘT lần cho mỗi bước VOS. Chấm ở vòng phát frame sẽ nhân
+        số lần dò YuNet (28,9 ms/lần) lên ~3,5 lần mà không thêm thông tin nào — cùng bài học
+        `IdentityWatch(..., buoc_moi=)` ngày 24-11.
+
+        Chỉ chấm khi model THẬT SỰ trả mask: mask rỗng thì không có gì để chiếu, và mọi tỉ lệ phủ
+        trên một ô suy biến đều vô nghĩa. Fail-open: `CongMat` đã nuốt lỗi model ⇒ trả `False`.
+        """
+        if self._cong_mat is None:
+            return False
+        co_mask = mask is not None and bool(getattr(mask, "any", lambda: False)())
+        bam_mat = bool(co_mask) and bool(self._cong_mat.kiem(frame, bbox))
+        with self._stats_lock:
+            self._stats.bam_mat = bam_mat
+        return bam_mat
+
     def _cap_nhat_danh_tinh(self, frame, result, frame_idx=None, mask=None) -> None:
         """Cập nhật NEO danh tính + `cos` + cỡ ô/diện tích mask (plan 21-11-2026, LOG-ONLY).
 
@@ -1238,12 +1294,18 @@ class LiveTrackingSession:
         if frame_idx is not None and frame_idx == self._danh_tinh_frame_idx:
             return None
         self._danh_tinh_frame_idx = frame_idx
+        # 28-11: cổng MẶT chấm TRƯỚC khi nạp neo. Bám sang mặt mà vẫn học neo thì "neo ngoại hình"
+        # lấy khuôn mặt làm chuẩn — đúng lỗi đã sửa ở `src/smooth_display.py` cho CLI (28-11).
+        bam_mat = self._cap_nhat_cong_mat(
+            frame, mask if mask is not None else getattr(result, "mask", None),
+            getattr(result, "bbox", None))
         try:
             if mask is None:
                 mask = getattr(result, "mask", None)
             # CHẤM TRƯỚC, nạp neo SAU (P2 review 21-11) — tránh mẫu `cos = 1,0` cấu trúc.
             cos = cos_voi_neo(self._neo, frame, mask)
-            self._neo.thu(frame, mask, getattr(result, "bbox", None))
+            if not bam_mat:
+                self._neo.thu(frame, mask, getattr(result, "bbox", None))
         except Exception:                       # noqa: BLE001 — đo đạc không giết phiên
             # KHÔNG gán lại `mask`: mask thô đã được truyền vào từ ngoài (P3 review vòng 2 — gán lại
             # `result.mask` ở đây là mất đúng bảo vệ của `mask_tho` ngay lúc có lỗi).
@@ -2004,6 +2066,10 @@ class LiveTrackingSession:
             self._stats.nghi_doi_tuong_n = int(self._stats.nghi_doi_tuong_n or 0) + 1
         elif self._stats.chua_xac_minh:
             self._stats.chua_xac_minh_n = int(self._stats.chua_xac_minh_n or 0) + 1
+        if self._stats.bam_mat:
+            # 28-11: đếm theo frame ĐÃ PHÁT (cùng đơn vị với `nghi_doi_tuong_n`/`chua_xac_minh_n`)
+            # ⇒ replay/so sánh được: cùng một bước VOS phát 3–4 lần thì tính 3–4 frame bị ẩn.
+            self._stats.bam_mat_n = int(self._stats.bam_mat_n or 0) + 1
         shown = None if an_o else obs_bbox
         # Drift chấm trên ô QUAN SÁT (không phải ô đã vẽ) — xem giải thích ở trên.
         self._shown_by_frame.append((self._frame_index, obs_bbox))
@@ -2149,7 +2215,11 @@ class LiveTrackingSession:
             mask = None
         # 21-11 → 23-11: `nghi_doi_tuong` KHÔNG ẩn sạch nữa; nó vẽ ô NÉT ĐỨT (xem `IdentityWatch`,
         # ticket #45). Chỉ `no_evidence` (ô do LK suy diễn) mới ẩn — đừng gộp hai thứ này.
-        khong_bang_chung = self._stats.bam in ("no_evidence", "nghi_doi_tuong")
+        # 28-11: cổng MẶT ẩn mask/ô/quỹ đạo GIỐNG `no_evidence`, nhưng lý do khác hẳn (vùng này là
+        # mặt người, không phải "không có bằng chứng"). Chỉ ẩn khi mask thật còn: mask rỗng thì chẳng
+        # có gì để chiếu, và `bam` đã tự nói "mất dấu".
+        bam_mat = bool(self._stats.bam_mat) and mask is not None and bool(mask.any())
+        khong_bang_chung = (self._stats.bam in ("no_evidence", "nghi_doi_tuong") or bam_mat)
         # 24-11: "chưa xác minh" — VẪN vẽ, nhưng khác kiểu (cùng luật với `visualizer.render`).
         chua_xac_minh = (bool(self._stats.chua_xac_minh) and not khong_bang_chung
                          and mask is not None and bool(mask.any()))
@@ -2194,7 +2264,11 @@ class LiveTrackingSession:
 
         hud = (f"LIVE {self._stats.measured_fps:.1f}fps | VOS {self._stats.vos_fps:.1f}fps "
                f"{self._stats.vos_ms:.0f}ms | LK {self._stats.lk_ms:.1f}ms")
-        if khong_bang_chung:
+        if bam_mat:
+            # Nói ĐÚNG việc hệ đang thấy, không mời bấm phím: cổng không latch, vật/mặt ra khỏi vùng
+            # bám là bước sau vẽ lại. ASCII vì font Hershey không có dấu.
+            hud += " | VUNG BAM LA KHUON MAT - khong phai vat da chon"
+        elif khong_bang_chung:
             # Khắc lên CHÍNH ẢNH, không chỉ panel: panel có thể không ai nhìn khi đang chiếu.
             if self._stats.bam == "nghi_doi_tuong":
                 hud += " | NGHI DOI TUONG (o nhay) — chon lai hoac XAC NHAN"

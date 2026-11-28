@@ -8,7 +8,8 @@ người dùng tưởng "bám nhầm". Phiên trước đó, đặc trưng tông
 import numpy as np
 import pytest
 
-from src.face_guard import BoDoMat, canh_bao_chon_o, iou_xywh, mat_bi_phu
+from src.face_guard import (BoDoMat, CongMat, canh_bao_chon_o, iou_xywh, mat_bi_phu,
+                             phan_bi_phu)
 
 
 class TestIou:
@@ -61,3 +62,109 @@ class TestFailOpen:
         assert cau is not None
         assert cau.isascii(), cau
         assert "KHUON MAT" in cau and "r'" in cau
+
+
+class _BoCoDinh:
+    """Bộ dò GIẢ: luôn trả cùng danh sách mặt, đếm số lần `detect` được gọi."""
+
+    def __init__(self, faces):
+        self.faces = list(faces)
+        self.n_goi = 0
+
+    def detect(self, _frame):
+        self.n_goi += 1
+        return list(self.faces)
+
+
+class TestPhanBiPhu:
+    """Ba đại lượng dùng cho cổng 28-11: `phu` (ô bị mặt phủ), `chua` (mặt nằm trong ô), `tam`."""
+
+    MAT = (100, 100, 80, 100)          # x, y, w, h
+
+    def test_o_chinh_la_mat(self):
+        phu, chua, tam = phan_bi_phu((100, 100, 80, 100), [self.MAT])
+        assert (phu, chua) == pytest.approx((1.0, 1.0))
+        assert tam is True
+
+    def test_vat_dat_canh_mat_chi_cham_cam(self):
+        """Ca thật `demoip_1128-074451` f460: ô bám chai dầu chỉ CHẠM cằm ⇒ phu ~0,3 nhưng tâm KHÔNG
+        trong mặt và mặt KHÔNG nằm trong ô ⇒ cổng phải im."""
+        phu, chua, tam = phan_bi_phu((95, 190, 45, 140), [self.MAT])
+        assert tam is False
+        assert chua < 0.6
+
+    def test_o_nho_nam_trong_mat_to_thi_chua_nho(self):
+        """Ô NHỎ nằm trong mặt TO: ô bị phủ 100 % nhưng mặt chỉ bị ô phủ ~2 % ⇒ `chua` giữ cổng im."""
+        mat_lon = (100, 100, 300, 300)
+        phu, chua, tam = phan_bi_phu((150, 150, 40, 40), [mat_lon])
+        assert phu == 1.0 and tam is True and chua < 0.1
+
+    def test_khong_co_mat_tra_0(self):
+        assert phan_bi_phu((0, 0, 50, 50), []) == (0.0, 0.0, False)
+        assert phan_bi_phu((0, 0, 50, 50), [(500, 500, 40, 40)]) == (0.0, 0.0, False)
+
+    def test_o_suy_bien_khong_nem(self):
+        assert phan_bi_phu((10, 10, 0, 30), [self.MAT]) == (0.0, 0.0, False)
+
+
+class TestCongMat:
+    """Cổng 28-11: vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải mặt ⇒ ẩn mask/ô."""
+
+    FRAME = np.zeros((480, 640, 3), np.uint8)
+    MAT = (200, 100, 100, 120)                 # (x, y, w, h)
+    O_TREN_MAT = (200, 100, 300, 220)          # (x1, y1, x2, y2) trùm mặt
+    O_CHAI = (80, 300, 180, 460)               # vật ở dưới, xa mặt
+
+    def _cong(self, **kw):
+        return CongMat(bo_do=_BoCoDinh([self.MAT]), **kw)
+
+    def test_can_HAI_buoc_lien_tiep_moi_an(self):
+        cong = self._cong()
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is False     # bước 1: chưa ẩn
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is True      # bước 2: ẩn
+
+    def test_mat_ra_khoi_vung_bam_thi_HIEN_lai_ngay(self):
+        cong = self._cong()
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is True
+        assert cong.kiem(self.FRAME, self.O_CHAI) is False          # không latch
+
+    def test_mot_buoc_chop_khong_du(self):
+        cong = self._cong()
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is False
+        assert cong.kiem(self.FRAME, self.O_CHAI) is False
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is False      # đếm lại từ 0
+
+    def test_o_CHON_phu_mat_thi_cong_TU_TAT(self):
+        """Người dùng muốn bám MẶT là hợp lệ (`face_guard`): ô chọn trùm mặt ⇒ cổng im."""
+        cong = self._cong()
+        assert cong.chon(self.FRAME, self.O_TREN_MAT) is True
+        for _ in range(5):
+            assert cong.kiem(self.FRAME, self.O_TREN_MAT) is False
+
+    def test_o_chon_khong_phai_mat_thi_cho_ap(self):
+        cong = self._cong()
+        assert cong.chon(self.FRAME, self.O_CHAI) is False
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is True
+
+    def test_detector_chi_goi_moi_moi_buoc(self):
+        """YuNet 28,9 ms/lần ⇒ không được dò mỗi bước (`moi_buoc=2`)."""
+        bo = _BoCoDinh([self.MAT])
+        cong = CongMat(bo_do=bo, moi_buoc=2)
+        for _ in range(6):
+            cong.kiem(self.FRAME, self.O_CHAI)
+        assert bo.n_goi == 3
+
+    def test_reset_xoa_trang_thai(self):
+        cong = self._cong()
+        cong.chon(self.FRAME, self.O_TREN_MAT)
+        cong.reset()
+        assert cong.cho_phep_bam_mat is False
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is True
+
+    def test_bbox_None_khong_nem(self):
+        cong = self._cong()
+        assert cong.kiem(self.FRAME, None) is False
+        assert cong.chon(self.FRAME, None) is False

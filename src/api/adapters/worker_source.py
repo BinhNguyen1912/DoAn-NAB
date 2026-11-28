@@ -198,6 +198,10 @@ class WorkerFrameSource(FrameSource):
             # hạ mức (nó ẩn sạch khi nghi, và `nghi_doi_tuong` đã nói điều đó).
             chua_xac_minh=bool(status.get("chua_xac_minh")),
             chua_xac_minh_n=int(status.get("chua_xac_minh_n") or 0),
+            # 28-11: cổng MẶT. Khoá VẮNG MẶT ⇒ `False`/`0` — đúng sự thật, vì worker bản cũ KHÔNG
+            # có cổng nên cũng không ẩn gì.
+            bam_mat=bool(status.get("bam_mat")),
+            bam_mat_n=int(status.get("bam_mat_n") or 0),
         )
 
     # ------------------------------------------------------------------ HealthReportingSource

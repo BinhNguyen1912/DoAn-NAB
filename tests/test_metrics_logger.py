@@ -52,10 +52,11 @@ class TestCsv:
                            "bbox_area_ratio",
                            # 24-11 (review P2): mốc px + số mẫu — thiếu 2 cột này thì tỉ lệ
                            # "ô / mốc" không kiểm lại được.
-                           "bbox_area_ref", "bbox_area_n"]
+                           "bbox_area_ref", "bbox_area_n",
+                           "bam_mat"]          # 28-11: cổng MẶT đã ẩn mask (0/1/trống)
         assert len(rows) == 6  # header + 5 dòng
-        assert rows[1] == ["0", "100.0", "0.9", "50", "60", "0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
-        assert rows[5] == ["4", "140.0", "0.9", "58", "64", "0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+        assert rows[1] == ["0", "100.0", "0.9", "50", "60", "0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+        assert rows[5] == ["4", "140.0", "0.9", "58", "64", "0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 
     def test_mau_tam_ghi_rong_khi_mat_dau(self, tmp_path):
         """Mất dấu (tâm None) → cột center_x/center_y rỗng, lost=1 — không vẽ quỹ đạo sai."""
@@ -68,7 +69,7 @@ class TestCsv:
         logger.write_csv(str(out))
         with open(out, newline="") as f:
             rows = list(csv.reader(f))
-        assert rows[2] == ["1", "200.0", "0.1", "", "", "1", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+        assert rows[2] == ["1", "200.0", "0.1", "", "", "1", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
 
     def test_log_mot_so_lan_cung_record_ke_du(self, tmp_path):
         logger = MetricsLogger()
@@ -299,12 +300,15 @@ class TestTrangThaiTaiNhanDien:
         # 21-11: thêm cột `vetoed` (ứng viên bị BỎ vì trùng khuôn mặt) — thiếu nó thì
         # `state=reacquiring` không phân biệt được "đang tìm" với "đã thấy nhưng bỏ".
         # 21-11 (cổng nhảy CÓ NHỚ): thêm cột `nghi_doi_tuong` ở CUỐI ⇒ 10 cột cuối.
-        assert header[-18:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
+        # 28-11 (cổng MẶT): thêm `bam_mat` ⇒ 19 cột cuối.
+        assert header[-19:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
                                 "bbox_w", "bbox_h", "mask_area", "track_cos", "nghi_doi_tuong",
                                 "verify_cos", "cos_truoc_cong", "cand_n", "cand_sinh_n",
                                 "cand_ncc_loai",
                                 # 24-11: cột chẩn đoán tràn, đặt ở CUỐI để CSV cũ vẫn đọc được
-                                "bbox_area_ratio", "bbox_area_ref", "bbox_area_n"]
+                                "bbox_area_ratio", "bbox_area_ref", "bbox_area_n",
+                                # 28-11: cổng MẶT ẩn mask (0/1/trống) — cũng ở CUỐI
+                                "bam_mat"]
         assert rows[3][header.index("state")] == "reacquiring"
         assert float(rows[3][header.index("reid_score")]) == pytest.approx(0.21)
         assert rows[4][header.index("reacquired")] == "1"
@@ -482,7 +486,7 @@ class TestCotChanDoanTran:
 
         from src.metrics_logger import CSV_HEADER, FrameRecord
 
-        assert CSV_HEADER[-3:] == ["bbox_area_ratio", "bbox_area_ref", "bbox_area_n"]
+        assert CSV_HEADER[-4:] == ["bbox_area_ratio", "bbox_area_ref", "bbox_area_n", "bam_mat"]
         m = self._m()
         m.log(FrameRecord(frame_idx=0, latency_ms=100.0, score=1.0, center=(10, 10),
                           lost=False, bbox_w=76, bbox_h=76))

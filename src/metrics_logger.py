@@ -60,7 +60,11 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               "bbox_area_ratio",
               # Mốc (px) + số mẫu đã cập nhật: plan 24-11 đòi "công thức diện tích tham chiếu phải ghi
               # trong cột" — thiếu 2 cột này thì không ai kiểm lại được tỉ lệ (review 24-11).
-              "bbox_area_ref", "bbox_area_n"]
+              "bbox_area_ref", "bbox_area_n",
+              # 28-11-2026: `1` = bước này cổng MẶT (`face_guard.CongMat`) kết luận vùng đang bám
+              # LÀ khuôn mặt dù ô CHỌN không phải mặt ⇒ tầng vẽ không chiếu mask/ô. Trống = không ẩn.
+              # Đặt ở CUỐI (cùng luật `bbox_area_ratio`): CSV cũ vẫn đọc được bằng `DictReader`.
+              "bam_mat"]
 
 
 @dataclass
@@ -107,6 +111,9 @@ class FrameRecord:
     cand_sinh_n: Optional[int] = None
     # Số ứng viên bị cổng NCC (`obj_ncc_min`) loại.
     cand_ncc_loai: Optional[int] = None
+    # 28-11: bước này cổng MẶT đã ẩn mask (vùng bám là khuôn mặt, ô chọn không phải mặt).
+    # `None` = không ẩn / cổng tắt (không phải "đo được 0").
+    bam_mat: Optional[bool] = None
 
 
 def is_lost(record: FrameRecord, threshold: float = LOST_SCORE_THRESHOLD) -> bool:
@@ -304,6 +311,7 @@ class MetricsLogger:
                     f"{float(r.bbox_area_ratio):.3f}" if r.bbox_area_ratio is not None else "",
                     f"{self._area_watch.ema:.0f}" if self._area_watch.ema else "",
                     self._area_watch.n or "",
+                    "" if r.bam_mat is None else (1 if r.bam_mat else 0),
                 ])
         return str(path)
 
