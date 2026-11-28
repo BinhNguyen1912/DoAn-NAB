@@ -935,3 +935,21 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   trần vô điều kiện (24-11 đã đo 0,25→0,30 làm **mất** ca đúng `092343#264`, đuôi 146→159). Hệ quả phải
   nói kèm: máy rất chậm thì bán kính chạm trần 280 px ⇒ **mất độ nhạy** cổng với cú nhảy < 280 px/bước.
   Log: `docs/task/25-11-2026-lag-2004ms-va-cong-bao-oan-khi-may-cham.md`.
+- **Ánh xạ bước→frame: cộng dồn `latency_ms` VẪN HỤT — phải nhân hệ số bù `n_frames/(tổng_latency × fps)`.**
+  `latency_ms` chỉ là thời gian ENGINE, không gồm đọc frame / vẽ overlay / ghi ⇒ tổng latency luôn nhỏ
+  hơn thời lượng bản ghi. Đo 28-11 trên 7 phiên đã ghi (`scripts/do_cong_mat.py`): hụt **1,8 s**
+  (`1127-220109`) … **7,4 s** (`1128-074451` = 6,4 % phiên) ⇒ nửa sau phiên chấm nhãn/mặt trên **sai
+  frame**. Cùng luật đã có ở `tools/label_ui.py`; nay artifact ghi `ti_le_bu` (1,050–1,073) để đọc số
+  biết đã bù chưa. Hệ quả đã đo: bảng "cổng MẶT" đổi **cả hai chiều** khi bù (bám mặt 13,9 % → 18,5 %,
+  21,0 % → 31,3 %; chai dầu 3,3 % → 1,4 %) ⇒ **cấm** so bảng cũ/mới mà không nêu `ti_le_bu`.
+- **`mask_area` KHÔNG dùng được để A/B "có/không cổng" trên `data/clip_be2.mp4` — nhiễu giữa hai lần
+  chạy cùng cấu hình lấn át.** Đo 28-11 (`scripts/kiem_tich_hop_cong_mat.py`, cây sạch `git_rev
+  93936d1`, engine MỚI mỗi lượt): **hai lượt KHÔNG cổng** đã khác `mask_area` ở **441/441 bước**, và
+  tổng diện tích có **hai chế độ** (≈7,2 triệu vs ≈16,6 triệu px) tuỳ lượt (lượt thấp = SAM 2 mất vật
+  sớm). Thứ khẳng định được chỉ là cổng **bắn 0 lần** trên clip không có mặt (`bam_mat_n = 0`, ẩn 0
+  bước ở cả 3 lượt). Muốn chốt "cổng không đổi số" phải khoá `torch` deterministic hoặc bật/tắt cổng
+  ở tầng VẼ trong **cùng một lần chạy**. Artifact: `data/cong_mat_tich_hop_2026-11-28_metrics.json`.
+  Kèm: worker `tools/live_worker.py` **mặc định TẮT** cổng MẶT (script đo spawn thẳng worker), đường
+  web bật tường minh `--cong-mat` qua `worker_source.start()`; `run_info` ghi `cong_mat` (bật không),
+  `cong_mat_hieu_luc` (`None` = chưa dò lần nào, `False` = thiếu/hỏng model ⇒ cổng CÂM) và `bam_mat_n`
+  (`None` = cổng không bật, KHÔNG phải "đo được 0"). Log: `docs/task/28-11-2026-cong-mat.md`.
