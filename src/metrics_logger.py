@@ -64,7 +64,20 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               # 28-11-2026: `1` = bước này cổng MẶT (`face_guard.CongMat`) kết luận vùng đang bám
               # LÀ khuôn mặt dù ô CHỌN không phải mặt ⇒ tầng vẽ không chiếu mask/ô. Trống = không ẩn.
               # Đặt ở CUỐI (cùng luật `bbox_area_ratio`): CSV cũ vẫn đọc được bằng `DictReader`.
-              "bam_mat"]
+              "bam_mat",
+              # 29-11-2026: NGUYÊN LIỆU của cổng MẶT ở bước đó — đúng bộ ba mà `face_guard.CongMat`
+              # dùng để quyết định (`phan_bi_phu`), cộng số mặt YuNet thấy. Vì sao cần: `bam_mat` chỉ
+              # là KẾT LUẬN (1/trống), nên không ai chấm lại được ngưỡng cổng trên artifact đã commit;
+              # và `scripts/do_bam_sang_mat.py` phải dò lại mặt trên video HUD (sau khi cổng ship thì
+              # mask không còn đè mặt ⇒ YuNet dò tốt hơn ⇒ số tăng GIẢ TẠO). Ghi trên frame nguồn thì
+              # so sánh được xuyên ngày, không cần `ti_le_bu` (ánh xạ bước→giây).
+              # `phu` = phần diện tích **Ô** bị mặt phủ (ngưỡng cổng 0,5); `chua` = phần diện tích
+              # **MẶT** nằm trong ô (ngưỡng cổng 0,6); `tam` = tâm ô nằm trong mặt. Cổng chỉ ẩn khi
+              # đủ CẢ BA (`CongMat.kiem`), nên chấm lại offline phải dùng đúng bộ ba này — không được
+              # thay bằng "diện tích mặt trong ô ≥ 0,5" của baseline `do_bam_sang_mat.py` (tiêu chí
+              # khác, cho ra con số khác: 3,90 % là của tiêu chí đó).
+              # Trống = bước đó cổng KHÔNG chấm (cổng bật ở ô chọn / mask rỗng).
+              "mat_phu", "mat_chua", "mat_tam", "mat_n"]
 
 
 @dataclass
@@ -114,6 +127,11 @@ class FrameRecord:
     # 28-11: bước này cổng MẶT đã ẩn mask (vùng bám là khuôn mặt, ô chọn không phải mặt).
     # `None` = không ẩn / cổng tắt (không phải "đo được 0").
     bam_mat: Optional[bool] = None
+    # 29-11: nguyên liệu của `CongMat.kiem()` ở bước đó (xem `CSV_HEADER`) — `None` = cổng không chấm.
+    mat_phu: Optional[float] = None
+    mat_chua: Optional[float] = None
+    mat_tam: Optional[bool] = None
+    mat_n: Optional[int] = None
 
 
 def is_lost(record: FrameRecord, threshold: float = LOST_SCORE_THRESHOLD) -> bool:
@@ -312,6 +330,12 @@ class MetricsLogger:
                     f"{self._area_watch.ema:.0f}" if self._area_watch.ema else "",
                     self._area_watch.n or "",
                     "" if r.bam_mat is None else (1 if r.bam_mat else 0),
+                    # Nguyên liệu cổng MẶT: TRỐNG = bước đó không chấm (cùng luật `track_cos`) —
+                    # `0.0` nghĩa là "đã chấm và không có mặt trong ô", khác hẳn "không chấm".
+                    f"{float(r.mat_phu):.4f}" if r.mat_phu is not None else "",
+                    f"{float(r.mat_chua):.4f}" if r.mat_chua is not None else "",
+                    "" if r.mat_tam is None else (1 if r.mat_tam else 0),
+                    "" if r.mat_n is None else str(int(r.mat_n)),
                 ])
         return str(path)
 

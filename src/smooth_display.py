@@ -252,6 +252,18 @@ class InferenceWorker:
         with self._lock:
             return self._bam_mat
 
+    def do_gan_day(self) -> dict:
+        """Nguyên liệu chấm của cổng MẶT ở bước gần nhất (`{}` khi cổng tắt).
+
+        Dùng để ghi `mat_phu/mat_chua/mat_tam/mat_n` ra CSV: nhờ đó ngưỡng của cổng chấm lại được
+        **offline** trên artifact đã commit, không phải dò lại mặt trên video HUD (29-11).
+        """
+        with self._lock:
+            cong = self._cong_mat
+        if cong is None:
+            return {}
+        return cong.do_gan_day()
+
     def _loop(self):
         while not self._stop.is_set():
             # 1) Xử lý yêu cầu từ main thread (chỉ nơi này được chạm vào engine)
@@ -583,6 +595,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if watch.nghi != last_nghi:
                     _bao_nghi(watch.nghi)
                 bam_buoc = worker.bam_mat()
+                # Nguyên liệu của CÙNG bước cổng vừa chấm (`do_gan_day()` đọc bản ghi của lần `kiem()`
+                # gần nhất, nên không lệch bước với `bam_mat` ở trên).
+                _gd = worker.do_gan_day()
                 if visualizer is not None:
                     visualizer.consume(stamped.result)
                     # 24-11: quỹ đạo KHÔNG được nối qua cú nhảy. `consume()` gắn điểm vô điều kiện,
@@ -608,7 +623,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              verify_cos=worker.verify_cos(),
                                              cos_truoc_cong=worker.cos_truoc_cong(),
                                              cand_n=worker.cand_n(),
-                                             bam_mat=True if bam_buoc else None))
+                                             bam_mat=True if bam_buoc else None,
+                                             mat_phu=_gd.get("phu"), mat_chua=_gd.get("chua"),
+                                             mat_tam=_gd.get("tam"), mat_n=_gd.get("n_mat")))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:

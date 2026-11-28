@@ -53,10 +53,18 @@ class TestCsv:
                            # 24-11 (review P2): mốc px + số mẫu — thiếu 2 cột này thì tỉ lệ
                            # "ô / mốc" không kiểm lại được.
                            "bbox_area_ref", "bbox_area_n",
-                           "bam_mat"]          # 28-11: cổng MẶT đã ẩn mask (0/1/trống)
+                           "bam_mat",          # 28-11: cổng MẶT đã ẩn mask (0/1/trống)
+                           # 29-11: nguyên liệu của cổng MẶT (`phu`/`chua`/`tam`/số mặt) — ghi để
+                           # chấm lại ngưỡng cổng OFFLINE trên artifact (trống = không chấm).
+                           "mat_phu", "mat_chua", "mat_tam", "mat_n"]
         assert len(rows) == 6  # header + 5 dòng
-        assert rows[1] == ["0", "100.0", "0.9", "50", "60", "0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
-        assert rows[5] == ["4", "140.0", "0.9", "58", "64", "0", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+        # So 6 cột đầu + "mọi cột sau đều TRỐNG" thay vì liệt kê 29 ô: mỗi lần thêm cột chẩn đoán ở
+        # CUỐI (21-11, 24-11, 28-11, 29-11) không phải sửa 2 dòng dài này nữa — mà vẫn bắt được lỗi
+        # "ghi lệch cột".
+        assert rows[1][:6] == ["0", "100.0", "0.9", "50", "60", "0"]
+        assert all(v == "" for v in rows[1][6:]), rows[1][6:]
+        assert rows[5][:6] == ["4", "140.0", "0.9", "58", "64", "0"]
+        assert all(v == "" for v in rows[5][6:]), rows[5][6:]
 
     def test_mau_tam_ghi_rong_khi_mat_dau(self, tmp_path):
         """Mất dấu (tâm None) → cột center_x/center_y rỗng, lost=1 — không vẽ quỹ đạo sai."""
@@ -69,7 +77,8 @@ class TestCsv:
         logger.write_csv(str(out))
         with open(out, newline="") as f:
             rows = list(csv.reader(f))
-        assert rows[2] == ["1", "200.0", "0.1", "", "", "1", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+        assert rows[2][:6] == ["1", "200.0", "0.1", "", "", "1"]
+        assert all(v == "" for v in rows[2][6:]), rows[2][6:]
 
     def test_log_mot_so_lan_cung_record_ke_du(self, tmp_path):
         logger = MetricsLogger()
@@ -301,14 +310,17 @@ class TestTrangThaiTaiNhanDien:
         # `state=reacquiring` không phân biệt được "đang tìm" với "đã thấy nhưng bỏ".
         # 21-11 (cổng nhảy CÓ NHỚ): thêm cột `nghi_doi_tuong` ở CUỐI ⇒ 10 cột cuối.
         # 28-11 (cổng MẶT): thêm `bam_mat` ⇒ 19 cột cuối.
-        assert header[-19:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
+        # 29-11: thêm 4 cột NGUYÊN LIỆU cổng MẶT ⇒ 23 cột cuối.
+        assert header[-23:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
                                 "bbox_w", "bbox_h", "mask_area", "track_cos", "nghi_doi_tuong",
                                 "verify_cos", "cos_truoc_cong", "cand_n", "cand_sinh_n",
                                 "cand_ncc_loai",
                                 # 24-11: cột chẩn đoán tràn, đặt ở CUỐI để CSV cũ vẫn đọc được
                                 "bbox_area_ratio", "bbox_area_ref", "bbox_area_n",
                                 # 28-11: cổng MẶT ẩn mask (0/1/trống) — cũng ở CUỐI
-                                "bam_mat"]
+                                "bam_mat",
+                                # 29-11: nguyên liệu cổng MẶT để chấm lại ngưỡng OFFLINE
+                                "mat_phu", "mat_chua", "mat_tam", "mat_n"]
         assert rows[3][header.index("state")] == "reacquiring"
         assert float(rows[3][header.index("reid_score")]) == pytest.approx(0.21)
         assert rows[4][header.index("reacquired")] == "1"
@@ -486,7 +498,8 @@ class TestCotChanDoanTran:
 
         from src.metrics_logger import CSV_HEADER, FrameRecord
 
-        assert CSV_HEADER[-4:] == ["bbox_area_ratio", "bbox_area_ref", "bbox_area_n", "bam_mat"]
+        # 4 cột NGUYÊN LIỆU cổng MẶT (29-11) nằm sau `bam_mat` — vẫn ở CUỐI để CSV cũ đọc được.
+        assert CSV_HEADER[-5:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n"]
         m = self._m()
         m.log(FrameRecord(frame_idx=0, latency_ms=100.0, score=1.0, center=(10, 10),
                           lost=False, bbox_w=76, bbox_h=76))
@@ -579,3 +592,25 @@ class TestCotBamMat:
         # `None` = CHƯA ĐO ⇒ ô TRỐNG, không phải "0" (bẫy "0/None ≠ đã đo").
         assert [r["bam_mat"] for r in rows] == ["1", "", "0"]
         assert all(len(r) == len(CSV_HEADER) for r in rows)
+
+
+def test_cot_nguyen_lieu_cong_mat_o_CUOI_va_trong_khac_khong(tmp_path):
+    """29-11: 4 cột nguyên liệu cổng MẶT ở **CUỐI** (CSV cũ vẫn đọc được) và **TRỐNG ≠ 0.0**.
+
+    Vì sao phải khoá: `bam_mat` chỉ là kết luận, nên muốn chấm lại ngưỡng cổng offline thì bộ ba
+    `phu/chua/tam` phải nằm trong artifact. Và bẫy quen của repo: "chưa chấm" phải là ô TRỐNG, không
+    phải `0.0` (nếu không, mọi bước cổng không chấm sẽ được đọc thành "đo được 0 %").
+    """
+    logger = MetricsLogger()
+    logger.log(FrameRecord(frame_idx=0, latency_ms=1.0, score=0.0, center=(10, 10)))
+    logger.log(FrameRecord(frame_idx=1, latency_ms=1.0, score=0.0, center=(10, 10),
+                           mat_phu=0.0, mat_chua=0.0, mat_tam=False, mat_n=0))
+    path = tmp_path / "m.csv"
+    logger.write_csv(str(path))
+
+    with path.open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0][-4:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n"]
+    assert all(len(r) == len(rows[0]) for r in rows), "header và mọi dòng phải cùng số cột"
+    assert rows[1][-4:] == ["", "", "", ""], "không chấm ⇒ TRỐNG"
+    assert rows[2][-4:] == ["0.0000", "0.0000", "0", "0"], "chấm và bằng 0 ⇒ ghi 0"

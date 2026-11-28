@@ -190,3 +190,66 @@ class TestHieuLuc:
         assert cong.hieu_luc is None
         cong._bo_do._hong = True
         assert cong.hieu_luc is False
+
+
+class TestNguyenLieuChoArtifact:
+    """29-11: `do_gan_day()` phơi đúng bộ ba mà `kiem()` dùng ⇒ ngưỡng cổng chấm lại được OFFLINE.
+
+    Vì sao phải có: `bam_mat` chỉ là KẾT LUẬN (`1`/trống) nên trên artifact đã commit **không ai**
+    kiểm được "cổng bắt đúng bao nhiêu %" (trước 29-11: **0/93** CSV có cột này); còn dò lại mặt trên
+    video HUD thì **sai dần theo ngày** (sau khi cổng ship, mask không đè mặt ⇒ YuNet dò tốt hơn ⇒ số
+    phủ mặt tăng GIẢ TẠO).
+    """
+
+    FRAME = np.zeros((480, 640, 3), np.uint8)
+    MAT = (200, 100, 100, 120)                 # (x, y, w, h)
+    O_TREN_MAT = (200, 100, 300, 220)          # (x1, y1, x2, y2) trùm mặt
+    O_CHAI = (80, 300, 180, 460)               # vật ở dưới, xa mặt
+
+    def _cong(self, **kw):
+        return CongMat(bo_do=_BoCoDinh([self.MAT]), **kw)
+
+    def test_chua_cham_thi_None_chu_khong_phai_khong(self):
+        assert self._cong().do_gan_day() == {"phu": None, "chua": None, "tam": None, "n_mat": 0}
+
+    def test_ghi_dung_bo_ba_ma_cong_dung(self):
+        cong = self._cong()
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        gd = cong.do_gan_day()
+        phu, chua, tam = phan_bi_phu((200, 100, 100, 120), [self.MAT])
+        assert (gd["phu"], gd["chua"], gd["tam"]) == (phu, chua, tam)
+        assert gd["n_mat"] == 1
+
+    def test_bo_qua_xoa_nguyen_lieu_nhung_giu_quyen_bam_mat(self):
+        cong = self._cong()
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        assert cong.do_gan_day()["tam"] is True
+        cong.bo_qua()                      # bước không có mask ⇒ không chấm
+        assert cong.do_gan_day()["phu"] is None
+        assert cong.cho_phep_bam_mat is False
+
+    def test_cong_tat_vi_o_chon_phu_mat_thi_khong_cham(self):
+        cong = self._cong()
+        assert cong.chon(self.FRAME, self.O_TREN_MAT) is True      # người dùng CỐ Ý chọn mặt
+        assert cong.kiem(self.FRAME, self.O_TREN_MAT) is False
+        assert cong.do_gan_day()["phu"] is None, "cổng bị tắt ⇒ không chấm ⇒ None (không phải 0.0)"
+
+    def test_replay_offline_tai_lap_dung_chuoi_bam_mat(self):
+        """Nghiệm thu chính: từ nguyên liệu đã ghi, chấm lại bằng ngưỡng ⇒ khớp `bam_mat` 0 sai lệch."""
+        cong = self._cong()
+        chuoi_an, nguyen_lieu = [], []
+        for o in (self.O_TREN_MAT, self.O_CHAI, self.O_TREN_MAT, self.O_TREN_MAT, self.O_CHAI):
+            chuoi_an.append(cong.kiem(self.FRAME, o))
+            nguyen_lieu.append(cong.do_gan_day())
+
+        dem, lai = 0, []
+        for gd in nguyen_lieu:
+            if gd["tam"] is None:          # bước không chấm ⇒ cổng cũng xoá bộ đếm
+                dem = 0
+                lai.append(False)
+                continue
+            dat = (bool(gd["tam"]) and gd["phu"] >= cong.nguong_phu
+                   and gd["chua"] >= cong.nguong_phu_mat)
+            dem = dem + 1 if dat else 0
+            lai.append(dem >= cong.so_buoc)
+        assert lai == chuoi_an

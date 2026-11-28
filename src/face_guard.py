@@ -144,6 +144,24 @@ class CongMat:
         self._faces: list = []
         self._dem = 0
         self._dang_an = False
+        # Nguyên liệu của lần chấm GẦN NHẤT (`kiem()`): `phu`/`chua`/`tam` là đúng bộ ba mà cổng dùng
+        # để quyết định, `n_mat` = số mặt YuNet thấy trên frame đó. Ghi ra CSV từng bước (29-11) để
+        # ngưỡng cổng chấm lại được OFFLINE trên artifact đã commit — hiện **0/93** CSV có `bam_mat`
+        # nghĩa là chưa ai kiểm được "cổng bắt đúng bao nhiêu %". `None` = chưa chấm bước nào.
+        self._gan_day: dict = self._gan_day_rong()
+
+    @staticmethod
+    def _gan_day_rong() -> dict:
+        return {"phu": None, "chua": None, "tam": None, "n_mat": 0}
+
+    def do_gan_day(self) -> dict:
+        """Bản sao nguyên liệu lần chấm gần nhất: `{"phu", "chua", "tam", "n_mat"}`.
+
+        Trả `phu/chua/tam = None` khi bước đó cổng **không chấm** (cổng bị tắt do ô CHỌN phủ mặt,
+        không có ô, hoặc `bo_qua()` vì mask rỗng) — để CSV phân biệt được "chấm và không đạt" với
+        "không chấm" (bẫy `0/None ≠ đã đo`).
+        """
+        return dict(self._gan_day)
 
     @property
     def hieu_luc(self) -> bool | None:
@@ -157,6 +175,7 @@ class CongMat:
         """
         self._dem = 0
         self._dang_an = False
+        self._gan_day = self._gan_day_rong()
         if bbox_xyxy is None:
             self.cho_phep_bam_mat = False
             return False
@@ -179,13 +198,19 @@ class CongMat:
         if self.cho_phep_bam_mat or bbox_xyxy is None:
             self._dem = 0
             self._dang_an = False
+            self._gan_day = self._gan_day_rong()
             return False
         x1, y1, x2, y2 = (float(v) for v in bbox_xyxy[:4])
         if x2 <= x1 or y2 <= y1:
             self._dem = 0
             self._dang_an = False
+            self._gan_day = self._gan_day_rong()
             return False
-        phu, chua, tam = phan_bi_phu((x1, y1, x2 - x1, y2 - y1), self._detect(frame))
+        faces = self._detect(frame)
+        phu, chua, tam = phan_bi_phu((x1, y1, x2 - x1, y2 - y1), faces)
+        # Ghi nguyên liệu NGAY tại đây (không phải nơi khác) ⇒ CSV luôn khớp đúng bộ ba đã dùng để ra
+        # quyết định, và chấm lại offline bằng ngưỡng nào cũng được.
+        self._gan_day = {"phu": phu, "chua": chua, "tam": bool(tam), "n_mat": len(faces or ())}
         dat = bool(tam) and phu >= self.nguong_phu and chua >= self.nguong_phu_mat
         if dat:
             self._dem += 1
@@ -210,6 +235,7 @@ class CongMat:
         self._dang_an = False
         self._faces = []
         self._lan_goi = 0      # để lần `kiem()`/`chon()` kế tiếp DÒ lại, không dùng danh sách rỗng
+        self._gan_day = self._gan_day_rong()
 
     def bo_qua(self) -> None:
         """Bước này KHÔNG có mask ⇒ xoá bộ đếm nhịp nhưng **GIỮ** `cho_phep_bam_mat`.
@@ -224,6 +250,9 @@ class CongMat:
         """
         self._dem = 0
         self._dang_an = False
+        # Bước này KHÔNG chấm ⇒ xoá nguyên liệu, nếu không CSV sẽ ghi nguyên liệu CŨ của bước trước và
+        # người chấm offline tưởng bước rỗng cũng đã được chấm.
+        self._gan_day = self._gan_day_rong()
 
 
 def _duong_detector() -> str:

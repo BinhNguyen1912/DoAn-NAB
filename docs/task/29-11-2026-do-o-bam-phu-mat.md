@@ -83,3 +83,52 @@ CSV và video lệch phiên.
 - `docs/task/28-11-2026-cong-mat.md` — cổng MẶT (`CongMat`) + chi phí `yunet_ms`.
 - AGENTS §6: ánh xạ bước→giây phải cộng dồn + nhân `ti_le_bu`; "0/None ≠ đã đo".
 - `docs/task/13-11-2026-colab-t4-lan-2-so-gpu-nhung-bbox-sai.md` — bài học "kiểm ô chọn bằng ẢNH".
+
+---
+
+## 🌙 Bổ sung đêm 29-11 — ghi NGUYÊN LIỆU cổng MẶT ra CSV + plan 3 ý kiến
+
+**Input:** "Next steps" của chính log này (thêm cột `bam_mat` per-step) đã **sai chẩn đoán**: cột đó
+**đã có** từ 28-11 (`src/metrics_logger.py` cạnh `bbox_area_n`); cái thiếu là **nguyên liệu** để chấm
+lại ngưỡng cổng, vì `bam_mat` chỉ là **kết luận** (`1`/trống) và `0/93` CSV sinh trước 28-11.
+
+**Xử lý:**
+1. Plan §9.2 — 3 agent độc lập + 2 vòng phản biện (`docs/plan/29-11-2026-chua-bam-sang-mat.md`).
+   Ba phát hiện làm đổi hướng:
+   - pool "3,90 %" **rỗng ca bệnh**: 17/48 phiên bị loại vì CSV trước 21-11 **thiếu `bbox_w/bbox_h`**,
+     trong đó có `1120-224057`/`1121-075227` (hai phiên **chọn ô trùm mặt**) ⇒ `so_phien_chon_mat = 0`
+     là **artefact của lược đồ CSV**, không phải "không ai chọn mặt";
+   - **không được** so trước/sau bằng `_web.mp4`: sau khi cổng ship, mask không đè mặt ⇒ YuNet dò
+     **tốt hơn** ⇒ `phu_mat` **tăng giả tạo**;
+   - `phu`/`chua` tôi viết **đảo nghĩa**: `phu` = phần **Ô** bị mặt phủ (`inter/a_o`), `chua` = phần
+     **MẶT** trong ô (`inter/a_mat`), ngưỡng **0,5 / 0,6** — đã sửa chú thích.
+2. **Code (đổi 5 file):** `face_guard.CongMat.do_gan_day()` (nguyên liệu của lần chấm gần nhất, xoá khi
+   `chon()`/`reset()`/`bo_qua()`), 4 cột **ở CUỐI** `CSV_HEADER` (`mat_phu`, `mat_chua`, `mat_tam`,
+   `mat_n`), `FrameRecord`, `_record_from`, `smooth_display` (lấy cùng bước với `bam_mat`).
+   **Không đổi một dòng hành vi** ⇒ không thể làm mất 7/7 ca đúng của cổng nhảy.
+3. **Script mới** `scripts/do_hieu_qua_cong_mat.py`: chạy pipeline THẬT trên một clip rồi chấm từng
+   bước (YuNet trên **frame nguồn**) ⇒ `cong_bat_dung` / `cong_bat_oan` / `cong_bo_sot` + px mask bị ẩn.
+   Ánh xạ bước→frame dùng `frame_idx` (nguồn file đọc tuần tự) chứ **không** cộng dồn `latency_ms`.
+
+**Output đo được:**
+- `40/40` bước có mask có `mat_phu` khác rỗng (chạy thật `clip_be2.mp4`, `--frames 40`, `image_size 192`).
+- Test `test_replay_offline_tai_lap_dung_chuoi_bam_mat`: từ nguyên liệu `mat_*` chấm lại bằng ngưỡng ⇒
+  **khớp đúng chuỗi `bam_mat`** (0 sai lệch) — điều trước đây **không thể** trên artifact.
+- Test CSV: 4 cột ở **CUỐI**, `header` và mọi dòng cùng số cột, **TRỐNG ≠ `0.0000`**.
+- `ruff` sạch · **77 test** xanh trong `test_face_guard` + `test_metrics_logger` + `test_hieu_qua_cong_mat`.
+
+**Vấn đề & cách xử lý:**
+- **Không tái hiện được triệu chứng bằng cách nạp lại `_web.mp4`**: phiên tệ nhất `1127-220002`
+  (21/40 bước ô phủ mặt) khi cho SAM 2 chạy lại trên chính video HUD chỉ còn **1/120** bước ⇒ track
+  khác hẳn (SAM 2 không tất định + video HUD nén 1,45×). ⇒ Muốn đo RECALL của cổng phải có phiên
+  **nguồn** đúng kịch bản, hoặc đọc `mat_*` từ CSV (đường mới).
+- Bản đầu của `_tong_hop` coi `bam_mat` trống là "chưa chấm" ⇒ báo **120/120 chưa chấm** trong khi cổng
+  thật sự **im lặng**. Sửa: trống = "không ẩn" khi phiên CÓ cổng; chỉ phiên **đối chứng** mới `None`.
+  (Test bắt được — đúng bẫy "0/None ≠ đã đo" lần thứ 4 trong repo.)
+- `CongMat.kiem` **không** phơi nguyên liệu ⇒ viết thêm `do_gan_day()`; nếu quên xoá trong `bo_qua()`
+  thì CSV sẽ ghi nguyên liệu **của bước trước** cho bước không chấm.
+
+**Next steps:** (a) chấm lại toàn pool theo **từng bước** bằng tiêu chí cổng (`--max-mau 0`) + **đường
+cong ngưỡng** + commit bảng nhãn; (b) phiên thật 40 s đúng kịch bản — **cần người** ngồi trước camera;
+(c) `mat_*` lên `status.json` phải đủ **6 tầng**; (d) `get_face_model.py` + sha256 + `demo_preflight`
+FAIL để clone sạch không "xanh với cổng CÂM".
