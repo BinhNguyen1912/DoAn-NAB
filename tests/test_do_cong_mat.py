@@ -5,7 +5,8 @@ và ĐỎ ở CI (bài học 25-11 trong AGENTS §6).
 """
 import pytest
 
-from scripts.do_cong_mat import chop, doan_lien_tiep, map_frame_idx, o_tu_dong, tong_hop
+from scripts.do_cong_mat import (PROVENANCE_KEYS, chop, doan_lien_tiep, loadavg_1m, map_frame_idx,
+                                 o_tu_dong, provenance, tao_payload, tong_hop)
 
 
 def _row(latency_ms, cx=100, cy=100, bw=40, bh=40, f=0):
@@ -60,3 +61,46 @@ class TestTongHop:
         assert kh["n"] == 3 and kh["tho_n"] == 3 and kh["moi_n"] == 2
         assert kh["sau_chop_n"] == 2
         assert kh["doan_sau_chop"] == [(1, 2)]
+
+
+class TestProvenance:
+    """AGENTS §6: artifact số đo phải có `git_rev` + `lenh` + `do_luc` + `loadavg`.
+
+    Bản artifact 28-11 lúc 10:43 ghi thiếu cả 5 khoá ⇒ không ai biết số sinh từ mã nào. Đây là
+    vòng khoá để lỗi đó không quay lại.
+    """
+
+    NGUONG = {"phu": 0.5, "chua": 0.6, "so_buoc": 2}
+
+    def test_du_khoa_bat_buoc(self):
+        prov = provenance(["demoip_1127-220109"], False, self.NGUONG)
+        for k in PROVENANCE_KEYS:
+            assert k in prov, f"thiếu khoá provenance {k}"
+        assert isinstance(prov["git_dirty"], bool)
+        assert isinstance(prov["git_dirty_code"], bool)
+        assert prov["nguong"] == self.NGUONG and prov["chi_tiet_buoc"] is False
+
+    def test_lenh_ghi_dung_co_da_truyen(self):
+        assert provenance([], False, self.NGUONG)["lenh"] == "scripts/do_cong_mat.py"
+        co = provenance(["a", "b"], True, self.NGUONG)["lenh"]
+        assert co == "scripts/do_cong_mat.py a b --chi-tiet"
+
+    def test_dirty_code_hep_hon_dirty(self):
+        """`git_dirty_code` bỏ `data/` ⇒ nó chỉ có thể False khi `git_dirty` True (không ngược lại)."""
+        prov = provenance([], False, self.NGUONG)
+        assert not (prov["git_dirty_code"] and not prov["git_dirty"])
+
+    def test_loadavg_khong_no_tren_he_khong_co(self, monkeypatch):
+        def nem():
+            raise OSError("no loadavg here")
+        monkeypatch.setattr("os.getloadavg", nem)
+        assert loadavg_1m() is None
+
+    def test_payload_co_provenance_va_tong_hop(self):
+        prov = provenance([], False, self.NGUONG)
+        payload = tao_payload({"phien_A": {"n": 7}}, ["hong_B"], prov)
+        for k in PROVENANCE_KEYS:
+            assert payload[k] == prov[k]
+        assert payload["schema"] == 1
+        assert payload["phien"] == {"phien_A": {"n": 7}} and payload["video_hong"] == ["hong_B"]
+        assert len(payload["ngay"]) == 10  # YYYY-MM-DD

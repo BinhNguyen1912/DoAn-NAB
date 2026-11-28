@@ -15,12 +15,17 @@ Dùng:
     ./.venv/bin/python scripts/do_cong_mat.py demoip_1127-220109 demoip_1127-220002 …
     → in bảng theo phiên + ghi `data/cong_mat_<ngày>_metrics.json` (CHỈ tổng hợp)
     Thêm `--chi-tiet` để ghi cả từng bước (`f`, `phu`, `chua`, `tam`) — cần khi soi một đoạn.
+    Thêm `--out <đường_dẫn>` để ghi chỗ khác (mặc định `data/cong_mat_<ngày>_metrics.json`).
+    Artifact LUÔN có provenance (`git_rev`, `git_dirty_code`, `lenh`, `do_luc`, `loadavg_1m`) —
+    AGENTS §6: thiếu `git_rev` thì số không được trích vào báo cáo.
 """
 import csv
 import datetime
 import json
 import os
+import subprocess
 import sys
+import time
 
 import cv2
 
@@ -33,6 +38,10 @@ from src.face_guard import (NGUONG_PHU_MAT, NGUONG_PHU_O,  # noqa: E402
 
 MODEL = os.path.join(REPO_ROOT, "models", "face", "face_detection_yunet_2023mar.onnx")
 RECORD_FPS = 30.0
+
+# Khoá provenance BẮT BUỘC của artifact số đo (AGENTS §6): thiếu `git_rev` thì con số không được
+# trích vào báo cáo, vì không ai biết nó sinh ra từ mã nào.
+PROVENANCE_KEYS = ("git_rev", "git_dirty", "git_dirty_code", "lenh", "do_luc", "loadavg_1m")
 
 
 def nap_buoc(csv_path):
@@ -128,8 +137,60 @@ def tong_hop(buoc) -> dict:
     }
 
 
+def git(*args):
+    """`git <args>` chạy trong REPO_ROOT; chuỗi rỗng nếu không có git/không phải repo."""
+    try:
+        kq = subprocess.run(("git",) + args, cwd=REPO_ROOT, capture_output=True,
+                            text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return kq.stdout.strip() if kq.returncode == 0 else ""
+
+
+def loadavg_1m(sources=("/proc/loadavg",)):
+    """Tải trung bình 1 phút; `None` nếu hệ không có `os.getloadavg`/`/proc/loadavg` (Windows)."""
+    try:
+        return float(os.getloadavg()[0])
+    except (AttributeError, OSError):
+        return None
+
+
+def provenance(so_phien, chi_tiet, nguong, do_luc=None):
+    """Khối provenance của artifact (AGENTS §6): rev + bẩn + lệnh + giờ + tải máy.
+
+    `git_dirty_code` bỏ qua `data/`: lần chạy thứ hai ghi đè chính artifact trong `data/` nên
+    `git_dirty` luôn `true` một cách vô nghĩa — tái lập được ⇔ `git_dirty_code == False`.
+    """
+    lenh = ["scripts/do_cong_mat.py", *so_phien] + (["--chi-tiet"] if chi_tiet else [])
+    return {
+        "do_luc": do_luc or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "lenh": " ".join(lenh),
+        "git_rev": git("rev-parse", "--short", "HEAD") or None,
+        "git_dirty": bool(git("status", "--porcelain")),
+        "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
+        "loadavg_1m": loadavg_1m(),
+        "cpu_count": os.cpu_count(),
+        "nguong": nguong,
+        "chi_tiet_buoc": bool(chi_tiet),
+        "chiet_giai": ("`phu` = phần Ô bị mặt phủ, `chua` = phần MẶT nằm trong ô, `tam` = tâm ô nằm "
+                       "trong ô mặt. Ảnh dò mặt là bản ghi ĐÃ VẼ overlay ⇒ số là CẬN DƯỚI. Bước → frame "
+                       "video bằng CỘNG DỒN `latency_ms` (không chia đều). `--chi-tiet` mới ghi từng bước."),
+    }
+
+
+def tao_payload(ket, hong, prov):
+    """Payload cuối = provenance + tổng hợp theo phiên (tách khỏi `main` để test được)."""
+    return {**prov, "schema": 1, "ngay": datetime.date.today().isoformat(),
+            "phien": ket, "video_hong": hong}
+
+
 def main(argv=None):
     argv = list(argv if argv is not None else sys.argv[1:])
+    out_path = None
+    if "--out" in argv:
+        i = argv.index("--out")
+        out_path = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     chi_tiet = "--chi-tiet" in argv
     sessions = [a for a in argv if a != "--chi-tiet"]
     if not sessions:
@@ -152,12 +213,15 @@ def main(argv=None):
               f" | chớp-{SO_BUOC_XAC_NHAN} {kh['sau_chop_n']} ({100.0*kh['sau_chop_n']/n:.1f}%)")
         print(f"   đoạn bắt sau chớp: {kh['doan_sau_chop']}")
     stamp = datetime.date.today().isoformat()
-    out = os.path.join(REPO_ROOT, "data", f"cong_mat_{stamp}_metrics.json")
+    nguong = {"phu": NGUONG_PHU_O, "chua": NGUONG_PHU_MAT, "so_buoc": SO_BUOC_XAC_NHAN}
+    payload = tao_payload(ket, hong, provenance(sessions, chi_tiet, nguong))
+    out = out_path or os.path.join(REPO_ROOT, "data", f"cong_mat_{stamp}_metrics.json")
     with open(out, "w", encoding="utf-8") as f:
-        json.dump({"ngay": stamp, "nguong": {"phu": NGUONG_PHU_O, "chua": NGUONG_PHU_MAT,
-                                             "so_buoc": SO_BUOC_XAC_NHAN},
-                   "phien": ket, "video_hong": hong}, f, ensure_ascii=False, indent=1)
-    print(f"[ghi] {out}")
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+    print(f"[ghi] {out} | git_rev={payload['git_rev']} git_dirty_code={payload['git_dirty_code']}"
+          f" loadavg_1m={payload['loadavg_1m']}")
+    if payload["git_dirty_code"]:
+        print("CẢNH BÁO: cây BẨN (bỏ data/) ⇒ số không tái lập được; commit rồi chạy lại.")
     return 0
 
 
