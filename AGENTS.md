@@ -1033,3 +1033,19 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   ticket #26: `cycle_ms`/`queue_ms` vẫn chứa dump của lần trước, đừng nói chúng "đã sạch".
   Kèm: cổng **không được đếm bước khi mask rỗng** (`CongMat.bo_qua()` xoá `_dem` nhưng giữ
   `cho_phep_bam_mat` — `reset()` thì xoá luôn quyết định "được phép bám mặt" của người chọn ô).
+
+- **Triệu chứng "đưa vật ra khỏi khung → bám sang MẶT" đã ĐO ĐƯỢC: 3,90 % số bước, không phải cảm tính.**
+  Đo 29-11 bằng `scripts/do_bam_sang_mat.py` (thuần `cv2` + YuNet, **không nạp SAM**: dựng ô từ
+  `center_x/center_y/bbox_w/bbox_h`, chấm `diện tích(ô∩mặt)/diện tích(MẶT) ≥ 0,5` trên chính frame
+  `_web.mp4`, ánh xạ bước→giây cộng dồn `latency_ms` rồi nhân `ti_le_bu`): **27/48 phiên · 820 mẫu ·
+  32 mẫu phủ mặt = 3,90 %** (19 mẫu trong đó model vẫn trả mask), artifact
+  `data/do_bam_sang_mat_2026-11-28_metrics.json` (`git_rev 2747538`, `git_dirty_code=false`).
+  Toàn máy (thêm 20 CSV **chưa commit**) là **43/68 · 1 385 mẫu · 9,17 %** — **đừng trích** số đó từ
+  clone sạch. Tách "chọn mặt" (ô **đầu** đã phủ mặt, hợp lệ) khỏi "trôi sang mặt": pool này có **0 phiên
+  chọn mặt** ⇒ 32/793 = **4,04 %** là trôi thật. Phiên tệ nhất `demoip_1127-220002` **21/40 = 52,5 %**;
+  ảnh kiểm bằng `data/tmp_bam_mat/anh.py` (bước 25 và 144, vật là **điện thoại**) cho thấy ô **đã phình
+  sang mặt từ bước 25** rồi nằm trọn trên mặt ⇒ trôi bắt đầu sớm, không phải "nhảy" một lần.
+  **Ba điều cấm suy diễn:** (a) đây là **baseline TRƯỚC** khi cổng MẶT chạy trên đa số phiên, **không**
+  phải "cổng có ích"; (b) `mask_area > 0` là diện tích **model trả**, không phải thứ được VẼ, và **không
+  CSV nào có cột `bam_mat`** (0/93 file) ⇒ muốn đo hiệu quả cổng phải thêm cột per-step trước; (c) "ô
+  phủ mặt" ≠ "bám sai" — người dùng có thể cố ý chọn mặt, nên phải tách bằng bước đầu.
