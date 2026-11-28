@@ -103,3 +103,27 @@ dùng `phan_bi_phu`, in **đường cong ngưỡng**, commit **bảng nhãn từ
 - `docs/task/28-11-2026-cong-mat.md` — cổng MẶT, `yunet_ms`, cổng **câm** trên clone sạch.
 - `docs/plan/24-11-2026-cong-nghi-bao-oan.md`, `docs/plan/23-11-2026-chon-co-che-tu-tim-lai.md` — các phương án đã bị bác.
 - `AGENTS.md` §6 — ngưỡng nhiễu, "0/None ≠ đã đo", ánh xạ bước→giây, SAM 2 không tất định.
+
+## 🔧 Đính chính (sau phản biện vòng 2 — ba con số trong bản đầu KHÔNG tái lập)
+
+1. **Bác "cổng theo diện tích" vẫn đúng, nhưng BẰNG CHỨNG đã dẫn là sai.** Bản đầu ghi "bắt 9/32,
+   oan 29/788 = 3,7 %, 41 % mẫu phủ mặt có `area_ratio < 1,5`" — đó là **mô phỏng** của một agent và
+   **không tái lập được**: join artifact ↔ CSV cho thấy chỉ **13/32** mẫu phủ mặt có `bbox_area_ratio`
+   (chỉ 12/27 phiên có cột; **511 mẫu trống**), trên 13 mẫu đó `≥ 3,0` bắt **2**, `< 1,5` = **6/13**;
+   phía không phủ có **296** mẫu, `≥ 3,0` = **1** (0,34 %). **Mẫu số 788 không tồn tại.**
+   ⇒ Lý do bác phải lấy từ chỗ khác, đã đo: 28-11 (`mask_area` có **hai chế độ** giữa hai lượt cùng
+   cấu hình, 441/441 bước lệch) + 24-11 (`mask_area` làm cổng latch ⇒ **50,5 %** frame NGHI trên
+   `144505`) + AGENTS §6 ("mọi luật giảm số lần báo đều giảm recall"; `092343#264` mất khi nới 0,25→0,30).
+2. **`--max-mau 0` trước đây cho 0 mẫu, không phải "mọi bước"** — `_chon_mau()` trả `[]` khi
+   `toi_da <= 0`. Việc 2 KHÔNG thể chạy trước khi sửa. Đã sửa (`toi_da <= 0` ⇒ `list(range(n))`) +
+   test `TestChonMauMoiBuoc`, vì cổng cần **2 bước liền** nên mẫu 1/40 bước **không phân giải nổi** nó.
+3. **"40/40 bước có `mat_phu` khác rỗng" CHƯA CÓ ARTIFACT công bố** ⇒ **chưa được trích**. Đó là quan
+   sát trong log khi chạy `scripts/do_hieu_qua_cong_mat.py --clip data/clip_be2.mp4 --frames 40`
+   (`git_dirty_code = true` lúc đó); muốn trích phải sinh lại artifact trên **cây sạch** kèm
+   `git_rev`/`git_dirty_code=false`/`loadavg_1m`/`lenh` — việc đó nằm trong M1 của vòng 2.
+4. **Cột "đuôi" (thời gian ẩn) chưa có ở bảng nào** — mọi thay đổi **thêm ẩn** mà không in đuôi là
+   không chứng minh được "rẻ": 24-11 đo đuôi **77,6 %** trên `144057`, thiết kế hiện tại **8,17 %**.
+   Nghiệm thu của mọi việc "thêm ẩn" từ nay phải kèm cột này.
+5. **Không chấm lại được 27 phiên cũ trên "frame nguồn"**: `--record` chỉ ghi bản **đã overlay**
+   (`tools/run_live.py:18`) ⇒ mọi số lịch sử mãi là **cận dưới** trên frame bị mask che; đường
+   "frame nguồn" chỉ đúng cho phiên **tương lai** (từ 29-11, cột `mat_*`).

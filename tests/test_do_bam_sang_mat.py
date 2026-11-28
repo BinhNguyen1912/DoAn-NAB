@@ -101,7 +101,9 @@ class TestChonMau:
     def test_mot_mau_lay_buoc_dau(self):
         assert bam._chon_mau(100, 1) == [0]
 
-    @pytest.mark.parametrize("n, toi_da", [(0, 10), (10, 0), (-1, 5)])
+    # 29-11: `toi_da <= 0` KHÔNG còn là "vô lý" mà là "lấy MỌI bước" (cần cho chấm theo tiêu chí
+    # cổng, vốn cần 2 bước liền) ⇒ chỉ `n <= 0` mới rỗng.
+    @pytest.mark.parametrize("n, toi_da", [(0, 10), (-1, 5)])
     def test_tham_so_vo_ly_tra_rong(self, n, toi_da):
         assert bam._chon_mau(n, toi_da) == []
 
@@ -138,3 +140,28 @@ class TestDocBuoc:
         if gia_tri is not None:
             h["nghi_doi_tuong"] = gia_tri
         assert bam._doc_buoc(self._ghi(tmp_path, [h]))[0]["nghi"] is la_nghi
+
+
+class TestChonMauMoiBuoc:
+    """`--max-mau 0` = MỌI bước (review vòng 2, 29-11).
+
+    Bản trước trả `[]` ⇒ bảng rỗng + "không frame nào lấy được mẫu", đọc ra như "không có ca bệnh".
+    Cần mọi bước vì cổng MẶT cần **2 bước liền** — mẫu 1/40 bước không phân giải nổi nó.
+    """
+
+    def test_toi_da_0_la_moi_buoc(self):
+        from scripts.do_bam_sang_mat import _chon_mau
+
+        assert _chon_mau(7, 0) == list(range(7))
+        assert _chon_mau(7, -1) == list(range(7))
+
+    def test_n_bang_0_van_rong(self):
+        from scripts.do_bam_sang_mat import _chon_mau
+
+        assert _chon_mau(0, 0) == []
+
+    def test_lay_mau_thua_van_giu_dau_va_cuoi(self):
+        from scripts.do_bam_sang_mat import _chon_mau
+
+        mau = _chon_mau(100, 5)
+        assert mau[0] == 0 and mau[-1] == 99 and len(mau) == 5

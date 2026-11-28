@@ -131,10 +131,16 @@ def _o_tu_tam(cx, cy, w, h):
 
 
 def _chon_mau(n, toi_da):
-    """Chỉ số bước được lấy mẫu, rải đều khắp phiên (giữ cả bước đầu và cuối)."""
-    if n <= 0 or toi_da <= 0:
+    """Chỉ số bước được lấy mẫu, rải đều khắp phiên (giữ cả bước đầu và cuối).
+
+    `toi_da <= 0` = **lấy MỌI bước** (review vòng 2, 29-11: bản trước trả `[]` ⇒ `--max-mau 0` cho
+    **0 mẫu** và in "không frame nào lấy được mẫu", đọc ra như "không có ca bệnh" — đúng bẫy
+    "0/None ≠ đã đo"). Mọi bước là bắt buộc khi chấm theo tiêu chí của cổng: cổng cần **2 bước
+    liền** nên mẫu 1/40 bước **không phân giải nổi** nó.
+    """
+    if n <= 0:
         return []
-    if n <= toi_da:
+    if toi_da <= 0 or n <= toi_da:
         return list(range(n))
     if toi_da == 1:
         return [0]
