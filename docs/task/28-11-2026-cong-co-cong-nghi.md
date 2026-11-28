@@ -234,3 +234,26 @@ nguồn.
 `scripts/replay_latch_settle.py` (lọc theo `phien` của artifact cũ, khai `chi_phien` trong payload, **từ
 chối** khi artifact không có danh sách) ⇒ claim "0/117 dòng lệch" nay tái lập bằng **một** lệnh, không phải
 copy 39 CSV vào thư mục tạm. Artifact: `data/replay_latch_settle_2026-11-28_tailap2411_metrics.json`.
+
+## ⛔ NỢ: review vòng 5 CHƯA CHẠY ĐƯỢC (hết budget API) ⇒ nhánh chưa merge-ready
+
+Sau khi sửa 2 P1 + 2 P2 của vòng 4 (commit `50f82db`, artifact `d35f19c`), bước §9.1 yêu cầu **review lại
+phần vừa sửa**. Lần này **không chạy được**: tiến trình `pi -p --tools read` trả
+`Mistral API error (402): {"type":"billing_api_budget_exhausted"}` — hạn mức Vibe đã cạn. Đây là lỗi hạ
+tầng, không phải bỏ bước; nhưng theo §9.4 thì **chưa được báo "xong"**.
+
+**Đã tự xác minh (không thay được review độc lập):**
+
+- `ruff check .` = *All checks passed*.
+- Làn nhanh đầy đủ (`pytest -m "not slow"`): không có `FAILED`/`ERROR` nào trong log; **số đếm cuối chưa
+  lấy được** (tiến trình nền bị ngắt trước khi in dòng tổng kết) ⇒ phải chạy lại và đọc đúng dòng
+  `N passed`.
+- Artifact `data/replay_latch_settle_2026-11-28_tailap2411_metrics.json`: `git_rev 50f82db`,
+  `git_dirty_code false`, `chi_phien = {giu 39, bo 9}`, `nguon 39`, `tong` = **1420/1291/0/14**,
+  **181/147/1239/18**, **243/205/1177/18** — khớp **từng số** với artifact 24-11 và với 4 cột trong
+  AGENTS §6 / plan / log.
+- Test cắn: `test_canh_bao_in_TRUOC_khi_mo_nguon` **ĐỎ** khi bỏ lời gọi cảnh báo (đã diễn tập rồi khôi
+  phục); `TestCanhBaoCoBiNuot` + `TestCauHinhShip` chiếm 9 test trong làn nhanh.
+
+**Việc phải làm trước khi merge:** chạy review độc lập trên `d3fc16c..d35f19c` khi có lại budget, hoặc
+người phụ trách tự review rồi ghi rõ "miễn review vòng 5" vào log.
