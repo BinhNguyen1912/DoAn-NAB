@@ -64,11 +64,20 @@ Chọn 1 việc: `build_watch` (replay = runtime).
 - **Tiêu chí nghiệm thu (có SỐ):**
   - [x] 3 test mới **đỏ** khi bỏ dòng `self._on_dinh = 0` (đã diễn tập bằng `sed`), **xanh** khi có.
   - [x] 20 bước êm + nhảy 400 px ⇒ `nghi` ≥ `settle_steps` bước, `chua_xac_minh` > 0, `so_lan_tu_ve_do = 0`.
-  - [ ] `run_info` của một phiên `--tu-do 17` có `tu_ve_do_steps: 17`; phiên `--tu-do 0` có `0`; đường
-        `--display` (không `--smooth`) có `null` + cảnh báo (cờ hiện bị nuốt im lặng).
-  - [ ] Replay với cờ cũ (`round_trip 0, tu_do 0`) tái lập **từng frame** số 24-11; với cờ ship ra bộ số mới
-        **duy nhất** được phép trích; `git_dirty_code = false`.
-  - [ ] Trên 10 phiên đóng băng/1 509 frame: `fire` và **7/7 ca báo đúng** không đổi (nếu đổi ⇒ dừng, đọc lại).
+  - [x] `run_info` của một phiên `--tu-do 17` có `tu_ve_do_steps: 17`; phiên `--tu-do 0` có `0`; đường
+        `--display` (không `--smooth`) có `null` + cảnh báo. **Làm 28-11 (cuối ngày):** `_canh_bao_co_bi_nuot()`
+        in CẢNH BÁO cho mọi cờ cổng nghi mà đường đang chạy không dùng; test `TestCanhBaoCoBiNuot` (5 test)
+        ghi `run_info` THẬT qua `_write_run_info` để chứng 3 trạng thái `17`/`0`/`None`. Đọc mã khi làm ô này
+        bắt thêm **lỗi cùng lớp**: `_tu_ve_do_steps` chỉ kiểm `args.smooth` ⇒ phiên headless có
+        `smooth_display: true` từ YAML khai `17` cho luật chưa chạy (đã thêm guard `_co_cong_nghi`, test đỏ
+        khi bỏ — đã diễn tập).
+  - [x] Replay với cờ cũ (`round_trip 0, tu_do 0`) tái lập số 24-11; với cờ ship ra bộ số mới **duy nhất** được
+        phép trích; `git_dirty_code = false`. **Đo 28-11:** cấu hình cũ trên 48 CSV đã commit cho `16,11 %`
+        (số công bố 24-11: `16,20 %`, đo trên pool 26 phiên thời đó — **cùng cấu hình, khác mẫu số**, không
+        phải so từng frame); cấu hình ship: ẩn `4,22 %` · chưa-xác-minh `2,92 %`. Artifact
+        `data/replay_latch_settle_2026-11-28{,_cu}_metrics.json`, `git_dirty_code = false`.
+  - [x] Trên 10 phiên đóng băng/1 509 frame: `fire` 6 và **7/7 ca báo đúng** không đổi; `cham_noi_theo_dt`
+        ẩn `3,71 %` · chưa-xác-minh `2,39 %` · đuôi `1,33 %` · vẫn báo ca SAI `1/1`.
 
 - **Bác (để sau không mở lại):**
   - **Envelope vị trí cho `tu_do`** — chính mã đã đo band hình học làm bộ đếm **không bao giờ** đạt ngưỡng

@@ -152,3 +152,30 @@ dòng, đối chiếu JSON), **VERDICT: merge được**, còn 4 P2/P3 mới:
 - **Điều kiện merge phải nhớ:** artifact ghi `git_rev` của commit trên nhánh ⇒ **merge bằng
   merge-commit, KHÔNG squash** (squash làm rev chết ⇒ job CI "git_rev của artifact" đỏ — đúng bẫy
   25-11 đã ghi trong AGENTS §6). Nếu buộc squash thì phải sinh lại 3 artifact trên `main`.
+
+## 🔁 Bổ sung cuối ngày — đóng 2 ô nghiệm thu còn lại của plan (Chọn 2)
+
+**Input:** plan `docs/plan/28-11-2026-cong-co-cong-nghi.md` còn 2 ô chưa tick ở mục "Tiêu chí nghiệm thu":
+`run_info` phải ghi `tu_ve_do_steps` (kèm cảnh báo khi cờ bị nuốt), và replay cờ cũ phải tái lập được số
+24-11.
+
+**Xử lý:**
+
+1. `run_info` đã có `round_trip_steps`/`tu_ve_do_steps` (từ `_round_trip_steps`/`_tu_ve_do_steps`) — thiếu
+   đúng phần **cảnh báo**. Thêm `tools/run_live.py::_canh_bao_co_bi_nuot(args, duong)`, gọi ở 2 chỗ đã biết
+   đường (`_run_display` → `smooth`/`display`; `_run_headless` → `headless`), in
+   `CẢNH BÁO: bỏ qua --tu-do 17 — chỉ có tác dụng khi có --smooth (run_info sẽ ghi null)`, cùng câu cho
+   `--settle-steps` / `--lost-reset` / `--round-trip-steps` / `--max-jump-ratio` ở đường headless. Chỉ cảnh
+   báo khi người dùng **truyền** cờ.
+2. **Lỗi cùng lớp tìm được khi đọc mã:** `_tu_ve_do_steps` chỉ kiểm `args.smooth`, **không** kiểm
+   `_co_cong_nghi` ⇒ phiên headless có `smooth_display: true` (bật từ YAML) khai `tu_ve_do_steps: 17` cho
+   một luật **chưa từng chạy**. Đã thêm guard, đúng mẫu `_settle_steps` (24-11) và `_round_trip_steps`
+   (28-11).
+3. Test `tests/test_run_live_helpers.py::TestCanhBaoCoBiNuot` (5 test): ba trạng thái `run_info` ghi qua
+   **`_write_run_info` thật** (`17` khi `--smooth --tu-do 17` · `0` khi smooth không truyền cờ · `None` khi
+   `--display` không `--smooth`), cảnh báo in/không in đúng đường, mặc định im lặng.
+
+**Output:** `./run lint` sạch · **103 test** trong 5 file liên quan xanh (`test_run_live_helpers` 27,
+`test_identity_guard`, `test_replay_latch_settle`, `test_eval_gate_rules`, `test_provenance_csv`).
+Diễn tập chứng test **cắn**: bỏ guard `_co_cong_nghi` khỏi `_tu_ve_do_steps` ⇒
+`test_run_info_ghi_dung_ba_trang_thai` **ĐỎ**; khôi phục ⇒ xanh.

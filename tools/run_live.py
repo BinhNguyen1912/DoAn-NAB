@@ -703,11 +703,44 @@ def _tu_ve_do_steps(args):
     Thiếu trường này trong `run_info` thì phiên `--tu-do 17` và phiên `--tu-do 0` TRÔNG Y HỆT NHAU —
     đúng lớp lỗi mà khối provenance cạnh nó đã ghi cho `round_trip_steps`, và là thứ khiến 3 bản
     replay "cùng cấu hình" ra 3 bộ số khác nhau (plan 28-11).
+
+    Kiểm `_co_cong_nghi` TRƯỚC `smooth` (28-11, đọc mã khi làm ô nghiệm thu): `smooth_display` có thể
+    bật từ YAML (`smooth_display: true`) trong khi phiên đi đường HEADLESS ⇒ chỉ kiểm `args.smooth`
+    là khai `17` cho một luật chưa từng chạy — đúng lỗi `_settle_steps` 24-11 và `_round_trip_steps`
+    28-11.
     """
+    if not getattr(args, "_co_cong_nghi", True):
+        return None
     if not getattr(args, "smooth", False):
         return None
     v = getattr(args, "nghi_tu_ve_do_steps", None)
     return 0 if v is None else max(0, int(v))
+
+
+def _canh_bao_co_bi_nuot(args, duong):
+    """In CẢNH BÁO cho mọi cờ CỔNG NGHI mà đường `duong` (`smooth`/`display`/`headless`) KHÔNG dùng.
+
+    Vì sao (ô nghiệm thu plan 28-11, Chọn 2): `run_info` ghi `tu_ve_do_steps: null` — đúng provenance,
+    nhưng người chạy gõ `--tu-do 17` trên `--display` (không `--smooth`) rồi thấy nghi không tự hết mà
+    KHÔNG có dòng nào nói vì sao. Im lặng đúng là thứ đã đẻ ra 5 vòng đính chính số của cổng, và mẫu
+    câu đã có sẵn cho `--cong-mat` ngay trong `_run_display`.
+
+    Chỉ cảnh báo khi người dùng TRUYỀN cờ (`is not None`): cảnh báo mặc định là nhiễu.
+    """
+    bo = []
+    tu_do = getattr(args, "nghi_tu_ve_do_steps", None)
+    if tu_do is not None and duong != "smooth":
+        bo.append(("--tu-do", tu_do, "chỉ có tác dụng khi có --smooth"))
+    if duong == "headless":
+        for ten, gt in (("--settle-steps", getattr(args, "settle_steps", None)),
+                        ("--lost-reset", getattr(args, "lost_reset_streak", None)),
+                        ("--round-trip-steps", getattr(args, "round_trip_steps", None)),
+                        ("--max-jump-ratio", None if getattr(args, "max_jump_ratio", None) is None
+                         else args.max_jump_ratio)):
+            if gt is not None:
+                bo.append((ten, gt, "đường headless không dựng cổng nghi"))
+    for ten, gt, ly_do in bo:
+        print(f"[pipeline] CẢNH BÁO: bỏ qua `{ten} {gt}` — {ly_do} (run_info sẽ ghi `null`)")
 
 
 def _write_run_info(args, metrics=None):
@@ -913,6 +946,7 @@ def _run_display(engine, args):
                 cong_mat = CongMat()
                 print("[pipeline] cổng MẶT bật: vùng bám trùng khuôn mặt (dù ô chọn không phải mặt) "
                       "⇒ không vẽ mask/ô; mặt ra khỏi vùng bám là tự vẽ lại")
+        _canh_bao_co_bi_nuot(args, "smooth" if args.smooth else "display")
         if args.smooth:
             # ĐÍNH CHÍNH 23-11: câu cũ hứa "video ~30 FPS" — SAI. Vòng hiển thị ngủ
             # `1/30 s` SAU khi đã làm việc (`smooth_display.py:528`) ⇒ nhịp thật ≈ 1/(0,016+0,033)
@@ -1042,6 +1076,7 @@ def _run_headless(engine, args):
             on_frame = _dump_mask_callback(dump_dir, dump_frames, info, base=on_frame)
         # Đường HEADLESS: `run_tracking` KHÔNG dựng `IdentityWatch` (cổng nghi chỉ tồn tại trên 3
         # đường tương tác) ⇒ `run_info` phải ghi `settle_steps/max_jump_ratio = None` thay vì 8/0.25.
+        _canh_bao_co_bi_nuot(args, "headless")
         args._co_cong_nghi = False
         summary = run_tracking(
             source=args.source,

@@ -268,3 +268,79 @@ class TestRoundTripSteps:
 
         a = SimpleNamespace(round_trip_steps=0, _co_cong_nghi=False)
         assert _round_trip_steps(a) is None
+
+
+class TestCanhBaoCoBiNuot:
+    """Ô nghiệm thu plan 28-11 (Chọn 2): cờ cổng nghi mà đường đang chạy KHÔNG dùng phải được KHAI.
+
+    `run_info` ghi `null` là provenance đúng, nhưng người chạy gõ `--tu-do 17` trên `--display`
+    (không `--smooth`) rồi thấy nghi không tự hết mà không có dòng nào nói vì sao — đó là im lặng,
+    đúng thứ đã đẻ ra 5 vòng đính chính số của cổng. Mẫu câu đã có sẵn cho `--cong-mat`.
+    """
+
+    def test_tu_do_tren_display_bi_bo_VA_co_canh_bao(self, capsys):
+        from tools.run_live import _canh_bao_co_bi_nuot, _tu_ve_do_steps, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--display", "--tu-do", "17"])
+        assert a.smooth is False
+        # `run_info` phải ghi None (KHÔNG phải 0): đường `--display` không dựng luật tự về.
+        assert _tu_ve_do_steps(a) is None
+        _canh_bao_co_bi_nuot(a, "display")
+        out = capsys.readouterr().out
+        assert "CẢNH BÁO" in out
+        assert "--tu-do 17" in out
+        assert "--smooth" in out
+
+    def test_tu_do_tren_smooth_khong_canh_bao(self, capsys):
+        from tools.run_live import _canh_bao_co_bi_nuot, _tu_ve_do_steps, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--smooth", "--tu-do", "17"])
+        assert _tu_ve_do_steps(a) == 17
+        _canh_bao_co_bi_nuot(a, "smooth")
+        assert capsys.readouterr().out == "", "đường dùng cờ thì không được cảnh báo"
+
+    def test_headless_canh_bao_tung_co_cong(self, capsys):
+        from tools.run_live import _canh_bao_co_bi_nuot, build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--settle-steps", "0",
+                                       "--lost-reset", "0", "--round-trip-steps", "0"])
+        _canh_bao_co_bi_nuot(a, "headless")
+        out = capsys.readouterr().out
+        for ten in ("--settle-steps 0", "--lost-reset 0", "--round-trip-steps 0"):
+            assert ten in out, ten
+        assert "headless" in out
+
+    def test_khong_truyen_co_thi_im_lang(self, capsys):
+        from tools.run_live import _canh_bao_co_bi_nuot, build_parser
+
+        a = build_parser().parse_args(["--source", "0"])
+        for duong in ("smooth", "display", "headless"):
+            _canh_bao_co_bi_nuot(a, duong)
+        assert capsys.readouterr().out == "", "cảnh báo mặc định là nhiễu"
+
+    def test_run_info_ghi_dung_ba_trang_thai(self, tmp_path):
+        """`17` (bật) · `0` (smooth, tắt luật) · `None` (đường không dùng cờ) — BA chuyện khác nhau.
+
+        Đây là ô nghiệm thu của plan: không ghi được ba trạng thái này thì phiên `--tu-do 17` và phiên
+        `--tu-do 0` trông y hệt nhau trong artifact.
+        """
+        import json
+        from types import SimpleNamespace
+
+        from tools.run_live import _write_run_info
+
+        csv = str(tmp_path / "p_metrics.csv")
+
+        def ghi(**kw):
+            _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", **kw))
+            return json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+
+        assert ghi(smooth=True, nghi_tu_ve_do_steps=17)["tu_ve_do_steps"] == 17
+        assert ghi(smooth=True, nghi_tu_ve_do_steps=None)["tu_ve_do_steps"] == 0
+        assert ghi(smooth=False, nghi_tu_ve_do_steps=17)["tu_ve_do_steps"] is None
+        # `round_trip_steps` cùng luật: headless ⇒ None (không dựng cổng), smooth ⇒ 2.
+        assert ghi(smooth=True)["round_trip_steps"] == 2
+        assert ghi(smooth=True, _co_cong_nghi=False)["round_trip_steps"] is None
+        # Lỗi cùng lớp tìm được 28-11 khi làm ô này: `smooth` bật từ YAML mà phiên đi đường HEADLESS
+        # ⇒ `tu_ve_do_steps` từng ghi 17 cho một luật CHƯA TỪNG chạy.
+        assert ghi(smooth=True, _co_cong_nghi=False)["tu_ve_do_steps"] is None
