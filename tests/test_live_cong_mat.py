@@ -71,6 +71,10 @@ class _CongMatGia:
         self.so_lan_kiem = 0
         self.so_lan_chon = 0
         self.bbox_chon = None
+        # `gia_lap_ms` = chi phí giả của cổng (để chứng minh nó KHÔNG nằm trong `post_ms`);
+        # `nem` = mô phỏng lỗi hình học (bbox xấu) để khoá tính fail-open.
+        self.gia_lap_ms = 0.0
+        self.nem = False
 
     def chon(self, frame, bbox_xyxy):
         self.so_lan_chon += 1
@@ -79,7 +83,15 @@ class _CongMatGia:
 
     def kiem(self, frame, bbox_xyxy):
         self.so_lan_kiem += 1
+        if self.gia_lap_ms:
+            import time as _time
+            _time.sleep(self.gia_lap_ms / 1000.0)
+        if self.nem:
+            raise RuntimeError("bbox xấu: float(None)")
         return bool(self.tra_ve)
+
+    def bo_qua(self):
+        """Bước không có mask ⇒ xoá bộ đếm nhịp (cùng giao diện `CongMat.bo_qua`)."""
 
     def reset(self):
         self.so_lan_kiem = 0
@@ -332,3 +344,72 @@ class TestBatBienCuaCongMat:
         assert cong.cho_phep_bam_mat is True, "bấm xác nhận mà cổng vẫn ẩn tới hết phiên"
         assert session._stats.bam_mat is False
         assert not (out / CONFIRM_NAME).exists(), "confirm.json phải được xoá sau khi xử lý"
+
+
+class TestChiPhiVaLoiCuaCong:
+    """Review độc lập 28-11 (vòng 1, P1/P2): `post_ms` hai định nghĩa, fail-open, bộ đếm khi mask rỗng."""
+
+    def test_chi_phi_cong_khong_lot_vao_post_ms(self, video_source, tmp_path):
+        """Đường CÓ luồng gọi cổng TRONG cửa sổ `post_ms`; không trừ thì `post_ms` ≥ chi phí cổng.
+
+        Đường đơn luồng (`_after_vos`) đo `post_ms` TRƯỚC khi gọi cổng ⇒ nếu không trừ, hai đường có
+        HAI định nghĩa `post_ms` và `mask_age_p95` của artifact trước/sau 28-11 lệch ~14,5 ms/bước mà
+        không ai khai (AGENTS §6: cấm trộn định nghĩa).
+        """
+        _dat_bbox(tmp_path)
+        cong = _CongMatGia(tra_ve=False)
+        cong.gia_lap_ms = 25.0
+        session = LiveTrackingSession(
+            _Engine(),
+            _config(video_source, tmp_path, vos_every=3, stop_after_frames=12, display_fps=30),
+            cong_mat=cong)
+        stats = session.run()
+
+        # Chứng minh cổng THẬT SỰ chạy trong cửa sổ đó — nếu không thì "post_ms nhỏ" không nói gì.
+        assert cong.so_lan_kiem >= 2, "cổng không được chấm bước nào ⇒ test vô nghĩa"
+        assert session._cong_mat_ms is not None and session._cong_mat_ms >= 20.0, (
+            f"chi phí cổng đo được {session._cong_mat_ms} ms, phải ~25 ms")
+        assert stats.post_ms is not None
+        assert stats.post_ms < 15.0, (
+            f"post_ms = {stats.post_ms} ms ⇒ {cong.gia_lap_ms} ms chi phí cổng vẫn nằm trong `post_ms` "
+            "(hai định nghĩa `post_ms` giữa đường có luồng và đường đơn luồng)"
+        )
+
+    def test_cong_nem_loi_thi_khong_giet_phien(self, video_source, tmp_path):
+        """`kiem()` ném (bbox xấu / lỗi hình học) phải fail-open, không được thành `state = error`."""
+        _dat_bbox(tmp_path)
+        cong = _CongMatGia(tra_ve=False)
+        cong.nem = True
+        stats = LiveTrackingSession(_Engine(), _config(video_source, tmp_path, stop_after_frames=3),
+                                    cong_mat=cong).run()
+
+        assert stats.state != "error", f"cổng ném làm chết phiên: {stats.message}"
+        assert stats.bam_mat is False
+
+
+class TestBoQuaKhiMaskRong:
+    """AGENTS §6: cấm đếm bước "ổn định" khi mask rỗng ⇒ `CongMat.bo_qua` phải xoá `_dem`."""
+
+    def test_bo_qua_xoa_bo_dem_nhung_giu_cho_phep_bam_mat(self):
+        from src import face_guard
+
+        class _Do:
+            hieu_luc = True
+
+            def detect(self, _frame):
+                return [(10.0, 10.0, 30.0, 30.0)]
+
+        cong = face_guard.CongMat(bo_do=_Do(), so_buoc=2)
+        frame = np.zeros((48, 64, 3), np.uint8)
+        o = (5, 5, 50, 45)                     # ô phủ kín mặt ⇒ mỗi bước (có mask) đều "đạt"
+
+        assert cong.kiem(frame, o) is False, "bước 1: chưa đủ 2 bước"
+        cong.bo_qua()                          # bước 2 KHÔNG có mask ⇒ không được tính
+        assert cong.kiem(frame, o) is False, (
+            "bộ đếm không bị xoá ⇒ '2 bước LIÊN TIẾP' thoả qua một bước mask rỗng")
+        assert cong.kiem(frame, o) is True     # bước 3: đủ 2 bước liên tiếp THẬT
+
+        cong.cho_phep_bam_mat = True
+        cong.bo_qua()
+        assert cong.cho_phep_bam_mat is True, (
+            "`bo_qua` xoá cả 'được phép bám mặt' ⇒ cổng bật lại sau mỗi bước mask rỗng")

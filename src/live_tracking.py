@@ -850,6 +850,9 @@ class LiveTrackingSession:
         self._cong_mat = (None if cong_mat is False else
                           (cong_mat if cong_mat is not None else
                            (CongMat() if getattr(config, "cong_mat", False) else None)))
+        # Chi phí cổng MẶT của bước VOS gần nhất (ms) — `_store_vos` TRỪ khỏi `post_ms` để hai đường
+        # VOS có cùng một định nghĩa `post_ms` (xem `_cap_nhat_cong_mat`). `None` = cổng tắt/chưa đo.
+        self._cong_mat_ms = None
         # 24-11 (review P1): cổng nghi chỉ được ăn **một BƯỚC VOS**, không phải mỗi frame phát.
         # `vos_every=3` ⇒ cùng một kết quả VOS được phát ~3,5 lần ⇒ đếm theo frame phát làm
         # `lost_reset_streak`/`reacq_grace_steps`/`settle_steps` co lại ~3,5 lần (xem docstring
@@ -1124,7 +1127,12 @@ class LiveTrackingSession:
         # TRỪ thời gian ghi PNG: `--dump-mask-frames` là DỤNG CỤ ĐO, không được làm bẩn `post_ms`
         # (rồi `mask_age_total_ms`/p95 của đúng mẫu đó — ticket #26). `cycle_ms`/`queue_ms` lấy từ
         # worker nên VẪN chứa dump của lần trước; đừng nói chúng "đã sạch".
-        post_ms = round((time.perf_counter() - bat_dau_post) * 1000.0 - dump_ms, 2)
+        # 28-11 (review độc lập, P1): TRỪ cả chi phí cổng MẶT. `_cap_nhat_danh_tinh` (bên trong cửa sổ
+        # này) gọi cổng ~14,5 ms/bước, còn đường đơn luồng `_after_vos` đo `post_ms` TRƯỚC khi gọi cổng
+        # ⇒ không trừ thì hai đường có HAI định nghĩa `post_ms` và `mask_age_p95` của artifact
+        # trước/sau 28-11 lệch nhau mà không ai khai (AGENTS §6: cấm trộn định nghĩa).
+        post_ms = round(max(0.0, (time.perf_counter() - bat_dau_post) * 1000.0 - dump_ms
+                            - (self._cong_mat_ms or 0.0)), 2)
         queue_ms = pha.get("queue_ms")
         with self._stats_lock:
             self._stats.cycle_ms = pha.get("cycle_ms")
@@ -1284,10 +1292,25 @@ class LiveTrackingSession:
 
         Chỉ chấm khi model THẬT SỰ trả mask: mask rỗng thì không có gì để chiếu, và mọi tỉ lệ phủ
         trên một ô suy biến đều vô nghĩa. Fail-open: `CongMat` đã nuốt lỗi model ⇒ trả `False`.
+
+        **Chi phí được ĐO RIÊNG (`self._cong_mat_ms`) và `_store_vos` TRỪ khỏi `post_ms`**: đường có
+        luồng gọi hàm này TRONG cửa sổ `post_ms` còn đường đơn luồng gọi SAU khi đã đo `post_ms` ⇒
+        không trừ thì hai đường có **hai định nghĩa `post_ms`** và `mask_age_total_ms`/`mask_age_p95`
+        của artifact trước/sau 28-11 lệch ~14,5 ms/bước mà không ai khai — đúng thứ AGENTS §6 cấm
+        trộn (review độc lập 28-11, P1).
         """
         if self._cong_mat is None:
+            self._cong_mat_ms = None
             return False
+        bat_dau_cong = time.perf_counter()
         co_mask = mask is not None and bool(getattr(mask, "any", lambda: False)())
+        if not co_mask:
+            # AGENTS §6: **CẤM đếm bước ổn định khi mask rỗng**. Không xoá bộ đếm nhịp thì "2 bước
+            # LIÊN TIẾP" thoả qua một bước rỗng ⇒ cổng ẩn mask chỉ vì một mặt thoáng qua cách đó 1
+            # bước. `bo_qua()` ≠ `reset()`: giữ `cho_phep_bam_mat` (người dùng đã cố ý chọn ô phủ mặt).
+            bo_qua = getattr(self._cong_mat, "bo_qua", None)
+            if callable(bo_qua):
+                bo_qua()
         try:
             bam_mat = bool(co_mask) and bool(self._cong_mat.kiem(frame, bbox))
         except Exception:                     # noqa: BLE001 — fail-open: cổng không được giết phiên
@@ -1296,6 +1319,7 @@ class LiveTrackingSession:
             # giết cả phiên demo — ngược docstring "fail-open" (review độc lập 28-11, P2).
             bam_mat = False
             self._cong_mat.reset()
+        self._cong_mat_ms = round((time.perf_counter() - bat_dau_cong) * 1000.0, 2)
         with self._stats_lock:
             self._stats.bam_mat = bam_mat
             # Cổng đã dò ≥ 1 lần ⇒ biết được model mặt có dùng được hay không (ba trạng thái).

@@ -211,6 +211,20 @@ class CongMat:
         self._faces = []
         self._lan_goi = 0      # để lần `kiem()`/`chon()` kế tiếp DÒ lại, không dùng danh sách rỗng
 
+    def bo_qua(self) -> None:
+        """Bước này KHÔNG có mask ⇒ xoá bộ đếm nhịp nhưng **GIỮ** `cho_phep_bam_mat`.
+
+        Vì sao cần: `kiem()` chỉ được gọi khi mask có (không có mask thì không có gì để ẩn), nên để
+        nguyên `_dem` thì "`so_buoc` bước LIÊN TIẾP" vẫn thoả **qua** một bước rỗng ⇒ cổng ẩn mask
+        vì một khuôn mặt thoáng qua cách đó một bước — đúng luật AGENTS §6 "cấm đếm bước ổn định khi
+        mask rỗng" (review độc lập 28-11, P2).
+
+        KHÔNG dùng `reset()`: nó xoá cả `cho_phep_bam_mat` ⇒ người dùng đã cố ý chọn ô phủ mặt sẽ
+        bị cổng bật lại sau mỗi bước mask rỗng.
+        """
+        self._dem = 0
+        self._dang_an = False
+
 
 def _duong_detector() -> str:
     return os.path.join("models", "face", "face_detection_yunet_2023mar.onnx")
