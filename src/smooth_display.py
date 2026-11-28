@@ -379,7 +379,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                        on_result=None, reid_session=None, source_max_fps=None, *,
                        settle_steps=None, max_jump_ratio=None,
                        lost_reset_streak=None, box_smooth_tau_ms=None,
-                       round_trip_steps=None) -> InteractiveSummary:
+                       round_trip_steps=None, tu_ve_do_steps=None) -> InteractiveSummary:
     """Vòng lặp hiển thị mượt: video ~30 FPS, overlay cập nhật mỗi lần suy luận xong.
 
     display: callable(img, mode) -> key (int) — với chạy thật là cv2.imshow + waitKey.
@@ -420,6 +420,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
         # chưa-xác-minh 33→0; 10 phiên có nhãn KHÔNG đổi; 7/7 ca báo đúng giữ nguyên).
         round_trip_steps=(DEFAULT_ROUND_TRIP_STEPS if round_trip_steps is None
                           else round_trip_steps),
+        # 28-11: tự trả ô về bình thường sau N bước không có cú nhảy mới (None = TẮT).
+        tu_ve_do_steps=(0 if tu_ve_do_steps is None else tu_ve_do_steps),
     )
     switch = False
     # Bước VOS dài bao nhiêu GIÂY (đo bằng đồng hồ thực giữa 2 kết quả liên tiếp) — cổng nghi dùng để nới

@@ -13,6 +13,7 @@ Lưu ý  : đây là **cảnh báo**, không phải sửa lỗi. Re-identificati
          không bị coi là "đổi danh tính".
 """
 import math
+from collections import deque
 
 DEFAULT_MAX_JUMP_RATIO = 0.25
 
@@ -192,7 +193,8 @@ class IdentityWatch:
                  lost_reset_streak=DEFAULT_LOST_RESET_STREAK,
                  reacq_grace_steps=DEFAULT_REACQ_GRACE_STEPS,
                  round_trip_steps=0,
-                 round_trip_theta=DEFAULT_ROUND_TRIP_THETA):
+                 round_trip_theta=DEFAULT_ROUND_TRIP_THETA,
+                 tu_ve_do_steps=0):
         """`settle_steps`: số bước ổn định để hạ `nghi` → `chua_xac_minh`. 0 = TẮT (hành vi cũ:
         ẩn tới hết phiên, chỉ `r`/`c` mới xoá) — dùng để tái lập số của các phiên trước 24-11.
 
@@ -215,6 +217,14 @@ class IdentityWatch:
         self._lost = 0          # số bước liên tiếp KHÔNG có mask
         self._grace = 0         # số bước đầu phiên bám mới còn miễn chấm nhảy
         self._vua_bao = False   # cờ của lần gọi `update` gần nhất (đọc được cả trước lần gọi đầu)
+        # 28-11: TỰ VỀ `ok` (vẽ lại bình thường) sau `tu_ve_do_steps` bước KHÔNG CÓ CÚ NHẢY mới.
+        # 0 = TẮT. Vì sao KHÔNG kèm điều kiện cỡ ô: đã đo 2 bản (28-11) — thêm band 0,7-1,6x thì
+        # bộ đếm bị reset liên tục và KHÔNG BAO GIỜ tự về (17 buoc: 0 lần trên `1128-074451`).
+        # Đánh đổi đã biết: ca bám mặt `1127-220109` ô trượt ÊM nên sẽ tự về đỏ sau 2 s dù đang
+        # bám sai. Chấp nhận vì yêu cầu 28-11: tự hết, không bấm phím.
+        self.tu_ve_do_steps = max(0, int(tu_ve_do_steps))
+        self.so_lan_tu_ve_do = 0
+        self._on_dinh = 0
 
     @property
     def tai_bam(self) -> bool:
@@ -332,12 +342,18 @@ class IdentityWatch:
                 if self._settle >= self.settle_steps:
                     self._trang_thai = TRANG_THAI_CHUA_XAC_MINH
                     self._settle = 0
+        if self.tu_ve_do_steps > 0:
+            self._on_dinh = self._on_dinh + 1 if (co_mask and not nhay) else 0
+            if self._on_dinh >= self.tu_ve_do_steps and self._trang_thai != TRANG_THAI_OK:
+                self.so_lan_tu_ve_do += 1
+                self.reset()
         return self.nghi
 
     def reset(self) -> None:
         """Xoá trạng thái nghi (về `ok`) — người dùng chọn lại (`r`) / xác nhận (`c`) / reacquire."""
         self._trang_thai = TRANG_THAI_OK
         self._settle = 0
+        self._on_dinh = 0
         self._lost = 0
         self._grace = 0
         self._vua_bao = False
