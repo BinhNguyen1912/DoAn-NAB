@@ -97,3 +97,32 @@ Chọn 1 việc: `build_watch` (replay = runtime).
 - `src/identity_guard.py`, `scripts/replay_latch_settle.py`, `scripts/eval_gate_rules.py`, `tools/run_live.py`.
 - Log ngày: `docs/task/24-11-2026-cong-nghi-tu-ha-muc.md`, `docs/task/24-11-2026-vat-roi-khung-khong-bi-nghi.md`,
   `docs/task/28-11-2026-cong-mat.md`.
+
+## 📈 Kết quả sau khi làm (bổ sung cuối ngày 28-11)
+
+**P1 — replay khớp runtime: XONG.** Hai script nay dựng `IdentityWatch` với đủ hai núm
+(`round_trip_steps = DEFAULT_ROUND_TRIP_STEPS` = **2**, `tu_ve_do_steps = DEMOIP_TU_VE_DO_STEPS` = **17** =
+giá trị `run:351`), có `--round-trip`/`--tu-do` để tái lập số cũ, và artifact ghi
+`round_trip_steps`/`tu_ve_do_steps`/`khop_cau_hinh_ship` + in CẢNH BÁO khi lệch cấu hình ship.
+
+| cấu hình (cùng bộ **CSV đã commit: 31 phiên ĐO ĐƯỢC / 6 002 frame**, settle 8 · lost 3) | ẩn | chưa-xác-minh |
+|---|---|---|
+| cũ (`--round-trip 0 --tu-do 0`) — số đã công bố trước 28-11 | 4,50 % (270) | **16,11 %** (967) |
+| ship (`2`/`17`) | **4,22 %** (253) | **2,92 %** (175) |
+> Bộ **chưa commit** trên máy này (20 CSV, 51 phiên / 13 196 frame) cho cùng chiều: 4,58 %/18,28 % → 4,33 %/2,24 % — **không trích**: clone sạch không tái lập được.
+
+Bảng luật (10 phiên đóng băng / 1 509 frame, cấu hình ship): `hien_tai` = `cham_noi_theo_dt` **6 báo · ẩn
+3,71 % · chưa-xác-minh 2,39 % · không-tin-cậy 6,10 % · đuôi 1,33 % · 7/7 ca đúng · vẫn báo ca SAI 1/1**;
+`theo_dt` **3/7** · `van_toc_lich_su` **6/7** (không-tin-cậy **7,89 %**, bảng 25-11 ghi 26,57 %) ·
+`chi_khi_cham_600` **1/7**. ⇒ **Xếp hạng recall KHÔNG đổi** ⇒ kết luận 24-11 "cấm nới ngưỡng / mọi luật
+giảm số lần báo đều giảm recall" giữ nguyên — nay đã đo trên cấu hình **thật**.
+
+**Điều phải nói kèm (chưa đo được):** `tu_do 17` chính là thứ kéo "chưa-xác-minh" 16,11 % → 2,92 %, nghĩa là
+mask **tô đặc lại** sau 17 bước bám êm — có thể trên VÙNG SAI. Bộ đo này **không** phân biệt "về đúng" với
+"về sai" (cần nhãn người trên chính phiên đó) ⇒ **cấm** đọc 2,92 % thành "bám đúng hơn".
+
+**Khoá hồi quy:** `TestCauHinhShip` (3 test; **đã diễn tập**: hạ mặc định hàm ⇒ 1 test đỏ, hạ mặc định CLI ⇒
+1 test đỏ) + `TestHangSoCauHinhShip` (dòng `--tu-do` trong `run` vs hằng số).
+
+**Còn nợ (không đổi):** `tu_do` → `ok` hay `chua_xac_minh` vẫn là quyết định của người dùng; `danh_tinh_ms`
+trừ khỏi `post_ms`; `build_watch()` gom 5 đường; parity `tu_do` cho đường web (web đang **0**).

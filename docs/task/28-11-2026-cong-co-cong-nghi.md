@@ -79,3 +79,46 @@
 - `docs/plan/28-11-2026-cong-co-cong-nghi.md` (plan của ngày), `docs/plan/_template.md`
 - `AGENTS.md` §6, §9.1, §9.2, §9.3; `docs/thuoc-do-bam-dung.md`; `docs/demo-clip-va-o-chon.md`
 - `src/identity_guard.py`, `scripts/replay_latch_settle.py`, `scripts/eval_gate_rules.py`, `tools/run_live.py`
+
+## 🔁 Bổ sung cuối ngày 28-11 — replay khớp runtime (P1 của plan) + đính chính số
+
+**Input.** Plan 28-11 chốt P1: hai script replay dựng `IdentityWatch` **thiếu** `round_trip_steps`
+(0 trong khi runtime 2) và **không có** `tu_ve_do_steps` (0 trong khi `./run demoip` 17) ⇒ `7/7` ·
+`4,24 %` · `16,20 %` là số của cấu hình **không ai chạy**.
+
+**Xử lý.**
+
+1. `src/identity_guard.py`: thêm `DEMOIP_TU_VE_DO_STEPS = 17` (một nguồn duy nhất cho giá trị `run:351`
+   truyền) + đính chính khối comment "Vẫn CẤM … tự tin lại" (đã bị 28-11 vượt qua khi ship `--tu-do`).
+2. `scripts/replay_latch_settle.py`, `scripts/eval_gate_rules.py`: `replay()`/`chay()`/`khop_nhan()` nhận
+   `round_trip_steps`/`tu_ve_do_steps`, **mặc định = cấu hình ship**; thêm `--round-trip`/`--tu-do` để tái
+   lập số cũ; artifact ghi `round_trip_steps`, `tu_ve_do_steps`, `khop_cau_hinh_ship` + in CẢNH BÁO khi lệch.
+3. Test: `TestCauHinhShip` (3 test — mặc định phải là 2/17 **và** hành vi phải đổi theo; `--tu-do 0` tái lập
+   số cũ + có cảnh báo; chính chữ ký `replay()` cũng phải mang mặc định ship) + `TestHangSoCauHinhShip`
+   (đọc `run`, so `--tu-do N` với hằng số). Các test cũ khoá hành vi `settle_steps` nay truyền `**CU`
+   (`round_trip_steps=0, tu_ve_do_steps=0`) tường minh.
+
+**Output (số đo trên cây sạch, `.venv/bin/python`).**
+
+| cấu hình (cùng bộ CSV đã commit: 31 phiên ĐO ĐƯỢC / 6 002 frame, settle 8 · lost 3) | ẩn | chưa-xác-minh |
+|---|---|---|
+| cũ (`--round-trip 0 --tu-do 0`) | 4,50 % (270) | **16,11 %** (967) |
+| ship (`2`/`17`) | **4,22 %** (253) | **2,92 %** (175) |
+> Bộ **chưa commit** trên máy này (20 CSV, 51 phiên / 13 196 frame) cho cùng chiều: 4,58 %/18,28 % → 4,33 %/2,24 % — **không trích**: clone sạch không tái lập được.
+
+Bảng luật (10 phiên đóng băng / 1 509 frame, cấu hình ship): `hien_tai` = `cham_noi_theo_dt` **6 báo · ẩn
+3,71 % · chưa-xác-minh 2,39 % · không-tin-cậy 6,10 % · đuôi 1,33 % · 7/7 ca đúng · vẫn báo ca SAI 1/1**;
+`theo_dt` **3/7** · `van_toc_lich_su` **6/7** (không-tin-cậy 7,89 %, bảng cũ ghi 26,57 %) · `chi_khi_cham_600`
+**1/7** ⇒ **xếp hạng recall không đổi** ⇒ kết luận "cấm nới ngưỡng" giữ nguyên, nay đo trên cấu hình thật.
+
+**Diễn tập test cắn:** hạ `tu_ve_do_steps` mặc định của `replay()` về 0 ⇒ `test_ham_replay_cung_phai_co_mac_dinh_ship`
+đỏ (`assert 0 == 17`); hạ mặc định `--tu-do` của argparse về 0 ⇒ `test_mac_dinh_la_cau_hinh_ship` đỏ
+(`CHƯA XÁC MINH 23` thay vì 8/9). Khôi phục ⇒ 66 test xanh, `ruff` sạch.
+
+**Cái giá phải nói kèm.** `tu_do 17` chính là thứ kéo "chưa-xác-minh" 16,11 % → 2,92 %: mask **tô đặc lại**
+sau 17 bước bám êm, có thể trên VÙNG SAI. Bộ đo này không phân biệt "về đúng" với "về sai" (cần nhãn người
+trên chính phiên đó) ⇒ **cấm** đọc 2,92 % thành "bám đúng hơn".
+
+**Artifact.** `data/replay_latch_settle_2026-11-28_metrics.json` (cấu hình ship, 51 phiên) ·
+`data/eval_gate_rules_2026-11-28_metrics.json` (10 phiên đóng băng, cấu hình ship) — cả hai có
+`round_trip_steps`, `tu_ve_do_steps`, `khop_cau_hinh_ship: true`, `git_dirty_code: false`.

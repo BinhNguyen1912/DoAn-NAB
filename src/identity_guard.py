@@ -161,9 +161,18 @@ DEFAULT_REACQ_GRACE_STEPS = 2
 #     báo oan, đừng bán nó như vậy;
 #   • phiên bị phàn nán `100334`: ẩn **9 → 1**, chưa-xác-minh **33 → 0**.
 # `k=8` thì bắt đầu xoá cả ca thật ở `144057` (37/48 → 28/18) ⇒ **k=2** là mức đã đo là an toàn.
-# Vẫn CẤM dùng "N bước ổn định rồi tự tin lại" (24-11 D1): đó là tự phán quyết danh tính, khác hẳn.
 DEFAULT_ROUND_TRIP_STEPS = 2
 DEFAULT_ROUND_TRIP_THETA = 0.3          # × max(w,h) của ô tin cậy
+
+# 28-11 ĐÍNH CHÍNH: khối trên vẫn cấm "N bước ổn định rồi tự tin lại" (24-11 D1) — nhưng `--tu-do`
+# NAY ĐÃ SHIP theo yêu cầu người dùng 28-11 ("tự hết, không bấm phím"). Câu "CẤM" chỉ còn đúng cho
+# mặc định của class (`0` = tắt, artifact cũ tái lập từng frame); đường CLI demo truyền 17.
+# Giá trị dưới đây là của `./run demoip` (`run:351`) — KHÔNG phải mặc định của class. Hai đường ship
+# KHÁC nhau: CLI demo **17**, đường web (`live_tracking.py:857`) không truyền cờ ⇒ **0**.
+# Vì sao cần một hằng số dùng chung: đúng lớp lỗi plan 28-11 bắt được — replay dựng `IdentityWatch`
+# thiếu hai núm (round_trip 0 vs 2, tu_do 0 vs 17) nên mọi số công bố là của cấu hình không ai chạy.
+# `tests/test_identity_guard.py` canh hằng số này khớp dòng `--tu-do` trong `run`.
+DEMOIP_TU_VE_DO_STEPS = 17
 
 
 def _kich_thuoc(bbox) -> float:

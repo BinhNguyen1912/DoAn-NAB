@@ -680,3 +680,24 @@ class TestTuVeDoSauCuNhay:
         for _ in range(40):
             w.update(self.XA, self.XA, self.SHAPE)
         assert w.chua_xac_minh, "0 = TẮT ⇒ chỉ hạ xuống 'chưa xác minh', không bao giờ tự `ok`"
+
+
+class TestHangSoCauHinhShip:
+    """28-11: `DEMOIP_TU_VE_DO_STEPS` phải khớp dòng `--tu-do` trong `run`.
+
+    Vì sao: đã trôi MỘT lần — `scripts/replay_latch_settle.py` và `scripts/eval_gate_rules.py` dựng
+    `IdentityWatch` với `tu_ve_do_steps=0` (và `round_trip_steps=0`) trong khi runtime ship `17`/`2`
+    ⇒ mọi số công bố của cổng là số của cấu hình **không ai chạy** (plan
+    `28-11-2026-cong-co-cong-nghi.md`). Hằng số + test này là chốt: đổi `run` mà quên hằng số ⇒ ĐỎ.
+    """
+
+    def test_run_demoip_va_hang_so_khop_nhau(self):
+        import re
+        from pathlib import Path
+
+        from src.identity_guard import DEMOIP_TU_VE_DO_STEPS
+
+        text = (Path(__file__).resolve().parents[1] / "run").read_text(encoding="utf-8")
+        moi = re.findall(r"--tu-do\s+(\d+)", text)
+        assert moi, "không thấy `--tu-do` trong `run` — đổi lệnh thì phải cập nhật hằng số + test"
+        assert {int(v) for v in moi} == {DEMOIP_TU_VE_DO_STEPS}

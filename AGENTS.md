@@ -411,13 +411,23 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   khác **không được server gửi về trình duyệt** (chỉ số lượng) — ẩn bằng CSS là "độc lập" giả. Vẫn **không** thay được mIoU mask vs GT: nhãn này là *phán
   quyết*, không phải mask.
 
-- **MỌI SỐ CỦA CỔNG NGHI ĐÃ CÔNG BỐ LÀ CỦA MỘT CẤU HÌNH KHÔNG AI SHIP — đọc kèm đủ 5 núm.**
-  Đo 28-11 (review + plan 3 ý kiến: `docs/plan/28-11-2026-cong-co-cong-nghi.md`): `scripts/replay_latch_settle.py:91`
-  và `scripts/eval_gate_rules.py:197` **và** `:264` dựng `IdentityWatch` **không** truyền `round_trip_steps`
-  (mặc định **0**, runtime **2**) và **không có** `tu_ve_do_steps` (mặc định **0**, `./run demoip` **17**)
-  ⇒ `7/7` · `4,24 %` · `16,20 %` đều là số của cấu hình *không ai chạy*. Từ 28-11 `run_info` có thêm
-  `tu_ve_do_steps` (`null` = đường KHÔNG dùng cờ, **không** phải 0) — nhưng **vẫn phải sửa hai script replay**
-  rồi mới được trích lại số; đừng "đính chính" bằng cách chạy script cũ.
+- **MỌI SỐ CỦA CỔNG NGHI CÔNG BỐ TRƯỚC 28-11 LÀ CỦA CẤU HÌNH KHÔNG AI SHIP — ĐÃ SỬA 28-11, đọc kèm đủ 5 núm.**
+  Bản cũ: `scripts/replay_latch_settle.py` / `scripts/eval_gate_rules.py` dựng `IdentityWatch` **không** truyền
+  `round_trip_steps` (mặc định **0**, runtime **2**) và **không có** `tu_ve_do_steps` (mặc định **0**,
+  `./run demoip` **17**) ⇒ `7/7` · `4,24 %` · `16,20 %` là số của cấu hình *không ai chạy*. Nay hai script mặc
+  định = cấu hình ship, artifact tự khai `round_trip_steps`/`tu_ve_do_steps`/`khop_cau_hinh_ship` và in CẢNH
+  BÁO khi lệch; `tests/test_replay_latch_settle.py::TestCauHinhShip` (3 test, **đã kiểm là ĐỎ** khi hạ mặc định)
+  canh mặc định đó, `tests/test_identity_guard.py::TestHangSoCauHinhShip` canh `DEMOIP_TU_VE_DO_STEPS` khớp
+  dòng `--tu-do` trong `run`. Tái lập số cũ phải viết tường minh `--round-trip 0 --tu-do 0`.
+  SỐ ĐÚNG (28-11, `git_dirty_code=false`, **chỉ CSV đã commit**: 48 file / **31 phiên ĐO ĐƯỢC / 6 002
+  frame**, settle 8 · lost 3): cấu hình cũ **ẩn 4,50 %** / chưa-xác-minh **16,11 %**; cấu hình ship
+  **ẩn 4,22 %** (ẩn-khi-còn-mask 3,53 %) / chưa-xác-minh **2,92 %**. Máy này còn 20 CSV **chưa commit**
+  (51 phiên / 13 196 frame ⇒ 4,58 %/18,28 % → 4,33 %/2,24 %) — **đừng trích**: clone sạch không tái lập được. Bảng luật trên 10 phiên đóng băng / 1 509 frame: `hien_tai` = `cham_noi_theo_dt`
+  **6 báo · ẩn 3,71 % · chưa-xác-minh 2,39 % · không-tin-cậy 6,10 % · đuôi 1,33 % · 7/7 ca đúng · vẫn báo ca
+  SAI 1/1**; xếp hạng recall KHÔNG đổi (`theo_dt` 3/7 · `van_toc_lich_su` 6/7 · `chi_khi_cham_600` 1/7) ⇒
+  "cấm nới ngưỡng" giữ nguyên. **Cái giá phải nói kèm:** `tu_do 17` chính là thứ kéo "chưa-xác-minh"
+  16,11 % → 2,92 %, tức mask **tô đặc lại** sau 17 bước bám êm — có thể trên VÙNG SAI; bộ đo này KHÔNG phân
+  biệt được (cần nhãn người) ⇒ cấm đọc con số này thành "bám đúng hơn".
 - **`--tu-do` (tự về `ok` sau N bước bám êm) từng đếm từ lần cuối KHÔNG có cú nhảy, không phải từ cú nhảy.**
   Bug P0 đo 28-11 trên chính đường demo: `IdentityWatch.update` xử lý cú nhảy ở nhánh `if nhay:` … `return`
   **trước** khối `tu_ve_do` (nơi có `self._on_dinh = … else 0`) ⇒ bộ đếm giữ nguyên giá trị của đoạn bám êm

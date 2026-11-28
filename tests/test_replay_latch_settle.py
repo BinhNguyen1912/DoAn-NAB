@@ -11,9 +11,17 @@ import scripts.replay_latch_settle as rls
 from src.identity_guard import (  # noqa: E402
     DEFAULT_LOST_RESET_STREAK,
     DEFAULT_REACQ_GRACE_STEPS,
+    DEFAULT_ROUND_TRIP_STEPS,
+    DEMOIP_TU_VE_DO_STEPS,
 )
 
 HEADER = ["frame_idx", "center_x", "center_y", "bbox_w", "bbox_h", "mask_area"]
+
+# CẤU HÌNH CŨ (trước 28-11): script dựng `IdentityWatch` thiếu `round_trip_steps` và `tu_ve_do_steps`
+# ⇒ chạy với 0/0. Các test dưới đây khoá HÀNH VI CỦA `settle_steps`, nên phải nói rõ chúng đo trên
+# cấu hình cũ; đổi mặc định của script (nay = cấu hình ĐANG SHIP 2/17) mà không nêu ra là làm test này
+# đo một thứ khác trong khi vẫn xanh. Test canh mặc định mới: `TestCauHinhShip`.
+CU = {"round_trip_steps": 0, "tu_ve_do_steps": 0}
 
 
 def _ghi_csv(path, rows):
@@ -69,7 +77,7 @@ class TestReplay:
         # 10 frame yên, frame 10 nhảy 300 px, rồi 30 frame yên
         _ghi_csv(p, _phien([100] * 10 + [400] + [400] * 30))
         rows = rls.doc_cot(p)
-        out = rls.replay(rows, 0, (480, 640))
+        out = rls.replay(rows, 0, (480, 640), **CU)
         assert out["fire"] == 1
         assert out["frame_an"] == 31               # 30 frame sau cú nhảy + chính frame nhảy
         assert out["frame_chua_xac_minh"] == 0
@@ -78,7 +86,7 @@ class TestReplay:
         p = tmp_path / "a_metrics.csv"
         _ghi_csv(p, _phien([100] * 10 + [400] + [400] * 30))
         rows = rls.doc_cot(p)
-        out = rls.replay(rows, 8, (480, 640))
+        out = rls.replay(rows, 8, (480, 640), **CU)
         assert out["frame_chua_xac_minh"] > 0, "phải hạ mức sau 8 bước ổn định"
         assert out["frame_an"] > 0, "8 bước đầu vẫn phải ẨN (không hạ ngay)"
         assert out["frame_an"] + out["frame_chua_xac_minh"] == 31
@@ -88,7 +96,7 @@ class TestReplay:
         p = tmp_path / "a_metrics.csv"
         _ghi_csv(p, _phien([100] * 10 + [400] + [400] * 30, lost_at=set(range(11, 41))))
         rows = rls.doc_cot(p)
-        out = rls.replay(rows, 8, (480, 640))
+        out = rls.replay(rows, 8, (480, 640), **CU)
         assert out["frame_an"] == 31
         assert out["frame_chua_xac_minh"] == 0
 
@@ -96,8 +104,8 @@ class TestReplay:
         p = tmp_path / "a_metrics.csv"
         _ghi_csv(p, _phien([100] * 10 + [400] + [400] * 30))
         rows = rls.doc_cot(p)
-        cu = rls.replay(rows, 0, (480, 640))
-        moi = rls.replay(rows, 8, (480, 640))
+        cu = rls.replay(rows, 0, (480, 640), **CU)
+        moi = rls.replay(rows, 8, (480, 640), **CU)
         assert cu["frame_an"] > moi["frame_an"], "settle phải GIẢM số frame mất hình"
 
 
@@ -127,7 +135,7 @@ class TestMain:
         # tmp_path không phải repo git ⇒ phải giả `_git`, nếu không `git_loi` làm exit 1
         monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
         assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "0,8",
-                         "--out", str(out)]) == 0
+                         "--round-trip", "0", "--tu-do", "0", "--out", str(out)]) == 0
         t = json.loads(out.read_text(encoding="utf-8"))["tong"][f"0|{DEFAULT_LOST_RESET_STREAK}"]
         assert t["so_phien_do_duoc"] == 1 and t["so_frame_do_duoc"] == 41
         assert t["so_phien_bo_qua"] == 1 and t["so_frame_bo_qua"] == 1000
@@ -164,7 +172,7 @@ class TestMain:
         monkeypatch.setattr(rls, "REPO_ROOT", tmp_path)
         monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
         assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "0,8",
-                         "--out", str(out)]) == 0
+                         "--round-trip", "0", "--tu-do", "0", "--out", str(out)]) == 0
         payload = json.loads(out.read_text(encoding="utf-8"))
         assert payload["settle_list"] == [0, 8]
         khoa = f"0|{DEFAULT_LOST_RESET_STREAK}"
@@ -174,9 +182,59 @@ class TestMain:
         assert payload["git_rev"] == "abc1234" and payload["git_loi"] is None
         assert payload["tong"][f"8|{DEFAULT_LOST_RESET_STREAK}"]["frame_chua_xac_minh"] > 0
         for k in ("git_rev", "git_dirty", "git_dirty_code", "lenh", "do_luc", "nguon", "frame_shape",
-                  "lost_reset_list", "lost_reset_mac_dinh", "reacq_grace_steps"):
+                  "lost_reset_list", "lost_reset_mac_dinh", "reacq_grace_steps",
+                  "round_trip_steps", "tu_ve_do_steps", "khop_cau_hinh_ship"):
             assert k in payload, f"thiếu provenance `{k}` (AGENTS §6)"
 
     def test_settle_am_bi_tu_choi(self, monkeypatch):
         monkeypatch.setattr(rls, "REPO_ROOT", __import__("pathlib").Path("/tmp"))
         assert rls.main(["--settle", "0,-3"]) == 2
+
+
+class TestCauHinhShip:
+    """28-11: mặc định của script PHẢI là cấu hình ĐANG SHIP (`round_trip 2` · `tu-do 17`).
+
+    Vì sao có: bản trước dựng `IdentityWatch` **thiếu cả hai núm** ⇒ artifact `2026-11-24` đo cấu
+    hình `0/0` (không ai chạy) mà ba con số `7/7` · `4,24 %` · `16,20 %` vẫn được trích như số của hệ
+    thật (plan `28-11-2026-cong-co-cong-nghi.md`). Test này canh đúng chỗ đó: bỏ núm khỏi `replay()`
+    hoặc đổi mặc định ⇒ ĐỎ, không cần ai nhớ.
+    """
+
+    def _chay(self, tmp_path, monkeypatch, argv_them=()):
+        _ghi_csv(tmp_path / "demoip_x_metrics.csv", _phien([100] * 10 + [400] + [400] * 30))
+        monkeypatch.setattr(rls, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(rls, "_git", lambda *a: "abc1234" if a[:1] == ("rev-parse",) else "")
+        out = tmp_path / "kq.json"
+        assert rls.main(["--glob", "demoip_*_metrics.csv", "--settle", "8",
+                         "--out", str(out), *argv_them]) == 0
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_mac_dinh_la_cau_hinh_ship(self, tmp_path, monkeypatch, capsys):
+        """Không truyền cờ ⇒ phải là 2/17, và HÀNH VI phải đổi theo (không chỉ con số trong JSON)."""
+        p = self._chay(tmp_path, monkeypatch)
+        assert DEFAULT_ROUND_TRIP_STEPS == 2 and DEMOIP_TU_VE_DO_STEPS == 17
+        assert p["round_trip_steps"] == DEFAULT_ROUND_TRIP_STEPS
+        assert p["tu_ve_do_steps"] == DEMOIP_TU_VE_DO_STEPS
+        assert p["khop_cau_hinh_ship"] is True
+        # 41 frame (10 êm · nhảy · 30 êm): `tu_do=17` ⇒ ẨN 8 frame rồi CHƯA XÁC MINH 9, tổng 17 —
+        # KHÔNG phải 31 (số của `tu_do=0`). Đây là chỗ bắt được "mặc định bị bỏ rơi".
+        t = p["tong"][f"8|{DEFAULT_LOST_RESET_STREAK}"]
+        assert t["frame_an"] == 8, t
+        assert t["frame_an"] + t["frame_chua_xac_minh"] == 17, t
+        assert "KHÔNG phải cấu hình đang ship" not in capsys.readouterr().out
+
+    def test_tu_do_0_tai_lap_so_cu_va_co_canh_bao(self, tmp_path, monkeypatch, capsys):
+        """`--tu-do 0 --round-trip 0` = tái lập số công bố cũ, và PHẢI in cảnh báo."""
+        p = self._chay(tmp_path, monkeypatch, ("--round-trip", "0", "--tu-do", "0"))
+        assert p["khop_cau_hinh_ship"] is False
+        t = p["tong"][f"8|{DEFAULT_LOST_RESET_STREAK}"]
+        assert t["frame_an"] + t["frame_chua_xac_minh"] == 31
+        assert "KHÔNG phải cấu hình đang ship" in capsys.readouterr().out
+
+    def test_ham_replay_cung_phai_co_mac_dinh_ship(self):
+        """Canh cả HÀM (không chỉ `main`): nơi khác import `replay()` cũng không được rơi về 0/0."""
+        import inspect
+
+        sig = inspect.signature(rls.replay).parameters
+        assert sig["round_trip_steps"].default == DEFAULT_ROUND_TRIP_STEPS
+        assert sig["tu_ve_do_steps"].default == DEMOIP_TU_VE_DO_STEPS

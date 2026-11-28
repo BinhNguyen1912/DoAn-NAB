@@ -46,6 +46,8 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from src.identity_guard import (  # noqa: E402
     DEFAULT_LOST_RESET_STREAK,
+    DEFAULT_ROUND_TRIP_STEPS,
+    DEMOIP_TU_VE_DO_STEPS,
     DT_CHAM_BI_THUONG_S,
     TOC_DO_TOI_DA_PX_S,
     TRAN_CHAM_RATIO,
@@ -188,15 +190,23 @@ def _dien_tich_bat_thuong(areas, i):
 
 def chay(rows, luat, settle_steps=DEFAULT_SETTLE_STEPS,
          lost_reset_streak=DEFAULT_LOST_RESET_STREAK,
-         reacq_grace_steps=DEFAULT_REACQ_GRACE_STEPS):
+         reacq_grace_steps=DEFAULT_REACQ_GRACE_STEPS,
+         round_trip_steps=DEFAULT_ROUND_TRIP_STEPS,
+         tu_ve_do_steps=DEMOIP_TU_VE_DO_STEPS):
     """Phát lại chuỗi ô ⇒ số lần báo / frame ẩn / frame "chưa xác minh" / frame báo của luật.
 
     `lost_reset_streak=0` = hành vi TRƯỚC 24-11 tối (mẩu rác sau khi vắng bị dùng làm mốc) — dùng
     để đo xem luật "vật rời khung rồi vào lại ≠ đổi đối tượng" bỏ được bao nhiêu lần báo.
+
+    `round_trip_steps`/`tu_ve_do_steps` MẶC ĐỊNH = cấu hình ĐANG SHIP (28-11). Bản trước dựng
+    `IdentityWatch` không truyền hai núm này ⇒ `0`/`0`, nên bảng "7/7 · 4,24 % · 16,20 %" là số của
+    một cấu hình **không ai chạy**. Truyền `0, 0` để TÁI LẬP bảng cũ.
     """
     watch = IdentityWatch(settle_steps=settle_steps,
                           lost_reset_streak=lost_reset_streak,
-                          reacq_grace_steps=reacq_grace_steps)
+                          reacq_grace_steps=reacq_grace_steps,
+                          round_trip_steps=round_trip_steps,
+                          tu_ve_do_steps=tu_ve_do_steps)
     areas = [r["mask_area"] for r in rows]
     dem = {TRANG_THAI_NGHI: 0, TRANG_THAI_CHUA_XAC_MINH: 0}
     fires, prev = [], None
@@ -253,7 +263,9 @@ def _header(path) -> str:
         return ""
 
 
-def khop_nhan(rows, settle_steps=DEFAULT_SETTLE_STEPS, rows_path=None):
+def khop_nhan(rows, settle_steps=DEFAULT_SETTLE_STEPS, rows_path=None,
+              round_trip_steps=DEFAULT_ROUND_TRIP_STEPS,
+              tu_ve_do_steps=DEMOIP_TU_VE_DO_STEPS):
     """% frame mà phát lại với LUẬT HIỆN TẠI khớp cột `nghi_doi_tuong` đã ghi của phiên.
 
     Vì sao cần: pool CSV trộn ≥3 hành vi cổng (ẩn-vĩnh-viễn trước 24-11 · `settle_steps=8` · re-ID
@@ -261,7 +273,8 @@ def khop_nhan(rows, settle_steps=DEFAULT_SETTLE_STEPS, rows_path=None):
     24-11 đo được chỉ **3/14** phiên khớp 100 % (nặng nhất 423 vs 16 frame ẩn). Chỉ phiên khớp 100 %
     mới được dùng để SO SÁNH luật; phiên lệch vẫn dùng được làm NHÃN nhưng không dùng làm chi phí.
     """
-    watch = IdentityWatch(settle_steps=settle_steps)
+    watch = IdentityWatch(settle_steps=settle_steps, round_trip_steps=round_trip_steps,
+                          tu_ve_do_steps=tu_ve_do_steps)
     # Cột KHÔNG TỒN TẠI ⇒ không có gì để so ⇒ `None` (CHƯA ĐO), KHÔNG phải "khớp 100 %".
     # Bug thật 24-11: `demoip_1121-121732_metrics.csv` KHÔNG có cột `nghi_doi_tuong` (cột cuối là
     # `track_cos`) ⇒ so "0 sự kiện" với "0 sự kiện" ra khớp 100 % — đúng bẫy "0/None ≠ đã đo".
@@ -307,7 +320,20 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=None)
     ap.add_argument("--config-list", default="data/eval_gate_config_list.json",
                     help="danh sách phiên ĐÓNG BĂNG dùng để so sánh chi phí")
+    ap.add_argument("--round-trip", type=int, default=DEFAULT_ROUND_TRIP_STEPS,
+                    help="số bước đầu của đợt nghi còn chấm luật 'nhảy rồi quay về' "
+                         f"(mặc định {DEFAULT_ROUND_TRIP_STEPS} = ĐANG SHIP; 0 = tái lập bảng cũ)")
+    ap.add_argument("--tu-do", type=int, default=DEMOIP_TU_VE_DO_STEPS,
+                    help="tự về `ok` sau N bước bám êm KHÔNG có cú nhảy mới "
+                         f"(mặc định {DEMOIP_TU_VE_DO_STEPS} = giá trị `./run demoip` ship; "
+                         "0 = tắt, đường web đang là 0)")
     args = ap.parse_args(argv)
+
+    if args.round_trip < 0 or args.tu_do < 0:
+        print("[LOI] --round-trip và --tu-do phải >= 0", file=sys.stderr)
+        return 2
+    khop_ship = (args.round_trip == DEFAULT_ROUND_TRIP_STEPS
+                 and args.tu_do == DEMOIP_TU_VE_DO_STEPS)
 
     paths = sorted(Path(REPO_ROOT).glob(args.glob))
     if not paths:
@@ -328,9 +354,12 @@ def main(argv=None) -> int:
         if not any(r["mask_area"] is not None for r in rows):
             bo_qua += 1
             continue                    # thiếu cột ⇒ ô rỗng ⇒ cổng không thể bật
-        khop, _ = khop_nhan(rows, args.settle, rows_path=p)
-        luat = {k: chay(rows, k, args.settle) for k in luat_list}
-        luat[luat_truoc] = chay(rows, "hien_tai", args.settle, lost_reset_streak=0)
+        khop, _ = khop_nhan(rows, args.settle, rows_path=p,
+                            round_trip_steps=args.round_trip, tu_ve_do_steps=args.tu_do)
+        luat = {k: chay(rows, k, args.settle, round_trip_steps=args.round_trip,
+                        tu_ve_do_steps=args.tu_do) for k in luat_list}
+        luat[luat_truoc] = chay(rows, "hien_tai", args.settle, lost_reset_streak=0,
+                                round_trip_steps=args.round_trip, tu_ve_do_steps=args.tu_do)
         phien.append({
             "ten": p.name,
             "n": len(rows),
@@ -408,6 +437,12 @@ def main(argv=None) -> int:
         "lost_reset_streak_truoc": 0,
         "lost_reset_streak": DEFAULT_LOST_RESET_STREAK,
         "reacq_grace_steps": DEFAULT_REACQ_GRACE_STEPS,
+        # 28-11: hai núm mà bản trước bỏ quên (IdentityWatch dựng thiếu ⇒ 0/0 trong khi runtime ship
+        # 2/17) ⇒ bảng cũ là số của cấu hình không ai chạy. Artifact phải tự khai để lần sau không
+        # ai trích nhầm nữa.
+        "round_trip_steps": args.round_trip,
+        "tu_ve_do_steps": args.tu_do,
+        "khop_cau_hinh_ship": khop_ship,
         "so_phien_doc_duoc": len(phien), "so_phien_bo_qua": bo_qua,
         "so_phien_khop_100pct": len(dung_config),
         "ghi_chu_nhan": "7 ca DUNG do 1 nguoi dan tren video HUD => chi dung de kiem 'co bo ca dung "
@@ -415,6 +450,12 @@ def main(argv=None) -> int:
         "tong": tong, "phien": phien,
     }
 
+    print(f"[cong] CẤU HÌNH: round_trip_steps={args.round_trip} · tu_ve_do_steps={args.tu_do} · "
+          f"settle={args.settle} · lost_reset={DEFAULT_LOST_RESET_STREAK}")
+    if not khop_ship:
+        print(f"[cong] CẢNH BÁO: cấu hình NÀY KHÔNG phải cấu hình đang ship "
+              f"(round_trip={DEFAULT_ROUND_TRIP_STEPS} · tu_do={DEMOIP_TU_VE_DO_STEPS}) ⇒ chỉ dùng để "
+              f"TÁI LẬP bảng cũ, KHÔNG trích vào báo cáo")
     print(f"[cong] {len(phien)} phiên ĐỌC ĐƯỢC (bỏ {bo_qua} phiên thiếu cột `mask_area`); "
           f"nhóm SO SÁNH CHI PHÍ = **{len(nhom)} phiên / {n_nhom} frame** "
           f"(mọi số dưới đây cùng mẫu số này)")

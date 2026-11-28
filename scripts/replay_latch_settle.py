@@ -19,6 +19,13 @@ Chạy:
     python scripts/replay_latch_settle.py --glob 'data/demoip_*_metrics.csv' --settle 0,8 \
         --lost-reset 0,3 --out data/replay_latch_tai_bam_2026-11-24_metrics.json
 
+HAI NÚM PHẢI KHỚP RUNTIME (28-11, plan `28-11-2026-cong-co-cong-nghi.md`): `--round-trip` (mặc định
+`DEFAULT_ROUND_TRIP_STEPS` = 2) và `--tu-do` (mặc định `DEMOIP_TU_VE_DO_STEPS` = 17 = giá trị
+`./run demoip` truyền). Bản trước dựng `IdentityWatch` **thiếu cả hai** ⇒ artifact `2026-11-24` đo
+`round_trip=0, tu_do=0`, tức cấu hình **không ai chạy**; đừng trích lại số của nó mà không nêu
+`--round-trip 0 --tu-do 0`. Artifact nay tự khai `round_trip_steps`/`tu_ve_do_steps`/
+`khop_cau_hinh_ship` và in CẢNH BÁO khi lệch cấu hình ship.
+
 `--lost-reset` nhận DANH SÁCH: `0` = hành vi TRƯỚC 24-11 tối (mẩu rác sau khi vắng được dùng làm
 mốc ⇒ báo nghi oan), `3` = mặc định đang ship. Khoá của mỗi cụm là `"<settle>|<lost>"` ⇒ **một**
 artifact chứa cả cột "trước" và "nay" với cùng `git_rev` (review vòng 2, P1).
@@ -40,6 +47,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from src.identity_guard import (  # noqa: E402
+    DEFAULT_ROUND_TRIP_STEPS,
+    DEMOIP_TU_VE_DO_STEPS,
     TRANG_THAI_CHUA_XAC_MINH,
     TRANG_THAI_NGHI,
     IdentityWatch,
@@ -77,7 +86,9 @@ def doc_cot(path):
     return out
 
 
-def replay(rows, settle_steps, frame_shape, lost_reset_streak=None):
+def replay(rows, settle_steps, frame_shape, lost_reset_streak=None,
+           round_trip_steps=DEFAULT_ROUND_TRIP_STEPS,
+           tu_ve_do_steps=DEMOIP_TU_VE_DO_STEPS):
     """Chạy `IdentityWatch` trên chuỗi ô của CSV ⇒ số frame ở từng trạng thái + số lần bật.
 
     Luật nối ô y như `smooth_display`/`live_pipeline`: `prev` = ô TỐT gần nhất, mất dấu ⇒ `ZERO`
@@ -86,9 +97,16 @@ def replay(rows, settle_steps, frame_shape, lost_reset_streak=None):
     `frame_an_co_mask` (review 24-11, P3) = frame VỪA ẩn VỪA còn mask. `frame_an` đếm cả frame mà mask
     vốn đã rỗng (vật ngoài khung) — những frame đó **vốn đã** trắng, nên "chi phí ẩn" tính theo
     `frame_an` là CẬN TRÊN.
+
+    HAI NÚM MỚI (28-11, plan `28-11-2026-cong-co-cong-nghi.md`): mặc định **= cấu hình ĐANG SHIP**
+    (`round_trip_steps = DEFAULT_ROUND_TRIP_STEPS` = 2, `tu_ve_do_steps = DEMOIP_TU_VE_DO_STEPS` = 17),
+    vì bản trước dựng `IdentityWatch` thiếu cả hai ⇒ mọi số đã công bố là của cấu hình **không ai
+    chạy**. Muốn TÁI LẬP số cũ thì phải truyền `round_trip_steps=0, tu_ve_do_steps=0` một cách
+    tường minh (CLI: `--round-trip 0 --tu-do 0`).
     """
     kwargs = {} if lost_reset_streak is None else {"lost_reset_streak": lost_reset_streak}
-    watch = IdentityWatch(settle_steps=settle_steps, **kwargs)
+    watch = IdentityWatch(settle_steps=settle_steps, round_trip_steps=round_trip_steps,
+                          tu_ve_do_steps=tu_ve_do_steps, **kwargs)
     dem = {TRANG_THAI_NGHI: 0, TRANG_THAI_CHUA_XAC_MINH: 0}
     an_co_mask = 0
     fires, prev = 0, None
@@ -127,7 +145,9 @@ def _provenance():
     return rev, bool(dirty_all), bool(dirty_code)
 
 
-def tao_payload(phien, settle_list, lost_list, frame_shape, args):
+def tao_payload(phien, settle_list, lost_list, frame_shape, args,
+                round_trip_steps=DEFAULT_ROUND_TRIP_STEPS,
+                tu_ve_do_steps=DEMOIP_TU_VE_DO_STEPS):
     from src.identity_guard import DEFAULT_LOST_RESET_STREAK, DEFAULT_REACQ_GRACE_STEPS
     rev, dirty, dirty_code = _provenance()
     tong = {}
@@ -167,6 +187,16 @@ def tao_payload(phien, settle_list, lost_list, frame_shape, args):
         "lost_reset_list": lost_list,
         "lost_reset_mac_dinh": DEFAULT_LOST_RESET_STREAK,
         "reacq_grace_steps": DEFAULT_REACQ_GRACE_STEPS,
+        # 28-11: HAI NÚM trước đây replay bỏ quên (dựng `IdentityWatch` không truyền ⇒ 0 và 0, trong
+        # khi runtime ship 2 và 17). Thiếu hai dòng này thì artifact KHÔNG cho biết nó đo cấu hình
+        # nào — đúng lỗi đã làm `7/7` · `4,24 %` · `16,20 %` thành số của cấu hình không ai chạy.
+        "round_trip_steps": round_trip_steps,
+        "tu_ve_do_steps": tu_ve_do_steps,
+        "khop_cau_hinh_ship": (round_trip_steps == DEFAULT_ROUND_TRIP_STEPS
+                               and tu_ve_do_steps == DEMOIP_TU_VE_DO_STEPS),
+        "cau_hinh_ship": {"round_trip_steps": DEFAULT_ROUND_TRIP_STEPS,
+                          "tu_ve_do_steps": DEMOIP_TU_VE_DO_STEPS,
+                          "nguon": "run:351 (CLI demoip) + smooth_display:476; đường web tu_do=0"},
         "tong": tong,
         "phien": phien,
     }
@@ -181,7 +211,18 @@ def main(argv=None) -> int:
     ap.add_argument("--lost-reset", default=None,
                     help="số frame vắng để coi là 'vật rời khung' (mặc định = DEFAULT_LOST_RESET_STREAK);"
                          " 0 = TÁI LẬP hành vi trước 24-11 tối (mẩu rác sau khi vắng được dùng làm mốc)")
+    ap.add_argument("--round-trip", type=int, default=DEFAULT_ROUND_TRIP_STEPS,
+                    help="số bước đầu của đợt nghi còn chấm luật 'nhảy rồi quay về' "
+                         f"(mặc định {DEFAULT_ROUND_TRIP_STEPS} = ĐANG SHIP; 0 = tái lập số công bố cũ)")
+    ap.add_argument("--tu-do", type=int, default=DEMOIP_TU_VE_DO_STEPS,
+                    help="tự về `ok` sau N bước bám êm KHÔNG có cú nhảy mới "
+                         f"(mặc định {DEMOIP_TU_VE_DO_STEPS} = giá trị `./run demoip` ship; "
+                         "0 = tắt, đường web đang là 0)")
     args = ap.parse_args(argv)
+
+    if args.round_trip < 0 or args.tu_do < 0:
+        print("[LOI] --round-trip và --tu-do phải >= 0", file=sys.stderr)
+        return 2
 
     try:
         h, w = (int(v) for v in args.frame_shape.split(","))
@@ -226,15 +267,24 @@ def main(argv=None) -> int:
             "ten": p.name,
             "n": len(rows),
             "co_mask_area": any(r["co_mask_area"] for r in rows),
-            "lan_chay": {f"{s}|{lr}": replay(rows, s, (h, w), lr)
+            "lan_chay": {f"{s}|{lr}": replay(rows, s, (h, w), lr,
+                                            round_trip_steps=args.round_trip,
+                                            tu_ve_do_steps=args.tu_do)
                          for s in settle_list for lr in lost_list},
         })
     if not phien:
         print("[LOI] CSV khớp mẫu nhưng KHÔNG có dòng dữ liệu — KHÔNG đo được", file=sys.stderr)
         return 1
 
-    payload = tao_payload(phien, settle_list, lost_list, (h, w), args)
+    payload = tao_payload(phien, settle_list, lost_list, (h, w), args,
+                          args.round_trip, args.tu_do)
     tong0 = payload["tong"][f"{settle_list[0]}|{lost_list[0]}"]
+    print(f"[latch] CẤU HÌNH: round_trip_steps={args.round_trip} · tu_ve_do_steps={args.tu_do} · "
+          f"settle={settle_list} · lost_reset={lost_list}")
+    if not payload["khop_cau_hinh_ship"]:
+        print(f"[latch] CẢNH BÁO: cấu hình NÀY KHÔNG phải cấu hình đang ship "
+              f"(round_trip={DEFAULT_ROUND_TRIP_STEPS} · tu_do={DEMOIP_TU_VE_DO_STEPS}) ⇒ chỉ dùng để "
+              f"TÁI LẬP số cũ, KHÔNG trích vào báo cáo")
     print(f"[latch] {len(phien)} phiên · ĐO ĐƯỢC {tong0['so_phien_do_duoc']} phiên / "
           f"{tong0['so_frame_do_duoc']} frame (bỏ qua {tong0['so_phien_bo_qua']} phiên / "
           f"{tong0['so_frame_bo_qua']} frame thiếu cột `mask_area`)")
