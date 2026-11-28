@@ -17,7 +17,11 @@ Hai đại lượng KHÁC nhau, không được lẫn:
 Chạy:
 
     python scripts/replay_latch_settle.py --glob 'data/demoip_*_metrics.csv' --settle 0,8 \
-        --lost-reset 0,3 --out data/replay_latch_tai_bam_2026-11-24_metrics.json
+        --lost-reset 0,3 --chi-csv-da-commit --out data/replay_latch_tai_bam_2026-11-24_metrics.json
+
+`--chi-csv-da-commit` mặc định **TẮT** (cố ý: không âm thầm bỏ phiên vừa quay chưa commit), nhưng
+artifact CÔNG BỐ phải bật nó — nếu không, `lenh` ghi glob đầy đủ mà pool lại nhỏ hơn số file trên máy
+(review độc lập 28-11, P1: 48/68 file ⇒ chạy lại ra 51 phiên thay vì 31).
 
 HAI NÚM PHẢI KHỚP RUNTIME (28-11, plan `28-11-2026-cong-co-cong-nghi.md`): `--round-trip` (mặc định
 `DEFAULT_ROUND_TRIP_STEPS` = 2) và `--tu-do` (mặc định `DEMOIP_TU_VE_DO_STEPS` = 17 = giá trị
@@ -311,11 +315,12 @@ def main(argv=None) -> int:
           f"settle={settle_list} · lost_reset={lost_list} · đường={payload['cau_hinh_duong']}")
     if payload["cau_hinh_duong"] == "khac":
         print(f"[latch] CẢNH BÁO: cấu hình này KHÔNG khớp đường nào đang ship — CLI demoip là "
-              f"(round_trip={DEFAULT_ROUND_TRIP_STEPS}, tu_do={DEMOIP_TU_VE_DO_STEPS}), đường web là "
+              f"(round_trip={DEFAULT_ROUND_TRIP_STEPS}, tu_do={DEMOIP_TU_VE_DO_STEPS}), "
+              f"đường KHÔNG dùng cờ là "
               f"({DEFAULT_ROUND_TRIP_STEPS}, 0) ⇒ chỉ dùng để TÁI LẬP số cũ")
-    elif payload["cau_hinh_duong"] == "web":
-        print("[latch] LƯU Ý: đây là cấu hình đường WEB (không có `--tu-do`), KHÔNG phải CLI demoip "
-              "⇒ ghi rõ đường khi trích số")
+    elif payload["cau_hinh_duong"] == "khong-tu-do":
+        print("[latch] LƯU Ý: cấu hình KHÔNG dùng `--tu-do` (đường web VÀ `--display` không "
+              "`--smooth`) ⇒ KHÔNG phải CLI demoip; ghi rõ đường khi trích số")
     print(f"[latch] {len(phien)} phiên · ĐO ĐƯỢC {tong0['so_phien_do_duoc']} phiên / "
           f"{tong0['so_frame_do_duoc']} frame (bỏ qua {tong0['so_phien_bo_qua']} phiên / "
           f"{tong0['so_frame_bo_qua']} frame thiếu cột `mask_area`)")

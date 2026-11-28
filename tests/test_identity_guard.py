@@ -698,9 +698,11 @@ class TestHangSoCauHinhShip:
         from src.identity_guard import DEMOIP_TU_VE_DO_STEPS
 
         text = (Path(__file__).resolve().parents[1] / "run").read_text(encoding="utf-8")
-        # Chỉ đọc DÒNG LỆNH: quét cả comment thì ai thêm chú thích "`--tu-do 0` = tắt" là test đỏ oan
-        # (review độc lập 28-11, P3).
-        lenh = [d for d in text.splitlines() if not d.lstrip().startswith("#")]
+        # Chỉ đọc DÒNG LỆNH của target `demoip`: (a) comment chứa "`--tu-do 0` = tắt" không được làm
+        # test đỏ oan; (b) một target KHÁC (vd `web`) dùng `--tu-do 0` là HỢP LỆ — hai đường ship hai
+        # cấu hình khác nhau (review 28-11, P3).
+        khoi = text.split("  demoip)", 1)[-1].split("    ;;", 1)[0]
+        lenh = [d for d in khoi.splitlines() if not d.lstrip().startswith("#")]
         moi = re.findall(r"--tu-do\s+(\d+)", "\n".join(lenh))
-        assert moi, "không thấy `--tu-do` trong `run` — đổi lệnh thì phải cập nhật hằng số + test"
+        assert moi, "không thấy `--tu-do` trong khối demoip của `run` — đổi lệnh thì cập nhật hằng số"
         assert {int(v) for v in moi} == {DEMOIP_TU_VE_DO_STEPS}

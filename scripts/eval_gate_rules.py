@@ -482,11 +482,11 @@ def main(argv=None) -> int:
           f"settle={args.settle} · lost_reset={DEFAULT_LOST_RESET_STREAK} · đường={duong}")
     if duong == "khac":
         print(f"[cong] CẢNH BÁO: cấu hình này KHÔNG khớp đường nào đang ship — CLI demoip là "
-              f"({DEFAULT_ROUND_TRIP_STEPS}, {DEMOIP_TU_VE_DO_STEPS}), đường web là "
+              f"({DEFAULT_ROUND_TRIP_STEPS}, {DEMOIP_TU_VE_DO_STEPS}), đường KHÔNG dùng cờ là "
               f"({DEFAULT_ROUND_TRIP_STEPS}, 0) ⇒ chỉ dùng để TÁI LẬP bảng cũ")
-    elif duong == "web":
-        print("[cong] LƯU Ý: đây là cấu hình đường WEB (không có `--tu-do`), KHÔNG phải CLI demoip "
-              "⇒ ghi rõ đường khi trích số")
+    elif duong == "khong-tu-do":
+        print("[cong] LƯU Ý: cấu hình KHÔNG dùng `--tu-do` (đường web VÀ `--display` không "
+              "`--smooth`) ⇒ KHÔNG phải CLI demoip; ghi rõ đường khi trích số")
     print(f"[cong] {len(phien)} phiên ĐỌC ĐƯỢC (bỏ {bo_qua} phiên thiếu cột `mask_area`); "
           f"nhóm SO SÁNH CHI PHÍ = **{len(nhom)} phiên / {n_nhom} frame** "
           f"(mọi số dưới đây cùng mẫu số này)")

@@ -121,7 +121,7 @@ giảm số lần báo đều giảm recall" giữ nguyên — nay đã đo trê
 mask **tô đặc lại** sau 17 bước bám êm — có thể trên VÙNG SAI. Bộ đo này **không** phân biệt "về đúng" với
 "về sai" (cần nhãn người trên chính phiên đó) ⇒ **cấm** đọc 2,92 % thành "bám đúng hơn".
 
-**Khoá hồi quy:** `TestCauHinhShip` (3 test; **đã diễn tập**: hạ mặc định hàm ⇒ 1 test đỏ, hạ mặc định CLI ⇒
+**Khoá hồi quy:** `TestCauHinhShip` (4 test; **2 diễn tập**: hạ mặc định hàm ⇒ 1 test đỏ, hạ mặc định CLI ⇒
 1 test đỏ) + `TestHangSoCauHinhShip` (dòng `--tu-do` trong `run` vs hằng số).
 
 **Còn nợ (không đổi):** `tu_do` → `ok` hay `chua_xac_minh` vẫn là quyết định của người dùng; `danh_tinh_ms`

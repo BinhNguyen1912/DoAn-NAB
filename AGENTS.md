@@ -418,11 +418,12 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   phiên thời đó**; cùng cấu hình 0/0 đo trên pool 31 phiên ĐO ĐƯỢC hiện có ra `4,50 %`/`16,11 %` — đổi
   pool là đổi mẫu số, **đừng trộn hai cột**. Nay hai script mặc
   định = cấu hình ship, artifact tự khai `round_trip_steps`/`tu_ve_do_steps`/`khop_cau_hinh_ship` và in CẢNH
-  BÁO khi lệch; `cau_hinh_duong` (`cli-demoip` = 2/17 · `web` = 2/0 · `khac`) thay cho một boolean "đang
+  BÁO khi lệch; `cau_hinh_duong` (`cli-demoip` = 2/17 · `khong-tu-do` = 2/0, tức đường web **và**
+  `--display` không `--smooth` · `khac`) thay cho một boolean "đang
   ship" trả lời cho hai đường, và `--chi-csv-da-commit` lọc bằng `git ls-files` + payload tự khai
   `nguon_loc`/`so_csv_bi_loc` (thiếu khai thì `lenh` ghi glob đầy đủ mà pool lại nhỏ hơn — đúng P1 mà
-  review 28-11 ném ra). `tests/test_replay_latch_settle.py::TestCauHinhShip` (4 test, **2/3 đã diễn tập
-  ĐỎ**: hạ mặc định hàm ⇒ 1 test đỏ, hạ mặc định CLI ⇒ 1 test đỏ)
+  review 28-11 ném ra). `tests/test_replay_latch_settle.py::TestCauHinhShip` (4 test; **2 diễn tập,
+  cả 2 đỏ**: hạ mặc định hàm ⇒ 1 test đỏ, hạ mặc định CLI ⇒ 1 test đỏ)
   canh mặc định đó, `tests/test_identity_guard.py::TestHangSoCauHinhShip` canh `DEMOIP_TU_VE_DO_STEPS` khớp
   dòng `--tu-do` trong `run`. Tái lập số cũ phải viết tường minh `--round-trip 0 --tu-do 0`.
   SỐ ĐÚNG (28-11, `git_dirty_code=false`, **chỉ CSV đã commit**: 48 file / **31 phiên ĐO ĐƯỢC / 6 002

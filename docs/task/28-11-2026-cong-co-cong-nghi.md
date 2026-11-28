@@ -93,7 +93,7 @@
 2. `scripts/replay_latch_settle.py`, `scripts/eval_gate_rules.py`: `replay()`/`chay()`/`khop_nhan()` nhận
    `round_trip_steps`/`tu_ve_do_steps`, **mặc định = cấu hình ship**; thêm `--round-trip`/`--tu-do` để tái
    lập số cũ; artifact ghi `round_trip_steps`, `tu_ve_do_steps`, `khop_cau_hinh_ship` + in CẢNH BÁO khi lệch.
-3. Test: `TestCauHinhShip` (3 test — mặc định phải là 2/17 **và** hành vi phải đổi theo; `--tu-do 0` tái lập
+3. Test: `TestCauHinhShip` (4 test — mặc định phải là 2/17 **và** hành vi phải đổi theo; `--tu-do 0` tái lập
    số cũ + có cảnh báo; chính chữ ký `replay()` cũng phải mang mặc định ship) + `TestHangSoCauHinhShip`
    (đọc `run`, so `--tu-do N` với hằng số). Các test cũ khoá hành vi `settle_steps` nay truyền `**CU`
    (`round_trip_steps=0, tu_ve_do_steps=0`) tường minh.
@@ -125,3 +125,30 @@ trên chính phiên đó) ⇒ **cấm** đọc 2,92 % thành "bám đúng hơn".
 "cũ" của bảng trên) ·
 `data/eval_gate_rules_2026-11-28_metrics.json` (10 phiên đóng băng, cấu hình ship) — cả ba có
 `round_trip_steps`, `tu_ve_do_steps`, `cau_hinh_duong`, `nguon_loc`, `git_dirty_code: false`.
+
+## 🧪 Review độc lập — 2 vòng (§9.1), kết quả và nợ
+
+**Cách làm:** tool `task`/`vibe` không đăng ký trong phiên này và `vibe -p --auto-approve` bị managed
+config khoá ⇒ chạy reviewer bằng **tiến trình `pi -p --tools read`** riêng (session độc lập, chỉ đọc,
+diff ghi sẵn ra tệp). Reviewer tự đọc mã/artifact, không nhận kết luận của tác giả.
+
+**Vòng 1** (diff `9d77640..3486dda`): **0 P0 · 2 P1 · 5 P2 · 5 P3 — VERDICT: chưa merge được.**
+P1: (a) `lenh` ghi `--glob data/demoip_*_metrics.csv` nhưng pool chỉ dùng 48/68 file ⇒ chạy lại ra 51
+phiên thay vì 31 mà không cảnh báo; (b) cột "cấu hình cũ" (4,50 %/16,11 %) **không** có artifact đã
+commit. P2: `scripts/eval_gate_rules.py` không có test nào; `khop_cau_hinh_ship` là nhãn SAI cho đường
+web; `_round_trip_steps` thiếu guard `_co_cong_nghi` (phiên headless khai cổng chưa chạy) và cờ không
+được forward xuống `run_interactive`; log ghi sai "(cấu hình ship, **51 phiên**)".
+⇒ Đã sửa hết trong `01449ff` (thêm `scripts/provenance_csv.py`, `duong_dung_cua_cong()`, 3 file test
+mới/sửa) + sinh lại 3 artifact trong `29a0140`.
+
+**Vòng 2** (diff `3486dda..29a0140`): reviewer kết luận **cả 2 P1 + 4 P2 của vòng 1 = ĐÓNG** (kiểm từng
+dòng, đối chiếu JSON), **VERDICT: merge được**, còn 4 P2/P3 mới:
+- **đã sửa ngay:** nhãn `web` → `khong-tu-do` (`--display` không `--smooth` cũng dựng cổng với (2,0) nên
+  nhãn "web" là sai); lệnh mẫu trong docstring thiếu `--chi-csv-da-commit` (copy-paste ra artifact không
+  tái lập được); test bộ lọc chưa chạm nhánh file-ngoài-repo; test regex `--tu-do` sẽ đỏ oan nếu thêm
+  target `web` có `--tu-do 0`.
+- **tạo ticket:** **#57** — `loc_da_commit` lọc theo INDEX, **chưa** loại CSV *đang bị sửa* (nửa còn lại
+  của P1); **#58** — dòng forward `round_trip_steps` chưa có test canh (gỡ dòng đó 84 test vẫn xanh).
+- **Điều kiện merge phải nhớ:** artifact ghi `git_rev` của commit trên nhánh ⇒ **merge bằng
+  merge-commit, KHÔNG squash** (squash làm rev chết ⇒ job CI "git_rev của artifact" đỏ — đúng bẫy
+  25-11 đã ghi trong AGENTS §6). Nếu buộc squash thì phải sinh lại 3 artifact trên `main`.

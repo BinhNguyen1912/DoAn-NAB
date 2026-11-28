@@ -53,7 +53,7 @@ class TestCauHinhDuong:
 
     def test_hai_duong_ship(self):
         assert duong_dung_cua_cong(DEFAULT_ROUND_TRIP_STEPS, DEMOIP_TU_VE_DO_STEPS) == "cli-demoip"
-        assert duong_dung_cua_cong(DEFAULT_ROUND_TRIP_STEPS, 0) == "web"
+        assert duong_dung_cua_cong(DEFAULT_ROUND_TRIP_STEPS, 0) == "khong-tu-do"
         assert duong_dung_cua_cong(0, 0) == "khac"
         assert duong_dung_cua_cong(DEFAULT_ROUND_TRIP_STEPS, 5) == "khac"
 
@@ -68,11 +68,11 @@ class TestCauHinhDuong:
         out = tmp_path / "kq.json"
         assert E.main(["--tu-do", "0", "--round-trip", "2", "--out", str(out)]) == 0
         payload = __import__("json").loads(out.read_text(encoding="utf-8"))
-        assert payload["cau_hinh_duong"] == "web"
+        assert payload["cau_hinh_duong"] == "khong-tu-do"
         assert payload["khop_cau_hinh_ship"] is False
         noi_dung = capsys.readouterr().out
         assert "KHÔNG khớp đường nào đang ship" not in noi_dung
-        assert "cấu hình đường WEB" in noi_dung
+        assert "KHÔNG dùng `--tu-do`" in noi_dung
 
 
 def _ghi_csv(path):

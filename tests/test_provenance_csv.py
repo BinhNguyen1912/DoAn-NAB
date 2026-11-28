@@ -35,8 +35,13 @@ class TestLocDaCommit:
         giu, bo, ghi_chu = P.loc_da_commit([a], tmp_path)
         assert giu == [a] and bo == [] and ghi_chu == "git-loi"
 
-    def test_duong_dan_ngoai_repo_coi_nhu_chua_commit(self, tmp_path):
+    def test_duong_dan_ngoai_repo_coi_nhu_chua_commit(self, tmp_path, monkeypatch):
+        """Nhánh `ValueError` của `relative_to` (file NGOÀI repo) phải bị loại khi BẬT lọc.
+
+        Test cũ chỉ gọi `bat=False` ⇒ return sớm, không chạm nhánh này (review 28-11, P3).
+        """
         ngoai = Path(tmp_path.parent) / "ngoai_repo.csv"
         ngoai.write_text("x", encoding="utf-8")
-        giu, bo, _ = P.loc_da_commit([ngoai], tmp_path, bat=False)
-        assert giu == [ngoai], "tắt lọc thì không được đụng tới"
+        monkeypatch.setattr(P, "_git_ls_files", lambda root: set())
+        giu, bo, ghi_chu = P.loc_da_commit([ngoai], tmp_path)
+        assert giu == [] and bo == [ngoai] and ghi_chu == "git-ls-files"
