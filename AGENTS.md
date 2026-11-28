@@ -411,6 +411,32 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   khác **không được server gửi về trình duyệt** (chỉ số lượng) — ẩn bằng CSS là "độc lập" giả. Vẫn **không** thay được mIoU mask vs GT: nhãn này là *phán
   quyết*, không phải mask.
 
+- **MỌI SỐ CỦA CỔNG NGHI ĐÃ CÔNG BỐ LÀ CỦA MỘT CẤU HÌNH KHÔNG AI SHIP — đọc kèm đủ 5 núm.**
+  Đo 28-11 (review + plan 3 ý kiến: `docs/plan/28-11-2026-cong-co-cong-nghi.md`): `scripts/replay_latch_settle.py:91`
+  và `scripts/eval_gate_rules.py:197` **và** `:264` dựng `IdentityWatch` **không** truyền `round_trip_steps`
+  (mặc định **0**, runtime **2**) và **không có** `tu_ve_do_steps` (mặc định **0**, `./run demoip` **17**)
+  ⇒ `7/7` · `4,24 %` · `16,20 %` đều là số của cấu hình *không ai chạy*. Từ 28-11 `run_info` có thêm
+  `tu_ve_do_steps` (`null` = đường KHÔNG dùng cờ, **không** phải 0) — nhưng **vẫn phải sửa hai script replay**
+  rồi mới được trích lại số; đừng "đính chính" bằng cách chạy script cũ.
+- **`--tu-do` (tự về `ok` sau N bước bám êm) từng đếm từ lần cuối KHÔNG có cú nhảy, không phải từ cú nhảy.**
+  Bug P0 đo 28-11 trên chính đường demo: `IdentityWatch.update` xử lý cú nhảy ở nhánh `if nhay:` … `return`
+  **trước** khối `tu_ve_do` (nơi có `self._on_dinh = … else 0`) ⇒ bộ đếm giữ nguyên giá trị của đoạn bám êm
+  **trước** cú nhảy. Máy trạng thái thật (`settle 8 · lost 3 · grace 2 · round_trip 2 · tu_do 17`):
+  **20 bước bám êm rồi nhảy 400 px ⇒ `nghi` đúng 1 bước rồi `ok`, `chua_xac_minh` = 0** (thiết kế là 8 bước
+  `nghi` → `chua_xac_minh` → `ok` ở bước 17); 5 bước êm rồi nhảy ⇒ tự về sớm **5 bước**. Đúng ca cờ này sinh
+  ra để chữa (bám êm rồi trôi sang vùng khác) lại là ca tệ nhất: mask tô đặc trên vùng sai sau 1 frame.
+  Nay nhánh `if nhay:` đặt `self._on_dinh = 0`; khoá bằng `tests/test_identity_guard.py::TestTuVeDoSauCuNhay`
+  (3 test, **đã kiểm là ĐỎ** khi bỏ dòng đó). Bài học chung: **mọi bộ đếm "đã ổn định N bước" phải reset ở
+  nhánh `return` sớm nhất** — đọc cả nhánh `return`, đừng chỉ đọc dòng có phép gán.
+- **`track_cos` KHÔNG còn `None` trên đường `--smooth`** (đo 28-11): `src/smooth_display.py:394-408` chấm
+  `cos_voi_neo` khi `self._reid is None` ⇒ vào CSV (`demoip_1128-093429`: **765/945** dòng có `track_cos`,
+  median 0,687). Chỉ đường **headless** (`live_pipeline.py:270,523`) mới gán cứng `None`. Nhưng nó **vẫn
+  không tách được** ca bám nhầm: nghi vs ok = 0,829/0,687 (`093429`, n=1), 0,941/0,889 (`092953`) ⇒ tách
+  **1/3 phiên** ⇒ giữ log-only, **cấm** biến thành cổng (cùng kết luận mask-cos 21-11: 0,752–0,989 vs 0,905).
+- **Envelope vị trí cho `--tu-do` là DEAD CODE — đừng làm lại.** Đã đo band hình học (0,7–1,6× cỡ ô) trên
+  chính bộ đếm này: "17 bước: **0 lần**" trên `1128-074451` (`identity_guard.py:218-224`) ⇒ thêm điều kiện
+  chỉ làm bộ đếm không bao giờ đạt ngưỡng, người dùng vẫn phải bấm `c`.
+
 ## 7. Các repo/model tham khảo
 
 - SAM 2: https://github.com/facebookresearch/sam2

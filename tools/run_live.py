@@ -687,6 +687,23 @@ def _max_jump_ratio(args):
     return DEFAULT_MAX_JUMP_RATIO if v is None else float(v)
 
 
+def _tu_ve_do_steps(args):
+    """`--tu-do` (28-11): số bước bám êm để TỰ về `ok` (vẽ lại mask đặc + quỹ đạo).
+
+    `None` = đường này KHÔNG dùng cờ (`--display` thuần nuốt cờ im lặng, và đường headless không dựng
+    `IdentityWatch`) ⇒ phải ghi `None`, **không** ghi 0: `0` là một khẳng định khác ("cổng bật, đã tắt
+    luật tự về"). Chỉ có tác dụng trên đường `--smooth` (`src/smooth_display.py:479`).
+
+    Thiếu trường này trong `run_info` thì phiên `--tu-do 17` và phiên `--tu-do 0` TRÔNG Y HỆT NHAU —
+    đúng lớp lỗi mà khối provenance cạnh nó đã ghi cho `round_trip_steps`, và là thứ khiến 3 bản
+    replay "cùng cấu hình" ra 3 bộ số khác nhau (plan 28-11).
+    """
+    if not getattr(args, "smooth", False):
+        return None
+    v = getattr(args, "nghi_tu_ve_do_steps", None)
+    return 0 if v is None else max(0, int(v))
+
+
 def _write_run_info(args, metrics=None):
     """Ghi `{tag}_run_info.json` cạnh metrics → lần đo THẤT BẠI tự giải thích được.
 
@@ -786,6 +803,10 @@ def _write_run_info(args, metrics=None):
         # 25-11: luật "nhảy rồi quay về chỗ cũ ⇒ xoá nghi" ĐỔI số frame ẩn/chưa-xác-minh (đo:
         # 100334 ẩn 9→1) ⇒ thiếu trường này thì hai phiên khác luật trông y hệt nhau trong run_info.
         round_trip_steps=_round_trip_steps(args),
+        # 28-11: `--tu-do 17` TỰ về `ok` (tô mask đặc lại) sau 17 bước bám êm không có cú nhảy mới ⇒
+        # đổi thẳng số frame ẩn/chưa-xác-minh. `run:351` đang bật sẵn trên `./run demoip`. Thiếu trường
+        # này thì phiên `--tu-do 17` và phiên `--tu-do 0` trông y hệt nhau trong `run_info`.
+        tu_ve_do_steps=_tu_ve_do_steps(args),
         # 25-11: `--box-smooth-tau-ms` ĐỔI THỨ NGƯỜI XEM THẤY (ô vẽ ra mượt hơn) mà không đổi
         # `result.bbox` ⇒ thiếu trường này thì 2 phiên TRÔNG KHÁC NHAU nhưng `run_info` y hệt, và
         # video dự phòng không tái lập được đúng cấu hình hiển thị (P2 do review độc lập 25-11 bắt).

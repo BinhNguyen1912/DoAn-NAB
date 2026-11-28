@@ -324,6 +324,13 @@ class IdentityWatch:
             # Cú nhảy MỚI luôn đưa về `nghi` (kể cả đang `chua_xac_minh`) và đếm lại từ 0.
             self._trang_thai = TRANG_THAI_NGHI
             self._settle = 0
+            # `_on_dinh` PHẢI đếm lại từ 0: nhánh này `return` TRƯỚC khối `tu_ve_do` (nơi có phép
+            # `else 0`), nên nếu không xoá ở đây thì bộ đếm giữ nguyên giá trị của đoạn bám êm TRƯỚC
+            # cú nhảy. Đo thật (máy trạng thái, 28-11): phiên ổn định 20 bước rồi nhảy 400 px ⇒
+            # `--tu-do 17` cho `nghi` đúng **1 bước** rồi về `ok` (bỏ qua hẳn `chua_xac_minh`), tức
+            # cờ "tự về sau 17 bước" thoái hoá thành "tự về sau 1 bước" đúng ở ca nó sinh ra để chữa
+            # (bám êm rồi trôi sang vùng khác). Có test khoá: `test_nhay_sau_khi_da_on_dinh_...`.
+            self._on_dinh = 0
             self._vua_bao = True
             # Mốc round-trip = ô **tin cậy ngay trước** cú nhảy ĐẦU TIÊN của đợt nghi này.
             # Nếu mỗi cú nhảy lại lấy mốc mới thì mốc thành **vùng phantom** và luật không bao giờ

@@ -615,3 +615,68 @@ class TestRoundTripNhayRoiQuayVe:
         for _ in range(5):
             w.update((207, 383, 313, 479), goc, self.SHAPE, buoc_moi=False)
         assert w.so_lan_round_trip == truoc, "cùng một kết quả VOS không mang thêm thông tin"
+
+
+class TestTuVeDoSauCuNhay:
+    """28-11: `--tu-do N` = "tự về `ok` sau N bước bám êm KHÔNG có cú nhảy mới".
+
+    Bug P0 (plan `28-11-2026-cong-co-cong-nghi.md`): `_on_dinh` KHÔNG bị xoá ở nhánh `if nhay:` —
+    nhánh đó `return` TRƯỚC khối `tu_ve_do` (nơi có phép `else 0`) ⇒ phiên **đã bám êm ≥ N bước** rồi
+    mới nhảy thì bộ đếm vẫn ≥ N ⇒ `nghi` đúng **1 bước** rồi về `ok`, **bỏ qua hẳn `chua_xac_minh`**.
+    Đúng ca cờ này sinh ra để chữa (bám êm rồi trôi sang vùng khác) lại là ca nó tệ nhất: mask tô đặc
+    trên vùng sai sau 1 frame, trong khi `run_info` ghi `tu_ve_do_steps: 17`.
+    """
+
+    SHAPE = (480, 640, 3)
+    BOX = (100, 100, 160, 260)
+    XA = (500, 100, 560, 260)
+
+    @staticmethod
+    def _watch(tu_ve_do_steps=17):
+        from src.identity_guard import IdentityWatch
+
+        return IdentityWatch(settle_steps=8, lost_reset_streak=3, reacq_grace_steps=2,
+                             round_trip_steps=2, tu_ve_do_steps=tu_ve_do_steps)
+
+    def test_nhay_sau_khi_da_on_dinh_phai_dem_lai_tu_dau(self):
+        w = self._watch()
+        for _ in range(20):                 # bám êm 20 bước ⇒ `_on_dinh` = 20 > `tu_ve_do_steps`
+            w.update(self.BOX, self.BOX, self.SHAPE)
+        assert w._on_dinh == 20
+        w.update(self.BOX, self.XA, self.SHAPE, nhay=True)
+        assert w.nghi and w._on_dinh == 0, "cú nhảy mới phải đếm lại từ 0"
+        w.update(self.XA, self.XA, self.SHAPE)
+        assert w.nghi, "1 bước sau cú nhảy KHÔNG được về `ok` (đúng bug 28-11)"
+        for _ in range(7):                  # tổng 8 bước ⇒ hạ xuống `chua_xac_minh`
+            w.update(self.XA, self.XA, self.SHAPE)
+        assert w.chua_xac_minh, "sau `settle_steps` là 'chưa xác minh', không nhảy cóc về `ok`"
+        assert w.so_lan_tu_ve_do == 0
+        for _ in range(10):                 # tổng 18 bước ⇒ lúc này mới được tự về
+            w.update(self.XA, self.XA, self.SHAPE)
+        assert w.so_lan_tu_ve_do == 1
+        assert not w.nghi and not w.chua_xac_minh
+
+    def test_phien_chua_on_dinh_van_tu_ve_dung_sau_17_buoc(self):
+        """Góc thứ hai của CÙNG bug: chỉ bám êm 5 bước trước cú nhảy ⇒ bộ đếm vẫn cộng dồn 5 bước đó.
+
+        Đo trước khi sửa: `so_lan_tu_ve_do` đã bằng 1 ở bước thứ 16 sau cú nhảy (về sớm 5 bước — đúng
+        số bước bám êm trước đó). Nghĩa là "17 bước" là **17 bước kể từ lần cuối KHÔNG có cú nhảy**,
+        không phải kể từ cú nhảy — cùng một lỗi, không phải hai luật.
+        """
+        w = self._watch()
+        for _ in range(5):
+            w.update(self.BOX, self.BOX, self.SHAPE)
+        w.update(self.BOX, self.XA, self.SHAPE, nhay=True)
+        for _ in range(16):
+            w.update(self.XA, self.XA, self.SHAPE)
+        assert w.so_lan_tu_ve_do == 0, "17 bước mới về, không sớm hơn"
+        assert not (not w.nghi and not w.chua_xac_minh), "chưa được `ok` ở bước 16"
+        w.update(self.XA, self.XA, self.SHAPE)
+        assert w.so_lan_tu_ve_do == 1 and not w.nghi and not w.chua_xac_minh
+
+    def test_0_la_TAT(self):
+        w = self._watch(tu_ve_do_steps=0)
+        w.update(self.BOX, self.XA, self.SHAPE, nhay=True)
+        for _ in range(40):
+            w.update(self.XA, self.XA, self.SHAPE)
+        assert w.chua_xac_minh, "0 = TẮT ⇒ chỉ hạ xuống 'chưa xác minh', không bao giờ tự `ok`"
