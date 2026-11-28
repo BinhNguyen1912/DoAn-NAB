@@ -158,8 +158,10 @@ def loadavg_1m(sources=("/proc/loadavg",)):
 def provenance(so_phien, chi_tiet, nguong, do_luc=None):
     """Khối provenance của artifact (AGENTS §6): rev + bẩn + lệnh + giờ + tải máy.
 
-    `git_dirty_code` bỏ qua `data/`: lần chạy thứ hai ghi đè chính artifact trong `data/` nên
-    `git_dirty` luôn `true` một cách vô nghĩa — tái lập được ⇔ `git_dirty_code == False`.
+    `git_dirty_code` trả lời "mã đang chạy có phải bản đã commit không", nên nó bỏ qua **hai** thứ
+    không phải mã: `data/` (lần chạy thứ hai ghi đè chính artifact ⇒ `git_dirty` luôn `true` một cách
+    vô nghĩa) và `.scratch/` (bãi làm việc của agent: bản dump mask, CSV nháp — bẩn ở đó không làm
+    sai số, mà đòi commit chúng thì chính artifact số đo bị chôn trong rác).
     """
     lenh = ["scripts/do_cong_mat.py", *so_phien] + (["--chi-tiet"] if chi_tiet else [])
     return {
@@ -167,7 +169,7 @@ def provenance(so_phien, chi_tiet, nguong, do_luc=None):
         "lenh": " ".join(lenh),
         "git_rev": git("rev-parse", "--short", "HEAD") or None,
         "git_dirty": bool(git("status", "--porcelain")),
-        "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
+        "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data", ":!.scratch")),
         "loadavg_1m": loadavg_1m(),
         "cpu_count": os.cpu_count(),
         "nguong": nguong,
