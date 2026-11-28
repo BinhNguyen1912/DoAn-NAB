@@ -171,7 +171,11 @@ class TestLiveTrackingSession:
                                # 28-11: cổng MẶT (`src/face_guard.CongMat`). BẮT BUỘC — `bam` vẫn
                                # là "tracking" khi cổng ẩn mask ⇒ thiếu hai khoá này thì một phiên
                                # ẩn 40 % số frame TRÔNG Y HỆT phiên không ẩn.
-                               "bam_mat", "bam_mat_n"}
+                               "bam_mat", "bam_mat_n",
+                               # 28-11 vòng 5 (review độc lập, P2): "cổng bị TẮT vì ô CHỌN phủ
+                               # mặt" khác "cổng bật, chưa gặp mặt" — cả hai đều `bam_mat_n = 0`
+                               # nếu thiếu khoá này. `cong_mat_ms` = chi phí cổng bước gần nhất.
+                               "cong_mat_tat_do_o_chon", "cong_mat_ms"}
         cho_phep = bat_buoc | {"chan_doan_lk", "bam", "bam_ly_do", "bam_no_evidence_n"}
         assert bat_buoc <= set(status), f"thiếu khoá: {bat_buoc - set(status)}"
         la = set(status) - cho_phep

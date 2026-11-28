@@ -298,6 +298,19 @@ export function chuaXacMinhLine(status: { chua_xac_minh?: boolean
  * Ba trạng thái KHÔNG được lẫn: `bam_mat` thiếu = **chưa biết** (worker bản cũ) ⇒ im lặng;
  * `false` = cổng bật nhưng chưa gặp mặt ⇒ im lặng (bình thường); `true` = đang ẩn ⇒ phải nói.
  */
+/**
+ * Cổng MẶT đã bị TẮT cho cả phiên vì ô CHỌN phủ một khuôn mặt (28-11, review độc lập P2).
+ *
+ * Vì sao cần: khi đó `bam_mat_n === 0`, đọc y hệt "cổng đang bật mà chưa gặp mặt" — hai ca khác
+ * hẳn nhau về hành vi. Trả `null` khi cổng đang bật (kể cả worker bản cũ không có khoá này).
+ */
+export function congMatTatLine(status: { cong_mat_tat_do_o_chon?: boolean }
+  | null | undefined): string | null {
+  if (!status || status.cong_mat_tat_do_o_chon !== true) return null
+  return 'Cổng MẶT đang TẮT cho cả phiên: ô bạn chọn phủ lên một khuôn mặt nên hệ coi đó là vật '
+    + 'cần bám và KHÔNG ẩn mask khi vùng bám là mặt. Nếu bạn muốn bám vật khác, chọn lại ô.'
+}
+
 export function bamMatLine(status: { bam_mat?: boolean; bam_mat_n?: number }
   | null | undefined): string | null {
   if (!status || status.bam_mat !== true) return null

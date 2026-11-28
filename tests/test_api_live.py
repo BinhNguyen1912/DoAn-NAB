@@ -243,6 +243,10 @@ class TestLiveRoutes:
                              "chua_xac_minh", "chua_xac_minh_n",
                              # 28-11: cổng MẶT (vùng bám là khuôn mặt ⇒ không chiếu mask/ô).
                              "bam_mat", "bam_mat_n",
+                             # 28-11 vòng 5 (review độc lập, P2): "cổng bị tắt do ô CHỌN phủ mặt"
+                             # KHÁC "cổng bật, chưa gặp mặt" (`bam_mat_n = 0` ở cả hai) + chi phí
+                             # cổng của bước gần nhất (`null` = cổng tắt/chưa chấm).
+                             "cong_mat_tat_do_o_chon", "cong_mat_ms",
                              "message"}
 
         assert _wait(lambda: live_client.get("/api/live/status").json()["frames"] >= 2)

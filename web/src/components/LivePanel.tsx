@@ -42,6 +42,7 @@ import {
   stallLine,
   bamLine,
   bamMatLine,
+  congMatTatLine,
   chuaXacMinhLine,
 } from '../live'
 import { SelectionCanvas } from './SelectionCanvas'
@@ -243,6 +244,10 @@ export function LivePanel(): JSX.Element {
   // 28-11: cổng MẶT ẩn SẠCH nhưng `bam` vẫn 'tracking' ⇒ không đọc cờ này thì panel in "đang bám"
   // trong khi ảnh trống (cùng lớp lỗi `chua_xac_minh` ngày 24-11).
   const bamMatText = bamMatLine(status)
+  // 28-11 (review độc lập, P2): cổng bị TẮT vì ô CHỌN phủ mặt — `bam_mat_n = 0` ở ca này không
+  // phải "chưa gặp mặt". Dòng này KHÔNG phải cảnh báo (không nút xác nhận): người dùng đã cố ý
+  // chọn ô phủ mặt, hệ chỉ cần nói rõ vì sao cổng im.
+  const congMatTatText = congMatTatLine(status)
   const cauHinhLech = configMismatchIsAlert(status)
   const ageCu = maskAgeIsStale(status)
   const driftText = driftLine(status)
@@ -268,7 +273,9 @@ export function LivePanel(): JSX.Element {
         ) : (
           <span className="pill ok">CAMERA THẬT</span>
         ))}
-        {mode === 'track' && <span className="pill ok">đang bám đối tượng</span>}
+        {/* P3 review độc lập 28-11: cổng MẶT ẩn sạch mask mà `bam` vẫn 'tracking' ⇒ pill "đang bám"
+            sẽ nói ngược hẳn với ảnh trống. `mode` là state UI, không phải bằng chứng. */}
+        {mode === 'track' && !status?.bam_mat && <span className="pill ok">đang bám đối tượng</span>}
         {loadingNow && <span className="pill">đang nạp model…</span>}
         {status?.state === 'error' && <span className="pill bad">lỗi</span>}
       </div>
@@ -436,6 +443,10 @@ export function LivePanel(): JSX.Element {
             </button>
           )}
         </div>
+      )}
+
+      {congMatTatText && (
+        <p className="hint" data-testid="cong-mat-tat">{congMatTatText}</p>
       )}
 
       {bamMatText && (

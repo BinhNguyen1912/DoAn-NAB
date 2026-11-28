@@ -26,6 +26,39 @@ class TestBamMatXuyenTang:
         t = self._status(tmp_path, {"bam": "tracking"})
         assert (t.bam_mat, t.bam_mat_n) == (False, 0)
 
+    def test_hai_khoa_moi_di_qua_adapter(self, tmp_path):
+        """`cong_mat_tat_do_o_chon` + `cong_mat_ms` (P2 review độc lập 28-11).
+
+        Thiếu hai khoá này thì "cổng bị tắt vì ô chọn phủ mặt" và "cổng bật mà chưa gặp mặt" đọc y
+        hệt nhau (`bam_mat_n = 0`), và không ai biết vì sao `post_ms`/`vos_fps` của phiên có cổng
+        khác phiên không cổng.
+        """
+        t = self._status(tmp_path, {"bam": "tracking", "cong_mat_tat_do_o_chon": True,
+                                    "cong_mat_ms": 12.5})
+        assert t.cong_mat_tat_do_o_chon is True
+        assert t.cong_mat_ms == 12.5
+        # Vắng mặt ⇒ `False`/`None` = CHƯA BIẾT, không phải "đo được 0" (bẫy 0/None ≠ đã đo).
+        t2 = self._status(tmp_path, {"bam": "tracking"})
+        assert t2.cong_mat_tat_do_o_chon is False
+        assert t2.cong_mat_ms is None
+
+    def test_hai_khoa_moi_di_qua_http(self, live_client, live_service, monkeypatch):
+        from src.api.domain import LiveTelemetry
+
+        from tests.conftest import FakeFrameSource
+
+        class _TelemetrySource(FakeFrameSource):
+            def telemetry(self):
+                return LiveTelemetry(display_fps=19.0, mask_fps=8.0, bam="tracking",
+                                     cong_mat_tat_do_o_chon=True, cong_mat_ms=12.5)
+
+        monkeypatch.setattr(live_service, "_make_source", lambda *a, **k: _TelemetrySource("0"))
+        live_client.post("/api/live/start", json={"source": "0"})
+        body = live_client.get("/api/live/status").json()
+        assert body["cong_mat_tat_do_o_chon"] is True, "sống ở worker nhưng chết trước khi tới HTTP"
+        assert body["cong_mat_ms"] == 12.5
+        live_service.stop()
+
     def test_di_qua_service_va_http(self, live_client, live_service, monkeypatch):
         from src.api.domain import LiveTelemetry
 

@@ -247,7 +247,10 @@ class LiveStreamService:
                             chua_xac_minh_n=detail.chua_xac_minh_n,
                             # 28-11: cổng MẶT (xem `LiveStatus.bam_mat`).
                             bam_mat=detail.bam_mat,
-                            bam_mat_n=detail.bam_mat_n)
+                            bam_mat_n=detail.bam_mat_n,
+                            # 28-11 (review độc lập, P2) — xem `LiveStatus.cong_mat_tat_do_o_chon`.
+                            cong_mat_tat_do_o_chon=detail.cong_mat_tat_do_o_chon,
+                            cong_mat_ms=detail.cong_mat_ms)
         return LiveStatus(**base)
 
     def latest_jpeg(self) -> bytes | None:

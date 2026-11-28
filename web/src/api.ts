@@ -220,6 +220,16 @@ export interface LiveStatus {
    * `nghi_doi_tuong_n`/`chua_xac_minh_n`, ba cột đếm cùng frame ở các trạng thái khác nhau */
   bam_mat_n?: number
   /**
+   * 28-11 — `true` = cổng MẶT đã bị TẮT cho cả phiên vì ô CHỌN phủ một khuôn mặt (người dùng cố ý
+   * bám mặt). Thiếu/`false` = cổng đang bật ⇒ `bam_mat_n === 0` nghĩa là "cổng bật, chưa gặp mặt".
+   */
+  cong_mat_tat_do_o_chon?: boolean
+  /**
+   * 28-11 — chi phí cổng MẶT của bước VOS gần nhất (ms). `null`/thiếu = cổng tắt hoặc chưa chấm ⇒
+   * `post_ms`/`vos_fps` của phiên có cổng KHÔNG so trực tiếp được với phiên không cổng.
+   */
+  cong_mat_ms?: number | null
+  /**
    * Cổng nhảy CÓ NHỚ: `true` = worker ĐANG NGHI đã bám sang đối tượng khác; từ 23-11 worker VẼ ô
    * NÉT ĐỨT + nhãn "NGHI" (không tô mask) chứ KHÔNG ẩn ô nữa.
    * UI phải hiện banner + nút "vẫn đúng" (`confirmLive`) — im lặng thì người xem tưởng hệ hỏng.

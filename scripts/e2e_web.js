@@ -555,7 +555,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
           image_size_hieu_luc: 192, suc_khoe: null, suc_khoe_cau: null,
           bam: 'tracking', bam_ly_do: null, bam_no_evidence_n: 0,
           nghi_doi_tuong: false, nghi_doi_tuong_n: 0,
-          bam_mat: true, bam_mat_n: 12 }) })
+          bam_mat: true, bam_mat_n: 12, cong_mat_tat_do_o_chon: true, cong_mat_ms: 12.5 }) })
     })
     let goiConfirm3 = false
     await page.route('**/api/live/confirm', async (route) => {
@@ -574,6 +574,15 @@ async function waitJobState(page, wanted, timeout = 240000) {
       /KHUÔN MẶT/.test(chu4) && /12 frame đã ẩn/.test(chu4), chu4 || '(không thấy dòng nào)')
     check('KHÔNG hiện "không có bằng chứng" khi cổng MẶT ẩn (không báo oan)',
       await liveCard.getByTestId('bam-no-evidence').count() === 0)
+    // P3 review độc lập 28-11: pill là STATE UI (`mode`), không phải bằng chứng ⇒ nó từng in
+    // "đang bám đối tượng" trong khi ảnh trống. Panel nói hai câu ngược nhau là lỗi thật.
+    check('pill "đang bám đối tượng" KHÔNG hiện khi cổng MẶT ẩn',
+      await liveCard.getByText('đang bám đối tượng').count() === 0)
+    // P2 review độc lập 28-11: "cổng bị TẮT do ô CHỌN phủ mặt" ≠ "cổng bật, chưa gặp mặt".
+    const chuTat = ((await liveCard.getByTestId('cong-mat-tat').textContent().catch(() => '')) || '')
+      .replace(/\s+/g, ' ')
+    check('nói rõ cổng MẶT TẮT do ô CHỌN phủ mặt (khác "chưa gặp mặt")',
+      /TẮT cho cả phiên/.test(chuTat), chuTat || '(không thấy dòng nào)')
     const nut4 = liveCard.getByTestId('live-confirm-bam-mat')
     check('có nút "Vẫn đúng, tiếp tục" cho cổng MẶT', await nut4.count() === 1)
     await nut4.click()

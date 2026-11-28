@@ -9,6 +9,7 @@ import {
   bamLine,
   chuaXacMinhLine,
   bamMatLine,
+  congMatTatLine,
   maskAgeLine,
   maskRhythmLine,
   sucKhoeIsAlert,
@@ -440,5 +441,25 @@ describe('bamMatLine (28-11, cổng MẶT)', () => {
     const line = bamMatLine({ bam_mat: true }) || ''
     expect(line).not.toContain('đang bám')
     expect(line).toContain('KHÔNG vẽ mask/ô/quỹ đạo')
+  })
+})
+
+describe('congMatTatLine (28-11, cổng MẶT bị tắt do ô CHỌN phủ mặt)', () => {
+  it('im lặng khi thiếu cờ / cổng đang bật (bẫy 0/None ≠ đã đo)', () => {
+    expect(congMatTatLine(null)).toBeNull()
+    expect(congMatTatLine({})).toBeNull()
+    expect(congMatTatLine({ cong_mat_tat_do_o_chon: false })).toBeNull()
+  })
+
+  it('nói rõ vì sao cổng im — `bam_mat_n = 0` ở ca này KHÔNG phải "chưa gặp mặt"', () => {
+    const line = congMatTatLine({ cong_mat_tat_do_o_chon: true }) || ''
+    expect(line).toContain('TẮT')
+    expect(line).toContain('khuôn mặt')
+    expect(line).toContain('chọn lại ô')
+  })
+
+  it('KHÔNG phải cảnh báo "Vẫn đúng, tiếp tục" (người dùng đã cố ý chọn ô phủ mặt)', () => {
+    const line = congMatTatLine({ cong_mat_tat_do_o_chon: true }) || ''
+    expect(line).not.toContain('Vẫn đúng, tiếp tục')
   })
 })

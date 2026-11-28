@@ -203,6 +203,55 @@ class TestCongMatDuongWeb:
         session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=False)
         assert session._cong_mat is None, "`cong_mat=False` phải là TẮT, không phải đối tượng `False`"
 
+    def test_cong_mat_TRUE_la_BAT_chu_khong_phai_doi_tuong_True(self, tmp_path):
+        """`cong_mat=True` (bool) từng bị coi là "đối tượng cổng" ⇒ `True.chon(...)` →
+        `AttributeError` → `state = error`, giết cả phiên (review độc lập 28-11, P2-1).
+
+        `False` đã có test từ trước; nhánh `True` là nửa còn lại — và đúng kiểu người viết dễ truyền
+        `cong_mat=cfg.cong_mat`, với `LiveTrackConfig.cong_mat` **có thể** là `True` ở đường web.
+        """
+        from src.face_guard import CongMat
+
+        session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=True)
+        assert isinstance(session._cong_mat, CongMat), "bool `True` phải DỊCH thành cổng thật"
+
+    def test_buoc_bi_dedupe_khong_de_lai_chi_phi_cong(self, tmp_path):
+        """Frame `start()` đi qua 2 đường ⇒ bước bị dedupe KHÔNG chạy cổng (P3 review 28-11).
+
+        Để `_cong_mat_ms` còn giá trị cũ thì `_store_vos` trừ nhầm chi phí cổng khỏi một cửa sổ
+        `post_ms` không hề chứa cổng ⇒ hạ `post_ms` của đúng mẫu đó. Cùng lớp lỗi đã sửa (khác dấu).
+        """
+        cong = _CongMatGia(tra_ve=False)
+        cong.gia_lap_ms = 20.0
+        session = LiveTrackingSession(_Engine(), _config("0", tmp_path), cong_mat=cong)
+        frame = np.full((240, 320, 3), 90, np.uint8)
+        res = _Result(7, (5, 5, 25, 21), np.ones((240, 320), bool))
+
+        session._cap_nhat_danh_tinh(frame, res, frame_idx=7, mask=res.mask)
+        assert session._cong_mat_ms is not None and session._cong_mat_ms >= 15, "cổng phải chạy thật"
+
+        session._cap_nhat_danh_tinh(frame, res, frame_idx=7, mask=res.mask)   # dedupe, không chấm lại
+        assert session._cong_mat_ms is None, "chi phí của bước TRƯỚC không được dùng cho bước này"
+        assert session._stats.cong_mat_ms is None
+
+    def test_ba_trang_thai_hieu_luc_cua_cong(self, video_source, tmp_path):
+        """`cau_hinh.cong_mat_hieu_luc`: `None` = CHƯA KIỂM ĐƯỢC · `True` = nạp được model · `False` =
+        cổng CÂM (thiếu/hỏng `models/face/*.onnx` — bị `.gitignore` nên **clone sạch rơi đúng ca này**).
+
+        Ba trạng thái như `image_size_kiem_duoc` (15-11). Gộp `False` với `None` thì `bam_mat_n = 0` trên
+        máy không có model đọc y như "cổng bật mà chưa gặp mặt" (review độc lập 28-11, P2-3c — câu doc
+        khẳng định "có test" mà trước đó **không** có test nào chạm khoá này).
+        """
+        for hieu_luc, mong in ((None, None), (True, True), (False, False)):
+            _dat_bbox(tmp_path)
+            cong = _CongMatGia(tra_ve=False)
+            cong.hieu_luc = hieu_luc
+            stats = LiveTrackingSession(
+                _Engine(),
+                _config(video_source, tmp_path, stop_after_frames=2, cong_mat=True),
+                cong_mat=cong).run()
+            assert stats.cau_hinh["cong_mat_hieu_luc"] is mong, f"hieu_luc={hieu_luc!r}"
+
     def test_chon_o_phu_mat_thi_phai_echo_da_tat_cong(self, video_source, tmp_path):
         """Ô CHỌN phủ mặt ⇒ `CongMat.chon` tắt cổng cho CẢ PHIÊN.
 
@@ -220,6 +269,10 @@ class TestCongMatDuongWeb:
 
         assert stats.cau_hinh["cong_mat_tat_do_o_chon"] is True
         assert status_payload(stats)["cau_hinh"]["cong_mat_tat_do_o_chon"] is True
+        # P2 review độc lập 28-11: khoá này trước chỉ sống trong `cau_hinh` (không có trong DTO HTTP)
+        # ⇒ UI/API không phân biệt được với "cổng bật, chưa gặp mặt". Nay phơi ở cả hai tầng.
+        assert stats.cong_mat_tat_do_o_chon is True
+        assert status_payload(stats)["cong_mat_tat_do_o_chon"] is True
 
     def test_mac_dinh_TAT_o_worker_va_API_bat_tuong_minh(self, tmp_path):
         """Mặc định TẮT ở worker; đường WEB bật bằng `cong_mat=True` ⇒ `--cong-mat` trong lệnh chạy.

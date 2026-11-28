@@ -235,6 +235,18 @@ class LiveStatusResponse(BaseModel):
         default=0, ge=0,
         description="Số frame ĐÃ PHÁT bị cổng MẶT ẩn (`0` = chưa từng ẩn)",
     )
+    cong_mat_tat_do_o_chon: bool = Field(
+        default=False,
+        description="28-11 — `true` = cổng MẶT đã bị TẮT cho cả phiên vì ô CHỌN phủ một khuôn mặt "
+                    "(người dùng cố ý bám mặt) ⇒ `bam_mat_n = 0` ở ca này KHÔNG có nghĩa 'chưa gặp "
+                    "mặt'. Thiếu khoá này thì hai ca đó trông y hệt nhau",
+    )
+    cong_mat_ms: float | None = Field(
+        default=None, ge=0,
+        description="Chi phí cổng MẶT của bước VOS gần nhất (ms). `null` = cổng tắt hoặc chưa "
+                    "chấm bước nào ⇒ `post_ms`/`vos_fps` của phiên CÓ cổng không so trực tiếp "
+                    "được với phiên KHÔNG cổng nếu thiếu số này",
+    )
     bam_no_evidence_n: int = Field(
         default=0, ge=0,
         description="Số frame ĐÃ PHÁT ở trạng thái no_evidence (đếm được, không suy ra) — "

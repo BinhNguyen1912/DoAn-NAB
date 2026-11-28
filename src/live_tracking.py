@@ -293,6 +293,14 @@ class LiveTrackStats:
     # `nghi_doi_tuong` từ 23-11 vẫn VẼ (ô nét đứt) chứ không ẩn (review độc lập 28-11, P2).
     bam_mat: bool = False
     bam_mat_n: int = 0
+    # 28-11 (review độc lập 28-11, P2): cổng bị **TẮT do ô CHỌN phủ một khuôn mặt** — khác hẳn
+    # "cổng bật mà chưa gặp mặt" (`bam_mat_n = 0` ở cả hai ca). Trước đây khoá này chỉ sống trong
+    # `cau_hinh` của `status.json`; `cau_hinh` không có trong DTO HTTP ⇒ UI/API không phân biệt được.
+    cong_mat_tat_do_o_chon: bool = False
+    # Chi phí cổng MẶT của bước VOS gần nhất (ms). `None` = cổng TẮT hoặc bước này chưa chấm.
+    # Phơi ra để người đọc artifact biết vì sao `post_ms`/`vos_fps` của phiên CÓ cổng khác phiên
+    # KHÔNG cổng — trước 28-11 con số đó chỉ nằm trong RAM (`self._cong_mat_ms`).
+    cong_mat_ms: float | None = None
     bbox: list = field(default_factory=list)
     message: str = ""
 
@@ -591,6 +599,13 @@ def status_payload(stats: "LiveTrackStats") -> dict:
         # "trường số liệu mới chết trong adapter" (24-11).
         "bam_mat": bool(stats.bam_mat),
         "bam_mat_n": int(stats.bam_mat_n),
+        # 28-11 (review độc lập, P2): hai khoá để người đọc PHÂN BIỆT được hai ca trước đây trông
+        # y hệt nhau. `cong_mat_tat_do_o_chon = True` ⇒ cổng đã bị tắt vì ô CHỌN phủ mặt (người
+        # dùng cố ý bám mặt) chứ không phải "chưa gặp mặt lần nào". `cong_mat_ms` = chi phí cổng
+        # của bước VOS gần nhất (`None` = cổng tắt/chưa chấm) ⇒ `post_ms`/`vos_fps` của phiên có
+        # cổng KHÔNG so trực tiếp được với phiên không cổng nếu thiếu số này.
+        "cong_mat_tat_do_o_chon": bool(stats.cong_mat_tat_do_o_chon),
+        "cong_mat_ms": (None if stats.cong_mat_ms is None else float(stats.cong_mat_ms)),
         "bbox": stats.bbox,
         "message": stats.message,
     }
@@ -847,9 +862,16 @@ class LiveTrackingSession:
         # `cong_mat=False` phải hiểu là **TẮT**, không phải "cổng giả": bản trước chỉ loại trừ `None`
         # ⇒ `self._cong_mat = False` rồi `False.chon(...)` → `AttributeError` → `state = error`, giết
         # cả phiên demo. Người viết đường mới rất dễ viết `cong_mat=cfg.cong_mat` (review 28-11, P2).
-        self._cong_mat = (None if cong_mat is False else
-                          (cong_mat if cong_mat is not None else
-                           (CongMat() if getattr(config, "cong_mat", False) else None)))
+        # P2 review độc lập 28-11: bản trước chỉ loại trừ `False`, nên `cong_mat=True` (bool, đúng
+        # kiểu người viết dễ truyền `cong_mat=cfg.cong_mat`) rơi vào nhánh "coi là đối tượng cổng"
+        # ⇒ `True.chon(...)` → `AttributeError` → `state = error`, giết cả phiên. Bool phải được
+        # DỊCH thành đối tượng cổng (hoặc `None`), không bao giờ được giữ nguyên.
+        if isinstance(cong_mat, bool):
+            self._cong_mat = CongMat() if cong_mat else None
+        elif cong_mat is not None:
+            self._cong_mat = cong_mat
+        else:
+            self._cong_mat = CongMat() if getattr(config, "cong_mat", False) else None
         # Chi phí cổng MẶT của bước VOS gần nhất (ms) — `_store_vos` TRỪ khỏi `post_ms` để hai đường
         # VOS có cùng một định nghĩa `post_ms` (xem `_cap_nhat_cong_mat`). `None` = cổng tắt/chưa đo.
         self._cong_mat_ms = None
@@ -945,6 +967,7 @@ class LiveTrackingSession:
                         # `bam_mat_n = 0` đọc như "cổng bật, chưa gặp mặt" dù cổng đã bị tắt.
                         if getattr(self._cong_mat, "cho_phep_bam_mat", False):
                             with self._stats_lock:
+                                self._stats.cong_mat_tat_do_o_chon = True
                                 if isinstance(self._stats.cau_hinh, dict):
                                     self._stats.cau_hinh["cong_mat_tat_do_o_chon"] = True
                     # 21-11: người dùng CHỌN LẠI ô = xoá trạng thái "nghi đổi đối tượng" của phiên
@@ -1322,6 +1345,9 @@ class LiveTrackingSession:
         self._cong_mat_ms = round((time.perf_counter() - bat_dau_cong) * 1000.0, 2)
         with self._stats_lock:
             self._stats.bam_mat = bam_mat
+            # 28-11 (review độc lập, P2): phơi chi phí cổng ra ngoài (trước đây chỉ nằm trong RAM)
+            # để người đọc artifact biết vì sao `post_ms`/`vos_fps` khác phiên không cổng.
+            self._stats.cong_mat_ms = self._cong_mat_ms
             # Cổng đã dò ≥ 1 lần ⇒ biết được model mặt có dùng được hay không (ba trạng thái).
             hieu_luc = getattr(self._cong_mat, "hieu_luc", None)
             if hieu_luc is not None and isinstance(self._stats.cau_hinh, dict):
@@ -1355,6 +1381,12 @@ class LiveTrackingSession:
         `result.mask` thì `track_cos`/`mask_area` **mù đúng lúc model mất vật** (P2 review 21-11).
         """
         if frame_idx is not None and frame_idx == self._danh_tinh_frame_idx:
+            # P3 review độc lập 28-11: bước bị dedupe KHÔNG chạy cổng, nhưng `_cong_mat_ms` vẫn còn
+            # giá trị của bước TRƯỚC ⇒ `_store_vos` trừ nhầm chi phí cổng khỏi một cửa sổ `post_ms`
+            # KHÔNG chứa cổng (hạ `post_ms` của đúng mẫu đó). Đặt `None` = "bước này chưa đo".
+            self._cong_mat_ms = None
+            with self._stats_lock:
+                self._stats.cong_mat_ms = None
             return None
         self._danh_tinh_frame_idx = frame_idx
         # 28-11: cổng MẶT chấm TRƯỚC khi nạp neo. Bám sang mặt mà vẫn học neo thì "neo ngoại hình"

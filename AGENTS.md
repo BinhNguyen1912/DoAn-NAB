@@ -965,11 +965,16 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   (cảnh báo). **`bam_mat_n + nghi_doi_tuong_n + chua_xac_minh_n` KHÔNG cộng được** thành "tỉ lệ ẩn":
   `bam_mat` ép `chua_xac_minh = False`, còn `nghi_doi_tuong` từ 23-11 vẫn VẼ ô nét đứt.
 - **Một khoản chi phí mới phải được TRỪ khỏi đúng pha đã đo nó — nếu không, đại lượng có HAI định
-  nghĩa.** 28-11: cổng MẶT chấm YuNet (~14,5 ms/bước) **bên trong** cửa sổ `post_ms` ở đường CÓ luồng
+  nghĩa.** 28-11: cổng MẶT chấm YuNet (**~5 ms/bước**: `yunet_ms` **10,22** đo trên cây sạch, dò 1
+  trong 2 bước — con số **14,5 ms/bước / 28,9 ms mỗi lần dò** là lần đo trên máy BẬN, **cấm trích như
+  hằng số**) **bên trong** cửa sổ `post_ms` ở đường CÓ luồng
   (`_store_vos`: `bat_dau_post` → `_cap_nhat_danh_tinh` → tính `post_ms`), nhưng đường đơn luồng
   (`_after_vos`) đo `post_ms` **trước** khi gọi cổng ⇒ `mask_age_total_ms`/`p95` của artifact trước/sau
-  28-11 lệch ~14,5 ms/bước mà không ai khai. Nay `_cap_nhat_cong_mat` đo `self._cong_mat_ms` và
-  `_store_vos` trừ ra (`max(0, …)`); test `test_chi_phi_cong_khong_lot_vao_post_ms` (cổng giả sleep
+  28-11 lệch ~5–14,5 ms/bước (tuỳ tải máy) mà không ai khai. Nay `_cap_nhat_cong_mat` đo
+  `self._cong_mat_ms` và `_store_vos` trừ ra (`max(0, …)`); **từ vòng 5 `status.json` có `cong_mat_ms`**
+  (chi phí bước gần nhất, `null` = cổng tắt/chưa chấm) **+ `cong_mat_tat_do_o_chon`** (cổng bị tắt vì ô
+  CHỌN phủ mặt — khác "cổng bật, chưa gặp mặt" ở chỗ `bam_mat_n = 0` giống nhau); test
+  `test_chi_phi_cong_khong_lot_vao_post_ms` (cổng giả sleep
   25 ms ⇒ `post_ms` < 15 ms) — **đã kiểm là ĐỎ khi bỏ phép trừ**. Cùng lý do `dump_ms` đã bị trừ từ
   ticket #26: `cycle_ms`/`queue_ms` vẫn chứa dump của lần trước, đừng nói chúng "đã sạch".
   Kèm: cổng **không được đếm bước khi mask rỗng** (`CongMat.bo_qua()` xoá `_dem` nhưng giữ

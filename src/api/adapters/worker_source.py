@@ -206,6 +206,11 @@ class WorkerFrameSource(FrameSource):
             # có cổng nên cũng không ẩn gì.
             bam_mat=bool(status.get("bam_mat")),
             bam_mat_n=int(status.get("bam_mat_n") or 0),
+            # 28-11 (review độc lập, P2): khoá VẮNG MẶT ⇒ `False`/`None` (worker bản cũ, hoặc cổng
+            # tắt) — KHÔNG được quy thành "đo được 0" (bẫy 0/None ≠ đã đo).
+            cong_mat_tat_do_o_chon=bool(status.get("cong_mat_tat_do_o_chon")),
+            cong_mat_ms=(None if status.get("cong_mat_ms") is None
+                         else float(status.get("cong_mat_ms"))),
         )
 
     # ------------------------------------------------------------------ HealthReportingSource

@@ -178,6 +178,10 @@ def build_router(service: JobService, live, sources=None) -> APIRouter:
             # định và web không bao giờ thấy cổng đã ẩn mask, dù `status.json` có.
             bam_mat=status.bam_mat,
             bam_mat_n=status.bam_mat_n,
+            # 28-11 (review độc lập, P2): cùng lý do như hai cờ trên — thiếu map ở ĐÂY thì pydantic
+            # trả mặc định và web/HTTP không bao giờ thấy "cổng bị tắt do ô chọn phủ mặt".
+            cong_mat_tat_do_o_chon=status.cong_mat_tat_do_o_chon,
+            cong_mat_ms=status.cong_mat_ms,
             message=status.message,
         )
 

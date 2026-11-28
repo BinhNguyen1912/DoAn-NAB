@@ -166,6 +166,12 @@ class LiveStatus:
     # trong khi màn hình trống — đúng kiểu im lặng đã bị bắt ngày 24-11 (`chua_xac_minh`).
     bam_mat: bool = False
     bam_mat_n: int = 0
+    # 28-11 (review độc lập, P2): `True` = cổng MẶT đã bị TẮT vì ô CHỌN phủ một khuôn mặt (người
+    # dùng cố ý bám mặt) ⇒ `bam_mat_n = 0` KHÔNG có nghĩa "chưa gặp mặt". `cong_mat_ms` = chi phí
+    # cổng của bước VOS gần nhất (`None` = cổng tắt/chưa chấm) — cần để so `post_ms`/`vos_fps`
+    # giữa phiên CÓ và KHÔNG có cổng.
+    cong_mat_tat_do_o_chon: bool = False
+    cong_mat_ms: float | None = None
     message: str = ""
 
 
@@ -213,6 +219,9 @@ class LiveTelemetry:
     # cổng MẶT) ⇒ `False`/`0` là đúng sự thật, không phải "chưa đo".
     bam_mat: bool = False
     bam_mat_n: int = 0
+    # 28-11 (review độc lập, P2) — xem `LiveStatus.cong_mat_tat_do_o_chon`/`cong_mat_ms`.
+    cong_mat_tat_do_o_chon: bool = False
+    cong_mat_ms: float | None = None
 
 
 @dataclass(frozen=True)
