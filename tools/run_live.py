@@ -926,6 +926,25 @@ def _guess_bbox_file(args):
             args.bbox_file = neighbor
 
 
+def _co_cho_run_interactive(args):
+    """Bốn cờ CỔNG NGHI mà `run_interactive` nhận — tách ra để TEST canh được dòng forward (#58).
+
+    Vì sao phải tách thay vì test thẳng `_run_display`: nhánh đó mở cửa sổ OpenCV
+    (`namedWindow`/`setMouseCallback`) và dựng visualizer/metrics/Re-ID **trước** khi gọi runner ⇒ test
+    chạy headless sẽ treo hoặc chết, và test như thế rồi cũng sẽ bị xoá. Hàm này THUẦN (chỉ đọc
+    `args`), nên test khẳng định đúng điều cần canh: `--round-trip-steps 0` xuống runner là **0**, và
+    đường không dựng cổng (headless) thì **None** — không phải 2.
+    """
+    return {
+        "settle_steps": _settle_steps(args),
+        "lost_reset_streak": _lost_reset_streak(args),
+        "max_jump_ratio": args.max_jump_ratio,
+        # 28-11 (review độc lập, P2): trước đây KHÔNG forward ⇒ `--round-trip-steps 0` bị nuốt im
+        # lặng trên đường `--display` (không `--smooth`) trong khi `run_info` ghi 0.
+        "round_trip_steps": _round_trip_steps(args),
+    }
+
+
 def _run_display(engine, args):
     """Chế độ --display: cửa sổ OpenCV, kéo chuột chọn đối tượng + phím r chọn lại (ticket 05)."""
     selector = PromptSelector(frame_shape=(480, 640, 3))  # shape thật được bind lại khi chạy
@@ -1031,12 +1050,10 @@ def _run_display(engine, args):
                 metrics=metrics,
                 reanchor_every=args.reanchor_every,
                 reid_session=reid_session,
-                settle_steps=_settle_steps(args),
-                lost_reset_streak=_lost_reset_streak(args),
-                max_jump_ratio=args.max_jump_ratio,
-                # 28-11 (review độc lập, P2): trước đây KHÔNG forward ⇒ `--round-trip-steps 0` bị nuốt
-                # im lặng trên đường `--display` (không `--smooth`) trong khi `run_info` ghi 0.
-                round_trip_steps=_round_trip_steps(args),
+                # ticket #58: phần "args → kwargs" nằm trong hàm THUẦN `_co_cho_run_interactive` để
+                # test canh được (gỡ một dòng ở đó là test đỏ), thay vì phải gọi `_run_display` —
+                # hàm mở cửa sổ OpenCV nên không test headless được.
+                **_co_cho_run_interactive(args),
             )
     except KeyboardInterrupt:
         interrupted = True

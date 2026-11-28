@@ -130,7 +130,10 @@ class TestCoCongNghiDuocTruyenTuRunLive:
         monkeypatch.setattr(run_live, "_load_bbox", lambda args, first_frame=None: None)
 
         args = run_live.build_parser().parse_args(
-            ["--source", "x", "--settle-steps", "3", "--max-jump-ratio", "0.4"])
+            ["--source", "x", "--settle-steps", "3", "--max-jump-ratio", "0.4",
+             # ticket #58: `round_trip_steps` cũng phải xuống CẢ HAI runner. Trước đây nhánh
+             # `--display` (không `--smooth`) nuốt cờ này im lặng trong khi `run_info` ghi 0.
+             "--round-trip-steps", "0"])
         args.smooth = smooth
         args.metrics_csv = args.metrics_summary = None
         args._metrics = None
@@ -138,6 +141,52 @@ class TestCoCongNghiDuocTruyenTuRunLive:
 
         assert nhan.get("settle_steps") == 3
         assert nhan.get("max_jump_ratio") == 0.4
+        assert nhan.get("round_trip_steps") == 0, (
+            "gỡ `round_trip_steps` khỏi `_co_cho_run_interactive` (hoặc khỏi lời gọi runner) thì "
+            "kwargs không còn khoá này ⇒ `--round-trip-steps 0` bị nuốt mà test khác vẫn xanh")
+
+
+class TestForwardCoCongNghiChoRunInteractive:
+    """Ticket #58 — hàm THUẦN `_co_cho_run_interactive` là chỗ canh dòng forward.
+
+    Vì sao cần cả lớp này lẫn `TestCoCongNghiDuocTruyenTuRunLive`: lớp kia chứng minh **đường dây**
+    (gọi thật `_run_display` với cv2 stub, nên nó bắt được cả việc xoá `**_co_cho_run_interactive`),
+    còn lớp này chốt **giá trị** ở cả 3 trạng thái mà không phải stub OpenCV — nhanh và đọc được ý.
+    """
+
+    def _args(self, *extra):
+        from tools.run_live import build_parser
+
+        return build_parser().parse_args(["--source", "0", *extra])
+
+    def test_mac_dinh_la_2(self):
+        from tools.run_live import _co_cho_run_interactive
+
+        assert _co_cho_run_interactive(self._args())["round_trip_steps"] == 2
+
+    def test_so_0_khong_bi_nuot(self):
+        from tools.run_live import _co_cho_run_interactive
+
+        assert _co_cho_run_interactive(self._args("--round-trip-steps", "0"))[
+            "round_trip_steps"] == 0
+
+    def test_headless_tra_none_chu_khong_tra_2(self):
+        """Đường KHÔNG dựng `IdentityWatch` ⇒ `None` (chưa có cổng), không phải "mặc định 2"."""
+        from tools.run_live import _co_cho_run_interactive
+
+        a = self._args()
+        a._co_cong_nghi = False
+        assert _co_cho_run_interactive(a)["round_trip_steps"] is None
+
+    def test_ba_co_con_lai_van_di_cung(self):
+        """Đừng để việc tách hàm làm rơi cờ khác (đây là lý do test gọi cả 4 khoá)."""
+        from tools.run_live import _co_cho_run_interactive
+
+        kw = _co_cho_run_interactive(self._args("--settle-steps", "5",
+                                                "--lost-reset-streak", "0",
+                                                "--max-jump-ratio", "0.3"))
+        assert kw == {"settle_steps": 5, "lost_reset_streak": 0, "max_jump_ratio": 0.3,
+                      "round_trip_steps": 2}
 
 
 class TestCoModelOverride:
