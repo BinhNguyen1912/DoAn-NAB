@@ -50,7 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Dùng lại helper của script đo triệu chứng (một nguồn cho 3 phép tính: dựng ô từ tâm, tỉ lệ phủ, provenance).
 from do_bam_sang_mat import (  # noqa: E402
-    MAT_MODEL_MAC_DINH, _loadavg_1m, _o_tu_tam, _provenance, _so, _ti_le_phu, _ti_le_bu,
+    MAT_MODEL_MAC_DINH, _git, _loadavg_1m, _o_tu_tam, _so, _ti_le_phu, _ti_le_bu,
     _thoi_diem_buoc,
 )
 
@@ -213,7 +213,12 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
     nguyen_lieu = [b for b in co_mask if b["mat_phu_csv"] is not None]
     tong["nguyen_lieu_co"] = len(nguyen_lieu)
     tong["nguyen_lieu_tong"] = len(co_mask)
-    rev, dirty_all, dirty_code = _provenance()
+    # `.scratch/` là VÙNG NHÁP do AGENTS §8 quy định (ticket/plan/log tạm) — không phải source. Tính nó
+    # vào `git_dirty_code` là báo bẩn GIẢ: đo trên cây sạch vẫn ra `dirty_code=True` (đã gặp 29-11, 2
+    # lần) ⇒ artifact không bao giờ tái lập được. Bỏ qua `.scratch` và **khai rõ** đã bỏ qua cái gì.
+    rev = _git("rev-parse", "--short", "HEAD")
+    dirty_all = bool(_git("status", "--porcelain") or "")
+    dirty_code = bool(_git("status", "--porcelain", "--", ".", ":!data", ":!.scratch") or "")
     payload = {
         "schema": 1,
         "cau_hoi": "cổng MẶT ẩn ĐÚNG chỗ (ô bám phủ mặt) hay ẩn OAN, và ẩn được bao nhiêu mask",
@@ -234,6 +239,7 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
         "git_rev": rev,
         "git_dirty": dirty_all,
         "git_dirty_code": dirty_code,
+        "git_dirty_bo_qua": [".scratch"],
         "lenh": " ".join(["python"] + sys.argv),
         "do_luc": datetime.now().isoformat(timespec="seconds"),
         "loadavg_1m": _loadavg_1m(),
