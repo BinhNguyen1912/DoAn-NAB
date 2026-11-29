@@ -127,3 +127,24 @@ dùng `phan_bi_phu`, in **đường cong ngưỡng**, commit **bảng nhãn từ
 5. **Không chấm lại được 27 phiên cũ trên "frame nguồn"**: `--record` chỉ ghi bản **đã overlay**
    (`tools/run_live.py:18`) ⇒ mọi số lịch sử mãi là **cận dưới** trên frame bị mask che; đường
    "frame nguồn" chỉ đúng cho phiên **tương lai** (từ 29-11, cột `mat_*`).
+
+### Nghiệm thu A1 đo trên CÂY SẠCH (artifact trích được)
+
+`data/cong_mat_hieu_qua_2026-11-29_metrics.json` — `git_rev b4d57a2`, `git_dirty_code false`
+(`git_dirty_bo_qua: [".scratch"]`), `git_dirty true` vì chính artifact chưa commit, `clip binh1.mp4`,
+`o_chon_xywh 300,275,150,410`, `frames 120`, `image_size 192`, `cong_mat true`, `mat_score 0,6`.
+
+| đọc được | số |
+|---|---|
+| bước có mask **và** có `mat_phu` trong CSV | **108/108** ⇒ ghi nguyên liệu chạy thật, không phải suy diễn |
+| bước có ô bám | 108 (lần chạy trước: 113 — SAM 2 không tất định) |
+| bước có khuôn mặt (YuNet ≥ 0,6) | 119/120 |
+| bước **ô bám phủ > nửa một mặt** | **0** ⇒ `recall = None` (**CHƯA ĐO ĐƯỢC**, không phải 0) |
+| cổng bật / ẩn oan / bỏ sót | 0 / 0 / 0 |
+
+**Điều được phép nói:** (a) ghi nguyên liệu cổng MẶT ra CSV đã chạy thật trên cây sạch; (b) trên clip
+`binh1` với ô chai, cổng **không bắn** và **không ẩn oan** bước nào — nhưng đó là "không có gì để bắt",
+**không** phải "cổng chính xác". **Cấm** trích 0 bước phủ mặt thành "cổng bắt đúng 100 %".
+
+**Còn thiếu để chốt "cổng có ích":** một clip/phiên mà ô bám **thật sự trượt sang mặt** (ghi bằng
+nguyên liệu CSV mới), rồi so `bam_mat` với `mat_tam ∧ mat_phu ≥ 0,5 ∧ mat_chua ≥ 0,6`.
