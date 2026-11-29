@@ -90,3 +90,37 @@ class TestGhiChu:
         assert _ghi_chu(True, False, 0.0, False) is False
         assert _ghi_chu(True, False, 500.0, True) is False
         assert _ghi_chu(False, False, 500.0, False) is False
+
+class TestCoCongHieuLuc:
+    """Cổng tự tắt ở `chon()` khi Ô CHỌN đã phủ mặt ⇒ không được đếm thành "bỏ sót".
+
+    Đo 29-11: `binh2` (ô chai `330,330,150,360` cầm trước ngực, mặt nằm trọn trong ô) bị script báo
+    "bỏ sót = 44", "recall = 0.0" — trong khi cổng đã bị `chon()` TẮT từ frame 2. Quy lỗi cho cổng
+    đúng là lớp bug "cổng tự tắt thì phải tự khai" (28-11).
+    """
+
+    @staticmethod
+    def _cong(o_mat):
+        import numpy as np
+
+        from src.face_guard import CongMat
+
+        class _BoCoDinh:
+            def __init__(self, o):
+                self.o = o
+
+            def detect(self, _frame):
+                return list(self.o)
+
+        return CongMat(bo_do=_BoCoDinh([o_mat])), np.zeros((480, 640, 3), np.uint8)
+
+    def test_chon_o_phu_mat_thi_tu_tat(self):
+        cong, frame = self._cong((200, 100, 100, 120))
+        assert cong.cho_phep_bam_mat is False, "mặc định: cổng BẬT (chưa chọn ô)"
+        assert cong.chon(frame, (200, 100, 300, 220)) is True
+        assert cong.cho_phep_bam_mat is True, "ô chọn phủ mặt ⇒ người dùng cố ý ⇒ cổng TẮT"
+
+    def test_chon_o_tren_vat_thi_van_bat(self):
+        cong, frame = self._cong((200, 100, 100, 120))
+        assert cong.chon(frame, (40, 300, 140, 460)) is False, "ô chọn trên vật ⇒ không tắt cổng"
+        assert cong.cho_phep_bam_mat is False, "cổng vẫn BẬT ⇒ script KHÔNG được báo 'tắt do ô chọn'"

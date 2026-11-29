@@ -205,3 +205,21 @@ FAIL để clone sạch không "xanh với cổng CÂM".
 
 **Còn thiếu để chốt "cổng có ích":** một clip/phiên mà ô bám **thật sự trượt sang mặt** (ghi bằng
 nguyên liệu CSV mới), rồi so `bam_mat` với `mat_tam ∧ mat_phu ≥ 0,5 ∧ mat_chua ≥ 0,6`.
+
+### Bổ sung (tiếp): script đo **tự khai "cổng tắt do ô chọn"** + một mâu thuẫn mới phải soi
+
+- `CongMat.cho_phep_bam_mat` có nghĩa **ngược** với giả định ban đầu: `True` = người dùng **cố ý** chọn
+  ô phủ mặt ở `chon()` ⇒ cổng TẮT cả phiên. Script đo nay đọc đúng cờ này và khai `cong_tat_do_o_chon`
+  thay vì đếm thành "bỏ sót" (lớp bug 28-11: "cổng tự tắt thì phải tự khai"). Khoá bằng
+  `tests/test_hieu_qua_cong_mat.py::TestCoCongHieuLuc` (2 test).
+- **MÂU THUẪN CHƯA GIẢI (không được trích số cổng cho tới khi xong):** cùng clip `binh2.mp4`, cùng ô
+  `330,330,150,360`: lần chạy **360 frame** cho `bam_mat_n = 0` (cổng không bật lần nào); lần chạy
+  **60 frame** cho `bat = 6`, `dien_tich_mask_bi_an = 357 879 px`, trong khi thước đo độc lập của tôi
+  (YuNet trên chính frame nguồn) ra **0 bước** ô phủ >½ mặt. Hai lần chạy khác nhau vì **SAM 2 không
+  tất định** (ô khác ⇒ cổng chấm khác), nhưng 0 → 6 là chênh lớn; hai nghi phạm:
+  (a) `CongMat(moi_buoc=2)` nên `bam_mat` "cũ" 1 bước ⇒ lệch pha với ảnh tôi chấm;
+  (b) cổng chấm theo `phu/chua` **tại thời điểm bước**, còn tôi chấm lại theo `frame_idx` của record.
+  Cách chốt (chưa làm): so **trong cùng một lần chạy** — đọc `mat_phu/mat_chua/mat_tam` (cột mới 29-11)
+  cạnh `bam_mat` của chính record đó, không qua video. Đây đúng là việc mà A1 mở khoá.
+- Cổng kiểm: `ruff` sạch; `pytest tests/test_hieu_qua_cong_mat.py tests/test_live_cong_mat.py
+  tests/test_do_cong_mat.py` = **57 pass**.

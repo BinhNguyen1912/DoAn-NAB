@@ -151,7 +151,7 @@ def _chay(clip, bbox, frames, image_size, cong_mat, min_score):
         visualizer=Visualizer(show_trajectory=False), metrics=metrics, cong_mat=cong,
         box_smooth_tau_ms=None,
     )
-    return summary, metrics, (f0.shape[0], f0.shape[1])
+    return summary, metrics, (f0.shape[0], f0.shape[1]), cong
 
 
 def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_score):
@@ -161,7 +161,12 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
     from src.face_guard import BoDoMat
 
     t0 = time.perf_counter()
-    summary, metrics, shape = _chay(clip, bbox, frames, image_size, cong_mat, min_score)
+    summary, metrics, shape, cong = _chay(clip, bbox, frames, image_size, cong_mat, min_score)
+    # `cho_phep_bam_mat = True` nghĩa là người dùng CỐ Ý chọn ô phủ mặt ở `chon()` (28-11) ⇒ cổng
+    # TẮT cho cả phiên. Khi đó KHÔNG có phán quyết nào để chấm ⇒ `recall` phải là None ("cổng
+    # tắt"), KHÔNG được đếm thành "bỏ sót": `binh2` từng báo bỏ sót 44/360 trong khi cổng đã tắt
+    # từ frame 2 (ô chai cầm trước ngực chứa trọn khuôn mặt ⇒ `chua = 1,0`).
+    tat_do_o_chon = bool(cong is not None and cong.cho_phep_bam_mat)
 
     cap = cv2.VideoCapture(str(clip))
     n_video = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -206,7 +211,8 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
         })
     cap.release()
 
-    tong = _tong_hop(buoc, nguong_phu, co_cong=bool(cong_mat))
+    tong = _tong_hop(buoc, nguong_phu, co_cong=bool(cong_mat) and not tat_do_o_chon)
+    tong["cong_tat_do_o_chon"] = tat_do_o_chon
     # Nghiệm thu của việc ghi nguyên liệu ra CSV (29-11): phải có `mat_phu` ở gần như MỌI bước có mask
     # — thiếu thì mọi kết luận về cổng vẫn phải dò lại mặt trên video (đại lượng sai dần theo ngày).
     co_mask = [b for b in buoc if b["mask_area"]]
@@ -296,7 +302,12 @@ def main(argv=None):
                         args.nguong_phu, args.mat_model, args.mat_score)
     print(bang)
     t = payload["tong"]
-    if not payload["cong_mat"]:
+    if t["cong_tat_do_o_chon"]:
+        print("[CANH BAO] cổng TẮT DO Ô CHỌN đã phủ mặt (`chon()` -> cho_phep_bam_mat=False) ⇒ "
+              "không có phán quyết nào để chấm: recall/chính xác = None là ĐÚNG, KHÔNG phải "
+              "cổng bỏ sót. Chọn ô KHÔNG phủ mặt rồi chạy lại mới đo được.",
+              file=sys.stderr)
+    elif not payload["cong_mat"]:
         print("[CANH BAO] phiên ĐỐI CHỨNG (không cổng) ⇒ `recall`/`chính xác` = None là ĐÚNG: "
               "không có phán quyết nào để chấm", file=sys.stderr)
     elif t["buoc_phu_mat_do_duoc"] == 0:
