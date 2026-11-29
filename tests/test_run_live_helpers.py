@@ -485,3 +485,36 @@ class TestCanhBaoCoBiNuot:
         out = capsys.readouterr().out
         assert "CẢNH BÁO" in out
         assert "--settle-steps 0" in out
+
+
+class TestGitDirtyBoQuaScratch:
+    """.scratch/ là vùng nháp (AGENTS §8) ⇒ KHÔNG được làm `git_dirty_code` bẩn.
+
+    Đo 29-11 trên clip chai tím: cả 6 lần chạy ra `git_dirty_code: true` chỉ vì `.scratch/` có script
+    nháp, trong khi cây mã y hệt `c4a5063` ⇒ số đo bị đọc là "không tái lập được" một cách vô nghĩa.
+    Cùng lỗi đã sửa ở `scripts/` (`b4d57a2`), `tools/run_live.py` còn sót.
+    """
+
+    @staticmethod
+    def _status(monkeypatch, lines):
+        import subprocess
+
+        from tools import run_live
+
+        class X:
+            stdout = "\n".join(lines)
+
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: X())
+        return run_live._git_dirty()
+
+    def test_scratch_khong_lam_ban_code(self, monkeypatch):
+        assert self._status(monkeypatch, ["?? .scratch/cham_chai.py"]) == (True, False)
+
+    def test_data_khong_lam_ban_code(self, monkeypatch):
+        assert self._status(monkeypatch, ["?? data/x_metrics.csv"]) == (True, False)
+
+    def test_sua_file_that_thi_van_ban(self, monkeypatch):
+        assert self._status(monkeypatch, [" M src/reid.py"]) == (True, True)
+
+    def test_cay_sach(self, monkeypatch):
+        assert self._status(monkeypatch, []) == (False, False)

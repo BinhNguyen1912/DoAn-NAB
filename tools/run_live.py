@@ -248,7 +248,7 @@ def _git_dirty() -> tuple:
     AGENTS §6: artifact phải có `git_dirty` — số đo trên cây bẩn KHÔNG tái lập được (review vòng 3
     bắt đúng ca `veto_demo_21-11`: `git_rev ee3058a` mà CSV đã có cột của commit sau).
 
-    `git_dirty_code` = bẩn **bỏ qua `data/`** — vì chính file artifact đang ghi nằm trong `data/` nên
+    `git_dirty_code` = bẩn **bỏ qua `data/` và `.scratch/`** — artifact đang ghi nằm trong `data/` nên
     `git_dirty` luôn `true` một cách vô nghĩa (đo lại lần hai là file artifact bị sửa). Tái lập được
     ⇔ `git_dirty_code == false` (cùng quy ước `scripts/measure_watchdog.py`, review 08-11).
     Không ném: provenance không được làm chết phiên đo.
@@ -263,7 +263,11 @@ def _git_dirty() -> tuple:
     except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
         return None, None
     lines = [ln for ln in out.splitlines() if ln.strip()]
-    code = [ln for ln in lines if not ln[3:].strip().startswith("data/")]
+    # `.scratch/` là VÙNG NHÁP (AGENTS §8: ticket/plan/log tạm) — tính nó là "code bẩn" thì mọi
+    # phiên đo đều `git_dirty_code=True` và artifact không bao giờ tái lập được. Đúng lỗi đã sửa
+    # ở `scripts/` ngày 29-11 (`b4d57a2`); `run_live` còn sót tới 29-11 đêm.
+    bo_qua = ("data/", ".scratch/")
+    code = [ln for ln in lines if not ln[3:].strip().startswith(bo_qua)]
     return bool(lines), bool(code)
 
 
