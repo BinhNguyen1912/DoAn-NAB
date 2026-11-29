@@ -282,3 +282,61 @@ bước) → `561–574` chai, không mask → `590–687` vắng, phần lớn 
    xem cái nào hạ được 26 bước phủ mặt **mà không** đánh mất `488–560`.
 3. Đoạn `488–560` (chai có mặt, mask sai 73 bước) là ca mới, **chưa có trong bộ đóng băng 10 phiên** ⇒ thêm
    vào bộ luật cổng khi chốt.
+
+---
+
+## Bổ sung 29-11 (khuya): A/B trên CÙNG clip — **re-ID thắng ở cả 3 thước đo**
+
+### Input / lệnh
+- Clip: `data/tmp_testbinh/chai_vaolai.mp4` (frame 200..1399 của `data/test-binh.mp4`), ô chọn
+  `474,258,113,242` (nhãn tím của chai), `--image-size 192`, headless.
+- Hai cấu hình, mỗi cấu hình **3 lần × 320 bước** + 1 lần **700 bước**:
+  - `khong-reid`: `--no-reid`
+  - `reid-object`: `--reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40`
+
+### Kết quả (`data/clip_test_binh_chai_tim_2026-11-29_metrics.json` — 8 dòng, mỗi dòng có `lenh`/`git_rev`/`do_luc`)
+
+| lần chạy | bước | có mask | mask trên chai | ô phủ mặt ≥0,5 | max |
+|---|---|---|---|---|---|
+| `base_final` (e445c3a, `git_dirty_code=false`) | 320 | 236 | **134 (56,8 %)** | **24/215** | 0,99 |
+| `base_lan2` | 320 | 236 | 134 (56,8 %) | 24/215 | 0,99 |
+| `base_lan3` | 320 | 236 | 134 (56,8 %) | 24/215 | 0,99 |
+| `baseline` | 700 | 451 | 229 (50,8 %) | 26/430 | 0,99 |
+| `reid_final` (e445c3a, `git_dirty_code=false`) | 320 | 141 | **132 (93,6 %)** | **0/120** | 0,21 |
+| `reid_lan2`, `reid_lan3` | 320 | 141 | 132 (93,6 %) | 0/120 | 0,21 |
+| `reid_obj` | 700 | 329 | 311 (94,5 %) | 0/308 | 0,21 |
+
+Ba lần mỗi cấu hình **trùng khít tới từng số** ⇒ chênh lệch **không** phải nhiễu "SAM 2 không tất định",
+mà là khác cơ chế.
+
+### Diễn biến (lấy từ khoá `doan` của artifact)
+- Chai rời khung ~**115–291**:
+  - **không-reid**: **vẫn vẽ mask** suốt (140–182, 189–200, 225–232, …) và **24 bước ô phủ mặt ≥ 0,5** nằm
+    gọn trong đoạn này — đúng triệu chứng người dùng báo.
+  - **reid-object**: **không vẽ gì** (115–291 `vang,khong_mask`) — đi tìm lại, không bịa mask.
+- Chai về ở **292**: reid-object bắt lại ở **294** (2 bước; 292–293 chưa có mask).
+- Đoạn **488–560** (chai trong khung, mask SAI): không-reid sai **73 bước**; reid-object đúng
+  (489–582 `chai+mask`).
+
+### Vấn đề & cách xử lý
+- **`--cong-mat` KHÔNG đo được trên CLI**: `run_live.py:992-1030` chỉ dựng `CongMat` khi `--smooth`, mà
+  `--smooth` **vô hiệu nếu thiếu `--display`** (dòng 736) ⇒ lần chạy `--smooth --cong-mat` rơi về headless,
+  `run_info` ghi `cong_mat: null`, 4 cột `bam_mat/mat_phu/mat_chua/mat_tam` rỗng **700/700**. Ghi nhận là
+  **chưa đo**, **không** phải "cổng bắt 0 lần" (bẫy "0/None ≠ đã đo").
+- **`git_dirty_code = true` ở cả 6 lần chạy đầu chỉ vì `.scratch/` chưa track**: `tools/run_live.py:_git_dirty`
+  chỉ loại `data/`, trong khi `scripts/` đã loại `.scratch` từ `b4d57a2`. Nay sửa (`e445c3a`) + test
+  `TestGitDirtyBoQuaScratch` (4 ca: scratch / data / sửa file thật / cây sạch). Đo lại trên cây sạch ra
+  `git_dirty_code: false`, số **trùng khít**. Trước khi sửa: `./run lint` xanh, `./run test` **2468 passed**.
+
+### Cảnh báo khi trích số
+- Đây **KHÔNG phải mIoU mask vs GT** (clip không có GT mask): chỉ là "ô bao có nằm trên chai không".
+- `phu_mat` ở mục này lấy mẫu số = diện tích **ô**; cột `mat_phu` của cổng lấy `phu` = giao/ô còn `chua` =
+  giao/**mặt** ⇒ không so trực tiếp hai cột.
+- HSV chỉ thấy chai khi **nhãn tím hướng về camera** ⇒ "chai trong khung" là **cận dưới**.
+- Kết quả **không** mâu thuẫn kết luận 23-11 trên `binh1` (re-ID nhận lại **sai**): clip đó vật **không** rời
+  khung. Đây là clip **rời-khung-rồi-vào-lại** đầu tiên của repo — đúng điều kiện AGENTS §6 nêu là còn thiếu.
+
+### Next steps
+1. Đo `--cong-mat` đúng đường (`--display --smooth`, hoặc mở đường headless có cổng) — hiện **0 số**.
+2. Chấm **mIoU mask vs GT** trên clip này (tô GT ~12 frame, có cả frame chai vắng) để thay proxy "ô trên chai".
+3. Thử `--lost-reset-streak` + `--settle-steps` trên cùng clip: xem cổng nghi có cắt mất ca bắt lại ở bước 294.
