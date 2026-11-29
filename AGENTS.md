@@ -465,6 +465,27 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   chính bộ đếm này: "17 bước: **0 lần**" trên `1128-074451` (`identity_guard.py:218-224`) ⇒ thêm điều kiện
   chỉ làm bộ đếm không bao giờ đạt ngưỡng, người dùng vẫn phải bấm `c`.
 
+- **Clip "vật rời khung rồi vào lại" ĐẦU TIÊN của repo — và trên đó re-ID THẮNG (93,6 % vs 56,8 %).**
+  Đo 29-11 trên `data/test-binh.mp4` (cắt thành `data/tmp_testbinh/chai_vaolai.mp4`, frame 200…1399),
+  vật = **chai nhãn tím**, ô `474,258,113,242`, @192, headless, mỗi cấu hình **3 lần** cho số trùng khít
+  tới từng số (artifact `data/clip_test_binh_chai_tim_2026-11-29_metrics.json`, **10 dòng**, mỗi dòng có
+  `lenh`/`git_rev`/`do_luc`; các dòng 320 bước đo trên cây sạch `e445c3a`, `git_dirty_code=false`).
+  Ô phủ **mặt** ≥ 0,5: không re-ID **24/215** bước (max 0,99) → `--reid-cue object` **0/120** (max 0,21);
+  mask nằm **trên chai** 56,8 % → **93,6 %**. Diễn biến: chai vắng **115–291** — không re-ID **vẫn vẽ
+  mask** (rơi lên mặt), re-ID **không vẽ gì** rồi bắt lại ở bước **294** (chai về 292 ⇒ trễ 2 bước).
+  Bộ cờ **đang ship** làm triệu chứng **nặng hơn**: `--mask-threshold -1.0` ⇒ **33/215** bước phủ mặt
+  (mask nở ⇒ ô to). ⇒ Kịch bản "vật rời khung rồi vào lại" **phải** dùng `--reid`; nhưng **đừng** đổi
+  mặc định của `./run demoip` vì bảng 2×2 ngày 23-11 trên `binh1`/`be2` (**có GT**) vẫn cho re-ID thua
+  (0,4236 vs 0,7794) — chọn cờ theo **kịch bản demo**, không theo một clip.
+  **Chưa có mIoU** (clip này không có GT mask): đại lượng ở trên là "ô bao có nằm trên chai" (blob HSV
+  nhãn tím, chỉ thấy chai khi nhãn hướng về camera ⇒ **cận dưới**) ⇒ **cấm** đọc thành "chính xác
+  93,6 %". `--cong-mat` **chưa đo được trên headless**: `run_live.py:736` làm `--smooth` vô hiệu khi
+  thiếu `--display` ⇒ cổng không được dựng, `cong_mat: null`, 4 cột `bam_mat/mat_*` **rỗng 700/700**
+  ("cổng bắt 0 lần" ở đây là **chưa đo**); trong `./run demoip` (`--display --smooth`) cổng **có** bật.
+  Muốn chấm đúng thì tô GT mask ~8–12 frame (có chai, chai vắng, và 292–293) rồi `./run miou score`.
+
+---
+
 ## 7. Các repo/model tham khảo
 
 - SAM 2: https://github.com/facebookresearch/sam2
