@@ -340,3 +340,24 @@ mà là khác cơ chế.
 1. Đo `--cong-mat` đúng đường (`--display --smooth`, hoặc mở đường headless có cổng) — hiện **0 số**.
 2. Chấm **mIoU mask vs GT** trên clip này (tô GT ~12 frame, có cả frame chai vắng) để thay proxy "ô trên chai".
 3. Thử `--lost-reset-streak` + `--settle-steps` trên cùng clip: xem cổng nghi có cắt mất ca bắt lại ở bước 294.
+
+## Bổ sung 29-11 (đêm) — chạy ĐÚNG bộ cờ `./run demoip`
+
+`./run demoip` = `--display --smooth --no-reid --mask-threshold -1.0 --box-smooth-tau-ms 125 --tu-do 17 --cong-mat --image-size 192 --trajectory-seconds 5` (`run:351-357`). Bỏ `--display --smooth --cong-mat` (cần cửa sổ — xem mục trên), phần còn lại chạy headless 320 bước, cùng clip + cùng ô chọn:
+
+| cấu hình | có mask | trên chai | bước ô phủ mặt ≥0,5 | max |
+|---|---|---|---|---|
+| `demoip` (không re-ID) | 236 | 134/236 = 56,8 % | **33/215** | 0,92 |
+| `demoip` + `--reid` | 141 | 132/141 = 93,6 % | **0/120** | 0,21 |
+
+**`--mask-threshold -1.0` làm triệu chứng NẶNG HƠN** (24 → **33** bước phủ mặt): mask nở ra ⇒ ô bao to ra ⇒ phủ mặt nhiều hơn. Bộ cờ đang ship *một mình* không chữa được ca này.
+
+33 bước đó là `140,145,152–165,167,168,170–172,178–182,184,186,189,227,228,232,268` — **toàn bộ nằm trong 140–291**, đúng đoạn chai đã rời khung.
+
+## Kết luận cho buổi demo
+
+Với kịch bản "vật rời khung rồi vào lại", `./run demoip` cần thêm **`--reid`** (cờ người dùng đứng sau nên đè được mặc định `--no-reid`): cùng clip, mask-trên-chai 56,8 % → **93,6 %**, ô phủ mặt 33 → **0**.
+
+Đổi mặc định thì không được ẩu: bảng 2×2 ngày 23-11 trên `binh1`/`be2` (**có GT**) cho re-ID thua (0,4236 vs 0,7794). Hai bộ clip khác nhau cho kết luận khác nhau ⇒ chọn theo **kịch bản demo**, không theo một clip. Đề xuất: thêm biến thể `./run demoip --reid` có ghi chú "dùng khi demo cảnh vật rời/vào khung".
+
+Caveat giữ nguyên: đại lượng là "ô bao có nằm trên chai" (HSV nhãn tím), **không** phải mIoU mask vs GT; và 2 cấu hình có bật/tắt re-ID nên `tren_chai` không so được với bảng 700 bước ở trên theo nghĩa "cùng số bước có mask".
