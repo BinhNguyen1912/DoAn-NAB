@@ -223,3 +223,62 @@ nguyên liệu CSV mới), rồi so `bam_mat` với `mat_tam ∧ mat_phu ≥ 0,5
   cạnh `bam_mat` của chính record đó, không qua video. Đây đúng là việc mà A1 mở khoá.
 - Cổng kiểm: `ruff` sạch; `pytest tests/test_hieu_qua_cong_mat.py tests/test_live_cong_mat.py
   tests/test_do_cong_mat.py` = **57 pass**.
+
+---
+
+## Bổ sung 29-11: đo trên clip THẬT của người dùng — `data/test-binh.mp4`, vật = **chai tím**
+
+### 1. Input
+- `data/test-binh.mp4`: **1517 frame · 29,96 fps · 720×1280 · 50,6 s** (người dùng bỏ vào `data/`; không có
+  file link rời — "link file" chính là đường dẫn clip).
+- Vật cần bám: **chai xịt nhãn TÍM**. Cắt clip con `data/tmp_testbinh/chai_vaolai.mp4` = frame **200..1399**
+  (40,1 s) để frame đầu **có chai**; ô chọn `474,258,113,242` = blob tím của nhãn, **kiểm bằng ảnh**
+  `data/tmp_testbinh/chai_frame0.jpg` (ô bám đúng thân chai, không ôm tay).
+
+### 2. Xử lý
+```
+.venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 \
+  --bbox 474,258,113,242 --image-size 192 --no-reid --max-frames 700 \
+  --metrics-csv data/tmp_testbinh/chai_metrics.csv
+```
+Chấm (`.scratch/cham_chai.py`): blob **tím** HSV 118..168 = "chai"; **YuNet 2023mar @0,6** = "mặt";
+`phu_mat` = diện tích(mặt ∩ ô) / diện tích(**ô**) ≥ 0,5 ⇒ "ô phủ mặt".
+
+### 3. Kết quả — artifact `data/clip_test_binh_chai_tim_2026-11-29_metrics.json` (`git_rev 5596a18`)
+
+| đại lượng | số |
+|---|---|
+| bước | **700** (headless, @192, re-ID TẮT) |
+| mean / p95 | **97 / 125 ms** |
+| có mask | 451/700 = **64,4 %** |
+| **mask nằm trên chai** (khi có mask) | **229/451 = 50,8 %** |
+| chai trong khung (HSV — cận dưới) | 317/700 |
+| **ô phủ mặt ≥ 0,5** | **26/430 bước**, max 0,99 |
+| các bước đó | 140–164 · 170 · 178–184 · 227–228 · 232 · 268 |
+
+Diễn biến theo bước: `0–139` chai+mask → **`140–291` chai VẮNG, mask vẫn vẽ** (toàn bộ 26 bước phủ mặt nằm
+trong đoạn này) → `292–393` chai+mask → `394–487` vắng → **`488–560` chai CÓ trong khung mà mask SAI** (73
+bước) → `561–574` chai, không mask → `590–687` vắng, phần lớn không mask → `689–699` chai+mask.
+
+### 4. Kết luận
+- **Tái hiện đúng triệu chứng người dùng báo** ("đưa vật ra khỏi màn thì nó focus vào mặt"): chai rời khung ở
+  bước ~140, ô nhảy sang **mặt** và phủ mặt **26 bước liền** trong 140–268.
+- Yêu cầu "rời khung bao lâu, đưa lại vẫn đúng vật" **CHƯA đạt**: khi có mask chỉ **50,8 %** nằm trên chai.
+- Đoạn `292–393` bám lại được **nhưng trùng lúc chai quay lại khung** ⇒ **không** chứng minh được "nhớ vật";
+  muốn chứng minh phải có đoạn chai vắng **rồi** vào lại và đo riêng cửa sổ sau khi vào.
+
+### 5. Cảnh báo cách đọc số
+- HSV chỉ thấy chai khi **nhãn tím hướng về camera** ⇒ 317/700 là **CẬN DƯỚI**; các đoạn "vắng" gồm cả lúc
+  chai bị **quay mặt sau** (nhãn trắng) — đừng đọc thành "chai đã ra khỏi khung" cho mọi đoạn.
+- `phu_mat` ở đây do **tôi** chấm (mẫu số = diện tích **MẶT**); **khác mẫu số** với `mat_phu` của cổng
+  (`face_guard.phan_bi_phu` = diện tích **Ô**) ⇒ **cấm** so trực tiếp hai cột này (xem ticket
+  `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`).
+- **n = 1** lần chạy, SAM 2 không tất định ⇒ chưa được tuyên bố A/B trên clip này.
+
+### 6. Next steps
+1. Dùng chính clip này làm **bộ kiểm định danh tính**: hai mốc — "mask nằm trên chai khi chai trong khung"
+   (hiện **50,8 %**) và "ô phủ mặt khi chai vắng" (hiện **26 bước** trong 140–268).
+2. Bật/tắt **từng cơ chế trên cùng clip** (`--reid` · `--cong-mat` · `--tu-do` · `--lost-reset-streak`) để
+   xem cái nào hạ được 26 bước phủ mặt **mà không** đánh mất `488–560`.
+3. Đoạn `488–560` (chai có mặt, mask sai 73 bước) là ca mới, **chưa có trong bộ đóng băng 10 phiên** ⇒ thêm
+   vào bộ luật cổng khi chốt.

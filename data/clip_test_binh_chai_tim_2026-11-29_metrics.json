@@ -1,0 +1,272 @@
+{
+  "schema": 1,
+  "git_rev": "5596a18",
+  "do_luc": "2026-11-29T15:30:00+00:00",
+  "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --no-reid --max-frames 700 --metrics-csv data/tmp_testbinh/chai_metrics.csv",
+  "clip_goc": "data/test-binh.mp4 (1517 frame, 29,96 fps, 720x1280)",
+  "clip_cat": "data/tmp_testbinh/chai_vaolai.mp4 (frame 200..1399 cua clip goc)",
+  "vat": "chai tim (nhan tim), o chon 474,258,113,242 = nhan tim cua chai",
+  "buoc": 700,
+  "co_mask": 451,
+  "chai_trong_khung": 317,
+  "tren_chai": 229,
+  "tren_chai_khi_co_mask": 229,
+  "buoc_o_phu_mat_50": [
+    140,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163,
+    164,
+    170,
+    178,
+    179,
+    180,
+    181,
+    182,
+    184,
+    227,
+    228,
+    232,
+    268,
+    548,
+    575
+  ],
+  "phu_mat_max": 0.9928396940231323,
+  "doan": [
+    {
+      "dau": 0,
+      "cuoi": 51,
+      "trang_thai": "chai+mask"
+    },
+    {
+      "dau": 52,
+      "cuoi": 54,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 55,
+      "cuoi": 108,
+      "trang_thai": "chai+mask"
+    },
+    {
+      "dau": 109,
+      "cuoi": 114,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 115,
+      "cuoi": 139,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 140,
+      "cuoi": 182,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 183,
+      "cuoi": 183,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 184,
+      "cuoi": 184,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 185,
+      "cuoi": 185,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 186,
+      "cuoi": 186,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 187,
+      "cuoi": 188,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 189,
+      "cuoi": 200,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 201,
+      "cuoi": 224,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 225,
+      "cuoi": 228,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 229,
+      "cuoi": 231,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 232,
+      "cuoi": 233,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 234,
+      "cuoi": 240,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 241,
+      "cuoi": 242,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 243,
+      "cuoi": 246,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 247,
+      "cuoi": 249,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 250,
+      "cuoi": 258,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 259,
+      "cuoi": 264,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 265,
+      "cuoi": 267,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 268,
+      "cuoi": 271,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 272,
+      "cuoi": 272,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 273,
+      "cuoi": 274,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 275,
+      "cuoi": 276,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 277,
+      "cuoi": 288,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 289,
+      "cuoi": 289,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 290,
+      "cuoi": 290,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 291,
+      "cuoi": 291,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 292,
+      "cuoi": 393,
+      "trang_thai": "chai+mask"
+    },
+    {
+      "dau": 394,
+      "cuoi": 395,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 396,
+      "cuoi": 448,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 449,
+      "cuoi": 487,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 488,
+      "cuoi": 560,
+      "trang_thai": "chai,MASK_SAI"
+    },
+    {
+      "dau": 561,
+      "cuoi": 574,
+      "trang_thai": "chai,khong_mask"
+    },
+    {
+      "dau": 575,
+      "cuoi": 575,
+      "trang_thai": "chai,MASK_SAI"
+    },
+    {
+      "dau": 576,
+      "cuoi": 582,
+      "trang_thai": "chai+mask"
+    },
+    {
+      "dau": 583,
+      "cuoi": 585,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 586,
+      "cuoi": 588,
+      "trang_thai": "chai+mask"
+    },
+    {
+      "dau": 589,
+      "cuoi": 589,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 590,
+      "cuoi": 687,
+      "trang_thai": "vang,khong_mask"
+    },
+    {
+      "dau": 688,
+      "cuoi": 688,
+      "trang_thai": "vang,co_mask"
+    },
+    {
+      "dau": 689,
+      "cuoi": 699,
+      "trang_thai": "chai+mask"
+    }
+  ],
+  "cach_cham": "o model vs blob TIM (HSV 118..168) = 'tren chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu mat'; phu_mat = dien tich(mat giao o)/dien tich O",
+  "canh_bao": "HSV chi thay chai khi NHAN TIM huong ve camera ⇒ 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang)"
+}
