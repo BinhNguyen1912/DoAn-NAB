@@ -62,7 +62,10 @@ class TestCsv:
                            "mat_moi",
                            # 30-11: lần SUY LUẬN sinh ra số liệu của dòng (trống = đường
                            # không khai; `nghi_doi_tuong` thì do vòng HIỂN THỊ quyết).
-                           "buoc_seq"]
+                           "buoc_seq",
+                           # 02-12: lý do quyết định của vòng tìm lại — cùng ở CUỐI, cùng lý do:
+                           # CSV cũ vẫn đọc được bằng `DictReader`.
+                           "ly_do"]
         assert len(rows) == 6  # header + 5 dòng
         # So 6 cột đầu + "mọi cột sau đều TRỐNG" thay vì liệt kê 29 ô: mỗi lần thêm cột chẩn đoán ở
         # CUỐI (21-11, 24-11, 28-11, 29-11) không phải sửa 2 dòng dài này nữa — mà vẫn bắt được lỗi
@@ -319,7 +322,8 @@ class TestTrangThaiTaiNhanDien:
         # 29-11: thêm 4 cột NGUYÊN LIỆU cổng MẶT ⇒ 23 cột cuối.
         # 30-11: thêm `mat_moi` (bước đó DÒ mặt thật hay dán lại) ⇒ 24 cột cuối.
         # 30-11 (tiếp): thêm `buoc_seq` (số thứ tự lần suy luận) ⇒ 25 cột cuối.
-        assert header[-25:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
+        # 02-12: thêm `ly_do` (cổng nào chặn / chờ xác nhận) ⇒ 26 cột cuối.
+        assert header[-26:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
                                 "bbox_w", "bbox_h", "mask_area", "track_cos", "nghi_doi_tuong",
                                 "verify_cos", "cos_truoc_cong", "cand_n", "cand_sinh_n",
                                 "cand_ncc_loai",
@@ -332,7 +336,9 @@ class TestTrangThaiTaiNhanDien:
                                 # 30-11: 1 = YuNet dò thật / 0 = số dán lại của bước trước
                                 "mat_moi",
                                 # 30-11: bước VOS mà dòng này thuộc về
-                                "buoc_seq"]
+                                "buoc_seq",
+                                # 02-12: lý do quyết định của vòng tìm lại
+                                "ly_do"]
         assert rows[3][header.index("state")] == "reacquiring"
         assert float(rows[3][header.index("reid_score")]) == pytest.approx(0.21)
         assert rows[4][header.index("reacquired")] == "1"
@@ -511,9 +517,9 @@ class TestCotChanDoanTran:
         from src.metrics_logger import CSV_HEADER, FrameRecord
 
         # 4 cột NGUYÊN LIỆU cổng MẶT (29-11) nằm sau `bam_mat` — vẫn ở CUỐI để CSV cũ đọc được;
-        # `mat_moi` (30-11) và `buoc_seq` (30-11) phải là hai cột CUỐI CÙNG.
-        assert CSV_HEADER[-7:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n",
-                                   "mat_moi", "buoc_seq"]
+        # `mat_moi`/`buoc_seq` (30-11) và `ly_do` (02-12) phải nằm sau.
+        assert CSV_HEADER[-8:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n",
+                                   "mat_moi", "buoc_seq", "ly_do"]
         m = self._m()
         m.log(FrameRecord(frame_idx=0, latency_ms=100.0, score=1.0, center=(10, 10),
                           lost=False, bbox_w=76, bbox_h=76))
@@ -624,11 +630,14 @@ def test_cot_nguyen_lieu_cong_mat_o_CUOI_va_trong_khac_khong(tmp_path):
 
     with path.open(encoding="utf-8", newline="") as fh:
         rows = list(csv.reader(fh))
-    assert rows[0][-6:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi", "buoc_seq"]
+    # 02-12: `ly_do` nối tiếp ⇒ cột cuối là của 02-12, `mat_moi`/`buoc_seq` vẫn liền nhau trước đó.
+    assert rows[0][-7:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi", "buoc_seq",
+                            "ly_do"]
     assert all(len(r) == len(rows[0]) for r in rows), "header và mọi dòng phải cùng số cột"
-    assert rows[1][-6:] == ["", "", "", "", "", ""], "không chấm ⇒ TRỐNG"
-    assert rows[2][-6:] == ["0.0000", "0.0000", "0", "0", "", ""], \
-        "chấm và bằng 0 ⇒ ghi 0; `mat_moi` không khai ⇒ TRỐNG (không phải 0 = dán lại)"
+    assert rows[1][-7:] == ["", "", "", "", "", "", ""], "không chấm ⇒ TRỐNG"
+    assert rows[2][-7:] == ["0.0000", "0.0000", "0", "0", "", "", ""], \
+        "chấm và bằng 0 ⇒ ghi 0; `mat_moi` không khai ⇒ TRỐNG (không phải 0 = dán lại); " \
+        "`ly_do` không đi qua vòng tìm lại ⇒ TRỐNG"
 
 
 def test_cot_mat_moi_ba_trang_thai(tmp_path):

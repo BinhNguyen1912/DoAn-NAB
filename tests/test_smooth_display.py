@@ -1802,3 +1802,94 @@ class TestCongMatTuKhai:
         assert s.cong_mat_cham_n == cong.n
         assert None in cong.goi, "mask rỗng ⇒ `kiem(frame, None)` (không có ô để chấm mặt)"
         assert s.cong_mat_tat_do_o_chon is False
+
+
+class TestCsvLyDoTheoBuoc:
+    """02-12: `ly_do` phải đi qua SNAPSHOT `StampedResult` như 9 khoá re-ID còn lại.
+
+    Vì sao phải khoá: đọc `worker._ly_do` SAU publish là đọc trạng thái của bước KẾ TIẾP (bug đo
+    30-11: 3/13 dòng của một phiên khoẻ mang số của bước sau). Cột mới mà không có test thì xoá
+    `"ly_do"` khỏi `_reid_buoc` **không test nào đỏ** — đúng P2 của review 02-12.
+    """
+
+    def test_ly_do_trong_csv_khop_buoc_seq(self, tmp_path, write_video, monkeypatch):
+        import csv
+
+        from src.live_pipeline import QUIT_KEYS
+        from src.metrics_logger import MetricsLogger
+        from src.prompt_selector import PromptSelector
+        from src.reid import ReIdSession
+        from src.smooth_display import InferenceWorker, run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        def _no(ten):
+            def _boom(self, *a, **k):
+                raise AssertionError(f"vòng hiển thị đọc `worker.{ten}()` cho một bước cụ thể — "
+                                     "phải đọc `StampedResult`")
+            return _boom
+
+        for ten in ("bam_mat", "do_gan_day", "reid_status", "reid_vetoed", "track_cos",
+                    "verify_cos", "cos_truoc_cong", "cand_n"):
+            monkeypatch.setattr(InferenceWorker, ten, _no(ten))
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                time.sleep(0.12)
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[10:50, 10:50] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(10, 10, 50, 50),
+                                      score=1.0, elapsed_ms=20.0)
+
+        session = ReIdSession(engine=Eng(), embedder=None, cue="object",
+                              lost_after_frames=99, reacquire_confirm=1, verify_frames=0)
+        dem = {"n": 0}
+        _goc = session.step
+
+        def _step_danh_dau(frame):
+            s = _goc(frame)
+            dem["n"] += 1
+            s.ly_do = f"b{dem['n']}"      # dấu riêng của TỪNG bước, không phải giá trị của bước khác
+            return s
+
+        session.step = _step_danh_dau
+
+        fx = generate_tracking_sequence(num_frames=30, frame_size=(120, 200),
+                                        square_size=40, start=(10, 10))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        metrics = MetricsLogger()
+        state = {"n": 0}
+
+        def display(img, mode):
+            state["n"] += 1
+            return list(QUIT_KEYS)[0] if state["n"] >= 40 else -1
+
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(10, 10, 50, 50),
+                           metrics=metrics, reid_session=session, max_frames=4)
+        metrics.write_csv(str(tmp_path / "lydo_metrics.csv"))
+
+        with (tmp_path / "lydo_metrics.csv").open(encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        co = [r for r in rows if r["buoc_seq"] != ""]
+        assert len(co) >= 2, "phải ghi được ít nhất 2 bước có `buoc_seq`"
+        # Bước `buoc_seq = 1` là lần PUBLISH của `engine.start()` (không có `session.step()`) ⇒
+        # `ly_do` TRỐNG là đúng. Từ bước 2 trở đi mỗi dòng phải mang dấu `b<k>` của CHÍNH bước đó:
+        # `k = buoc_seq - 1` (số lần `step()` đã chạy). Đọc lại worker sau publish sẽ lệch 1 bước
+        # (n+1 hoặc n-1 tuỳ nhịp) ⇒ assert này đỏ, đúng thứ cần khoá.
+        assert co[0]["ly_do"] == "", "publish của `start()` không có `step()` ⇒ TRỐNG (không phải b0)"
+        for r in co[1:]:
+            assert r["ly_do"] != "", \
+                "cột `ly_do` TRỐNG ⇒ khoá đã rơi khỏi `StampedResult.reid`"
+            assert int(r["ly_do"][1:]) == int(r["buoc_seq"]) - 1, (
+                f"dòng buoc_seq={r['buoc_seq']} mang ly_do={r['ly_do']} của bước khác")

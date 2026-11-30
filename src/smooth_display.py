@@ -174,6 +174,9 @@ class InferenceWorker:
         self._verify_cos = None
         self._cos_truoc_cong = None
         self._cand_n = None
+        # 02-12: lý do quyết định của vòng tìm lại (`Step.ly_do`) — chốt cùng snapshot với 9 khoá
+        # trên, cùng lý do (đọc sau publish là đọc số của bước KẾ TIẾP).
+        self._ly_do = None
         # 28-11: NEO ngoại hình dùng CHUNG cho cả đường CÓ re-ID và KHÔNG re-ID. Trước 28-11 phép
         # chấm `cos` chỉ nằm trong nhánh re-ID ⇒ 0/1 224 dòng CSV của 6 phiên `demoip_1127-*` có
         # `track_cos`, tức đường demo (`--no-reid`, cấu hình đang dùng) không có tín hiệu nào phân
@@ -420,6 +423,7 @@ class InferenceWorker:
                             self._verify_cos = None
                             self._cos_truoc_cong = None
                             self._cand_n = None
+                            self._ly_do = None          # 02-12: cùng lý do rò số như `verify_cos`
                     else:
                         result = self._engine.start(frame, bbox)
                     warn_if_bad_selection(result)
@@ -447,6 +451,7 @@ class InferenceWorker:
                         self._verify_cos = getattr(step, "verify_cos", None)
                         self._cos_truoc_cong = getattr(step, "cos_truoc_cong", None)
                         self._cand_n = getattr(step, "cand_n", None)
+                        self._ly_do = getattr(step, "ly_do", None)
                 else:
                     result = self._engine.process(frame)
             except Exception as exc:
@@ -532,6 +537,9 @@ class InferenceWorker:
                     "vetoed": self._reid_vetoed, "track_cos": self._track_cos,
                     "verify_cos": self._verify_cos, "cos_truoc_cong": self._cos_truoc_cong,
                     "cand_n": self._cand_n,
+                    # 02-12: lý do quyết định — phải nằm trong CÙNG snapshot, nếu không dòng CSV
+                    # của bước N lại lấy số của bước N+1.
+                    "ly_do": self._ly_do,
                 }
                 self._stamped = StampedResult(self._seq, result, time.monotonic(),
                                               bam_mat=bam_mat, gan_day=_gd_buoc,
@@ -744,6 +752,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              track_cos=_r.get("track_cos"),
                                              nghi_doi_tuong=True if watch.nghi else None,
                                              verify_cos=_r.get("verify_cos"),
+                                             ly_do=_r.get("ly_do"),
                                              cos_truoc_cong=_r.get("cos_truoc_cong"),
                                              cand_n=_r.get("cand_n"),
                                              bam_mat=True if bam_buoc else None,

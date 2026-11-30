@@ -90,7 +90,19 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               # `do_gan_day()` ở hai thời điểm SAU publish, nên dòng của bước N có thể mang nguyên
               # liệu cổng của bước N+1 (ticket `lech-buoc-smooth-display`). TRỐNG = đường không đi
               # qua `InferenceWorker` (headless/web) ⇒ chưa khai.
-              "buoc_seq"]
+              "buoc_seq",
+              # 02-12-2026: LÝ DO của quyết định ở frame đó (`Step.ly_do`) — từ vựng dùng chung với
+              # `reid.quyet_dinh_nhan_lai` (`trung_mat`/`diem_thap`/`hinh_hoc`/`ncc`) cộng
+              # `bo_sinh_rong`/`ban_kinh`/`cho_xac_nhan`/`nhan`/`xac_minh_truot`. Sáu cột ĐẾM cũ chỉ
+              # nói "bao nhiêu ứng viên bị loại", KHÔNG nói cổng NÀO giết ứng viên cuối cùng ⇒ câu
+              # "FP/FN sinh ở cosine, NCC, hình học hay xác nhận" không trả lời được trên artifact.
+              # TRỐNG có BỐN nghĩa (đừng lọc `ly_do == ""` thành "frame không tìm lại"): frame
+              # TRACKING / re-ID tắt; cue MẶT (không chấm descriptor); detector thấy vật nhưng
+              # `_confirm` chưa đạt; hoặc **có ô mà không cổng nào đếm được** (`object_signature`
+              # trả None) — ca cuối chính là loại FN cột này sinh ra để phơi (review 02-12).
+              # Cũng KHÁC `ly_do` của `shown.csv` (cổng LK: `seed_rong`/`lk_hong`/…) và của
+              # `status.json` (`suc_khoe.ly_do`) — xem `GLOSSARY.md`.
+              "ly_do"]
 
 
 @dataclass
@@ -150,6 +162,9 @@ class FrameRecord:
     mat_moi: Optional[bool] = None
     # 30-11: số thứ tự lần suy luận (`StampedResult.seq`) — `None` = đường không khai (headless/web).
     buoc_seq: Optional[int] = None
+    # 02-12: vì sao frame đó KHÔNG nhận lại được (hoặc đã nhận) — xem `CSV_HEADER` và
+    # `reid.ly_do_khong_nhan`. `None` = frame không đi qua vòng tìm lại (không phải "không có lý do").
+    ly_do: Optional[str] = None
 
 
 def is_lost(record: FrameRecord, threshold: float = LOST_SCORE_THRESHOLD) -> bool:
@@ -362,6 +377,10 @@ class MetricsLogger:
                     # (`bam_mat`, `mat_*`, 9 cột re-ID…). Ba cột `bbox_area_*` thì tính ngay trong
                     # `MetricsLogger.log()` từ `bbox_w/h` của chính dòng; `nghi_doi_tuong` do vòng HIỂN THỊ.
                     "" if r.buoc_seq is None else str(int(r.buoc_seq)),
+                    # 02-12: lý do quyết định (TRỐNG = frame không đi qua vòng tìm lại). Đặt ở CUỐI
+                    # cùng luật `bbox_area_ratio`/`bam_mat`: CSV cũ vẫn đọc được bằng `DictReader`,
+                    # thứ tự cột không lệch với dòng dữ liệu.
+                    r.ly_do if r.ly_do is not None else "",
                 ])
         return str(path)
 

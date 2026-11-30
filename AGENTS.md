@@ -1210,3 +1210,28 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   dùng làm mẫu số recall) và **không** phải số bước vòng hiển thị đã tiêu thụ.
   Đường **headless** cho cả ba khoá `None`, không phải `0`/`False` (review 30-11, P2-C + P3 vòng 4/5).
   Log: `docs/task/30-11-2026-chot-so-cong-mat-theo-dung-buoc.md`.
+
+- **Cổng XÁC MINH của re-ID phải chấm bằng BỘ NHỚ CUỐN, KHÔNG phải NEO — đã đo, đừng "sửa" lại.**
+  `_verify_ok` chấm `best_match(self._obj_refs, sig)` (cửa sổ 8 frame) chứ không phải `cos_voi_neo`;
+  nghe ngược trực giác (bộ nhớ cuốn "tự so với chính nó") nhưng đó là thứ đang cắt phantom. Đo
+  02-12 trên `data/clip_be2.mp4` (441 frame, GT `docs/gt/vat_be_vaolai` có `gt_rong` 258/270/300),
+  **2 lần/nhánh, số trùng khít**: bản **NEO** để **74/85** frame vẫn vẽ mask trong cửa sổ vật vắng
+  253–337 (chuỗi liên tiếp **73** frame) và nhận lại đúng ở **f348**; bản **bộ nhớ cuốn** chỉ
+  **25/85** (chuỗi **1**) và nhận lại đúng ở **f344**. Nguyên nhân: `track_cos` (cos với neo) của
+  **vùng tường** ở f270 = **0,952**, f336 = **0,934** (ngưỡng 0,75) ⇒ cổng NEO **PASS** vùng sai, đúng
+  kết luận 21-11 "mask-cos vùng sai 0,752–0,989, không tồn tại θ tách được"; còn cos với bộ nhớ cuốn ở
+  f266 = **0,636** < 0,75. Artifact `data/verify_neo_2026-12-02_metrics.json` (7 dòng, mỗi dòng có
+  `lenh`/`git_rev`/`do_luc`/`loadavg_1m`; `git_dirty_code = true` ở MỌI dòng vì worktree dùng symlink cho
+  `models/data/samurai` ⇒ **phân biệt nhánh bằng cột `nhan`**, đừng bằng `git_dirty_code`). Log:
+  `docs/task/02-12-2026-cot-ly-do-va-bac-cong-xac-minh-bang-neo.md`.
+
+- **Cột CSV `ly_do` (02-12) trả lời "cổng NÀO giết ứng viên cuối cùng" — và nó cho thấy FP sinh ở cổng
+  NHẬN, không phải cổng xác minh.** Trên `clip_be2` (2 lần chạy, trùng khít): `nhan` 26 · `xac_minh_truot`
+  24 · `cho_xac_nhan` 27 · `diem_thap` 10 ⇒ chuỗi `nhan → xac_minh_truot` lặp **24** lần (cổng nhận cho
+  tường lọt với cos **của bộ nhớ cuốn** ≥ 0,75, cổng xác minh dọn 1 frame sau). Muốn bắt FP **tại lúc
+  nhận** thì sửa `_match_object`/`_confirm`, **không** phải `_verify_ok`. `ly_do` là telemetry thuần:
+  thêm cột không đổi hành vi (26 `reacquired`, 25/85 frame, `mIoU 0,7793` — **trùng khít** bản trước khi
+  thêm cột). **TRỐNG có BỐN nghĩa** (frame TRACKING / cue MẶT / detector chưa `_confirm` / "có ô mà không
+  cổng nào đếm được") ⇒ **đừng** lọc `ly_do == ""` thành "frame không tìm lại"; đó đúng là ca FN cột này
+  sinh ra để phơi. Tên `ly_do` cũng tồn tại ở `shown.csv` (cổng LK) và `status.json` (`suc_khoe.ly_do`) —
+  ba nghĩa khác nhau.

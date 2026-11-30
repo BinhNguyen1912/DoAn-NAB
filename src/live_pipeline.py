@@ -145,7 +145,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
                  vetoed=None, track_cos=None, nghi_doi_tuong=None, verify_cos=None,
                  cos_truoc_cong=None, cand_n=None, cand_sinh_n=None,
                  cand_ncc_loai=None, bam_mat=None, mat_phu=None, mat_chua=None,
-                 mat_tam=None, mat_n=None, mat_moi=None, buoc_seq=None) -> FrameRecord:
+                 mat_tam=None, mat_n=None, mat_moi=None, buoc_seq=None, ly_do=None) -> FrameRecord:
     """TrackingResult → FrameRecord cho MetricsLogger: tâm từ bbox, mất dấu khi mask rỗng."""
     x1, y1, x2, y2 = [int(v) for v in result.bbox]
     mask = getattr(result, "mask", None)
@@ -179,6 +179,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
         mat_n=mat_n,
         mat_moi=mat_moi,
         buoc_seq=buoc_seq,
+        ly_do=ly_do,
     )
 
 
@@ -242,6 +243,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
             metrics.log(_record_from(result, state))
         verify_cos = cos_truoc = cand_n = None     # frame đầu chưa qua `step()`
         cand_sinh = cand_ncc_loai = None
+        ly_do = None                               # lý do quyết định (`Step.ly_do`, 02-12)
         img = _annotate(frame, result, visualizer, state)
         summary.latencies_ms.append(result.elapsed_ms)
         summary.total_frames += 1
@@ -267,6 +269,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                 cand_n = getattr(step, "cand_n", None)
                 cand_sinh = getattr(step, "cand_sinh_n", None)
                 cand_ncc_loai = getattr(step, "cand_ncc_loai", None)
+                ly_do = getattr(step, "ly_do", None)
             else:
                 reanchored = _maybe_reanchor(engine, frame, last_bbox,
                                              summary.total_frames, reanchor_every)
@@ -277,6 +280,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                 track_cos = None
                 verify_cos = cos_truoc = cand_n = None
                 cand_sinh = cand_ncc_loai = None
+                ly_do = None
             if result.mask.any():
                 last_bbox = result.bbox
             if metrics is not None:
@@ -284,7 +288,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                                          vetoed=reid_vetoed, track_cos=track_cos,
                                          verify_cos=verify_cos, cos_truoc_cong=cos_truoc,
                                          cand_n=cand_n, cand_sinh_n=cand_sinh,
-                                         cand_ncc_loai=cand_ncc_loai))
+                                         cand_ncc_loai=cand_ncc_loai, ly_do=ly_do))
             img = _annotate(frame, result, visualizer, state, reid_score, reid_vetoed)
             summary.latencies_ms.append(result.elapsed_ms)
             summary.total_frames += 1
@@ -440,6 +444,7 @@ def run_interactive(source, engine, selector, display, max_frames=None,
         verify_cos = None                   # cos của cổng XÁC MINH mask-vs-mask (23-11, log-only)
         cos_truoc = None                    # cos cao nhất chấm TRƯỚC mọi cổng (23-11, log-only)
         cand_n = None                       # số ứng viên đã chấm ở frame này (23-11, log-only)
+        ly_do = None                        # lý do quyết định của vòng tìm lại (02-12)
 
         while max_frames is None or summary.processed < max_frames or mode == "select":
             if mode == "select":
@@ -532,6 +537,7 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                     track_cos = getattr(step, "track_cos", None)
                     verify_cos = getattr(step, "verify_cos", None)
                     cos_truoc = getattr(step, "cos_truoc_cong", None)
+                    ly_do = getattr(step, "ly_do", None)
                     cand_n = getattr(step, "cand_n", None)
                     cand_sinh = getattr(step, "cand_sinh_n", None)
                     cand_ncc_loai = getattr(step, "cand_ncc_loai", None)
@@ -549,6 +555,7 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                     track_cos = None
                     verify_cos = cos_truoc = cand_n = None
                     cand_sinh = cand_ncc_loai = None
+                    ly_do = None
                 if not reacquired:
                     co_mask = bool(last_result.mask is not None and last_result.mask.any())
                     _bay_gio = time.monotonic()
@@ -584,7 +591,7 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                                              verify_cos=verify_cos,
                                              cos_truoc_cong=cos_truoc, cand_n=cand_n,
                                              cand_sinh_n=cand_sinh,
-                                             cand_ncc_loai=cand_ncc_loai))
+                                             cand_ncc_loai=cand_ncc_loai, ly_do=ly_do))
                 # 24-11: quỹ đạo KHÔNG được nối qua cú nhảy (cùng luật `smooth_display`).
                 if watch.nghi and visualizer is not None:
                     visualizer.clear_trajectory()

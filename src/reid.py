@@ -186,6 +186,20 @@ class Step:
     cand_sinh_n: Optional[int] = None
     # Số ứng viên bị CỔNG NCC (`obj_ncc_min`) loại — tách "không có ứng viên" khỏi "cổng chặn".
     cand_ncc_loai: Optional[int] = None
+    # 02-12-2026: LÝ DO của quyết định ở frame này. Từ vựng của 4 cổng dùng CHUNG với
+    # `quyet_dinh_nhan_lai` (`trung_mat`/`diem_thap`/`hinh_hoc`/`ncc`), cộng 2 nhánh riêng của vòng
+    # tìm lại (`bo_sinh_rong`/`ban_kinh`), trạng thái chờ của `_confirm` (`cho_xac_nhan`) và kết cục
+    # (`nhan`/`xac_minh_truot`). Vì sao phải có: các cột ĐẾM hiện tại chỉ nói "bao nhiêu ứng viên bị
+    # loại", **không** nói cổng NÀO giết ứng viên cuối cùng ⇒ câu "FP/FN sinh ở cosine, NCC, hình
+    # học hay xác nhận" không trả lời được bằng artifact (đúng P1 của review ngoài 30-11), và không
+    # chấm lại được ca "vật ở trong khung mà hệ không nhận lại".
+    # TRỐNG có BỐN nghĩa — lọc `ly_do == ""` rồi coi là "frame không tìm lại" là SAI (review 02-12):
+    #   (a) frame TRACKING hoặc re-ID tắt;
+    #   (b) cue MẶT (`object_on=False`) ⇒ không có vòng chấm descriptor nào;
+    #   (c) detector (YOLO-World) thấy vật nhưng `_confirm` chưa đạt ⇒ `ly_do=""` dù đang tìm lại;
+    #   (d) có ô mà **không cổng nào đếm được** (`object_signature(...) is None` ⇒ `continue` không
+    #       tăng bộ đếm) — đúng loại FN mà cột này sinh ra để phơi; lọc bỏ nó là bỏ sót.
+    ly_do: Optional[str] = None
 
 
 # ---------- hàm thuần (test không cần model) ----------
@@ -272,6 +286,57 @@ def quyet_dinh_nhan_lai(cos: float, ncc: float, *, cos_min: float, ncc_min: floa
     if not ncc_dat_cong(ncc, ncc_min):
         return LOAI_BO, "ncc"
     return NHAN_LAI, "du_bang_chung"
+
+
+# ---------- lý do KHÔNG nhận được ứng viên nào (một frame tìm lại) ----------
+# Giá trị của `Step.ly_do` (và cột CSV cùng tên); 4 đầu TRÙNG TÊN với lý do của
+# `quyet_dinh_nhan_lai` để một cột đọc được cả hai đường ("ứng viên tốt nhất bị cổng nào loại" và
+# "cả frame không còn ứng viên").
+LY_DO_NHAN = "nhan"                      # đã `engine.start()` trên ứng viên này
+LY_DO_CHO_XAC_NHAN = "cho_xac_nhan"      # qua MỌI cổng nhưng `_confirm` chưa đủ frame (trạng thái 3)
+LY_DO_XAC_MINH_TRUOT = "xac_minh_truot"  # `_verify_ok` loại chính lần nhận lại vừa rồi
+#   ⚠ "cổng xác minh loại" KHÔNG hứa có `verify_cos`: `_verify_ok` trả False mà không chấm được gì
+#   khi `object_signature(...) is None` ⇒ dòng CSV có `ly_do = xac_minh_truot` + `verify_cos` TRỐNG.
+#   TRỐNG ở đây là "chưa đo", KHÔNG phải "cos ≈ 0" (AGENTS §6: `0/None ≠ đã đo`).
+LY_DO_BO_SINH_RONG = "bo_sinh_rong"      # bộ sinh trả 0 ô (không template + không có cỡ vật)
+LY_DO_BAN_KINH = "ban_kinh"              # có ô, nhưng `_filter_by_radius` bỏ HẾT (vùng tìm còn hẹp)
+LY_DO_NCC = "ncc"
+LY_DO_TRUNG_MAT = "trung_mat"
+LY_DO_DIEM_THAP = "diem_thap"
+LY_DO_HINH_HOC = "hinh_hoc"
+
+
+def ly_do_khong_nhan(*, cand_sinh_n: int, sau_ban_kinh: int, ncc_loai: int = 0,
+                     trung_mat: int = 0, diem_thap: int = 0, hinh_hoc: int = 0,
+                     qua_cong: int = 0) -> Optional[str]:
+    """Lý do frame tìm lại KHÔNG nhận được ứng viên nào — hàm THUẦN, test không cần model.
+
+    Quy ước: trả **cổng SÂU NHẤT mà vẫn còn ứng viên sống rồi bị loại** (không phải cổng loại nhiều
+    nhất, cũng không phải cổng đầu tiên). Đây là cái cần đọc khi chẩn "vật ở trong khung mà không
+    nhận lại": cổng sâu nhất là bằng chứng CUỐI CÙNG đã chặn vật.
+
+    Thứ tự xét = thứ tự cổng trong `_match_object` đảo ngược (hình học → cosine → veto mặt → NCC),
+    cộng hai ca không tới được vòng chấm điểm: bộ sinh rỗng, và bán kính bỏ hết.
+
+    `qua_cong > 0` ⇒ có ứng viên qua MỌI cổng nhưng chưa đủ `reacquire_confirm` frame ⇒
+    `cho_xac_nhan`, **không** phải "bị loại" (đọc thành "loại" là biến FN của xác nhận thành phán
+    quyết sai của cổng).
+    """
+    if qua_cong:
+        return LY_DO_CHO_XAC_NHAN
+    if hinh_hoc:
+        return LY_DO_HINH_HOC
+    if diem_thap:
+        return LY_DO_DIEM_THAP
+    if trung_mat:
+        return LY_DO_TRUNG_MAT
+    if ncc_loai:
+        return LY_DO_NCC
+    if cand_sinh_n <= 0:
+        return LY_DO_BO_SINH_RONG
+    if sau_ban_kinh <= 0:
+        return LY_DO_BAN_KINH
+    return None          # có ô mà không cổng nào đếm được ⇒ CHƯA GIẢI THÍCH ĐƯỢC, không bịa lý do
 
 
 def accept_candidate(cos: float, ncc: float, cos_min: float, ncc_min: float = 0.0) -> bool:
@@ -500,6 +565,13 @@ class ReIdSession:
         self._cand_n = 0                # số ứng viên đã chấm ở frame này
         self._cand_sinh_n = 0           # số ô bộ sinh đưa ra (trước bán kính + trước cổng NCC)
         self._cand_ncc_loai = 0         # số ứng viên bị cổng `obj_ncc_min` loại
+        # 02-12: đếm theo CỔNG cho `ly_do_khong_nhan` — thiếu chúng thì cột `ly_do` chỉ có thể đoán.
+        self._cand_sau_ban_kinh = 0     # số ô còn lại SAU `_filter_by_radius`
+        self._cand_trung_mat = 0        # số ứng viên bị veto mặt/đầu
+        self._cand_diem_thap = 0        # số ứng viên bị cổng cosine (`obj_threshold`)
+        self._cand_hinh_hoc = 0         # số ứng viên bị cổng hình học (`geo_profile`)
+        self._cand_qua_cong = 0         # số ứng viên qua MỌI cổng (chưa tính `_confirm`)
+        self._da_cham_ung_vien = False  # frame này có chạy vòng chấm ứng viên chưa (`False` ⇒ `None`)
 
     # -- trạng thái --
     @property
@@ -595,6 +667,10 @@ class ReIdSession:
     def step(self, frame) -> Step:
         """Xử lý 1 frame theo trạng thái hiện tại."""
         self._frame_idx += 1
+        # 02-12 (P3 review): frame KHÔNG chạy vòng chấm ứng viên (TRACKING, cue MẶT, `_obj_refs`
+        # trống) không được báo `cand_n = 0` — `0` là "đã chấm 0 ứng viên", còn sự thật là "CHƯA
+        # chấm" ⇒ `None` (AGENTS §6: `0/None ≠ đã đo`). Cờ này cũng chặn số của frame TRƯỚC rò ra.
+        self._da_cham_ung_vien = False
 
         if self._state == STATE_TRACKING:
             # Cổng hiển thị đã kết luận "vùng này KHÔNG phải vật" ⇒ bỏ track NGAY (không chờ
@@ -678,6 +754,7 @@ class ReIdSession:
         best_score, best_bbox = -1.0, None
         best_ncc = -1.0
         vetoed = False                 # frame này có ứng viên bị bỏ vì trùng mặt? (HUD cần biết)
+        ly_do_frame = None             # vì sao frame này KHÔNG nhận lại được (xem `ly_do_khong_nhan`)
         # P2 review 21-11: frame LOST/tìm-lại từng ghi `elapsed_ms = 0.0` ⇒ chi phí tìm (cascade NCC
         # ~28 ms + YuNet ~29 ms khi veto) KHÔNG hiện ở artifact nào ⇒ "veto có làm chậm không" là
         # câu không kiểm được. Đo thật ở đây để CSV/summary có số.
@@ -698,11 +775,27 @@ class ReIdSession:
             # Veto mặt/đầu đã lọc TRONG `_match_object` (ứng viên bị bỏ, ứng viên kế tiếp được xét)
             # ⇒ ở đây chỉ còn câu hỏi "frame này có bị veto không" để HUD nói ĐÚNG lý do.
             so_veto_truoc = self.veto_mat_n
+            self._da_cham_ung_vien = True
             self._cos_truoc_cong = -1.0        # mỗi frame một giá trị (không rò sang frame sau)
             self._cand_n = 0
             self._cand_sinh_n = 0
             self._cand_ncc_loai = 0
+            self._cand_sau_ban_kinh = 0
+            self._cand_trung_mat = 0
+            self._cand_diem_thap = 0
+            self._cand_hinh_hoc = 0
+            self._cand_qua_cong = 0
             score, bbox, ncc = self._match_object(frame)
+            # 02-12: lý do của frame, tính từ bộ đếm theo CỔNG (6 cột đếm riêng lẻ không nói được
+            # "cổng nào giết ứng viên cuối cùng"). Đặt NGAY sau `_match_object` (mọi bộ đếm đã chốt)
+            # để nhánh backstop veto mặt bên dưới ghi đè được bằng lý do THẬT của nó.
+            ly_do_frame = ly_do_khong_nhan(cand_sinh_n=self._cand_sinh_n,
+                                           sau_ban_kinh=self._cand_sau_ban_kinh,
+                                           ncc_loai=self._cand_ncc_loai,
+                                           trung_mat=self._cand_trung_mat,
+                                           diem_thap=self._cand_diem_thap,
+                                           hinh_hoc=self._cand_hinh_hoc,
+                                           qua_cong=self._cand_qua_cong)
             vetoed = self.veto_mat_n > so_veto_truoc
             if vetoed and self.frames_vetoed_since_print >= 20:
                 self.frames_vetoed_since_print = 0
@@ -724,14 +817,19 @@ class ReIdSession:
                     self._hint_veto_da_in = True
                     print(HINT_VETO_MAT)
                 bbox = None
+                # 02-12 (P2 review): nhánh này ghi lý do TƯỜNG MINH. Nếu để `ly_do_khong_nhan` suy
+                # từ bộ đếm thì `_cand_qua_cong ≥ 1` (ứng viên đã qua cổng trong `_match_object`) ⇒
+                # ra `cho_xac_nhan`, tức báo "chờ xác nhận" cho frame mà lý do THẬT là bị veto mặt.
+                ly_do_frame = LY_DO_TRUNG_MAT
             if bbox is not None:
                 # Quyết định đi qua `quyet_dinh_nhan_lai` (Phase 4) — CÙNG một thứ tự kiểm với
                 # `accept_candidate` ở `_match_object`, để hai cổng không lệch nhau nữa (bản cũ:
                 # cổng đầu bỏ qua sentinel `ncc = -1.0`, cổng này lại áp ⇒ nhánh lưới bị loại).
                 # Cổng NCC (mặc định tắt): với vật đen/ít texture, cosine không phân biệt
                 # được (đo: 1,000 giữa hai vật đen khác nhau) nên phải có thêm điều kiện hình dạng.
-                if quyet_dinh_nhan_lai(score, ncc, cos_min=self.obj_threshold,
-                                       ncc_min=self.obj_ncc_min)[0] == NHAN_LAI:
+                quyet_dinh, ly_do_qd = quyet_dinh_nhan_lai(score, ncc, cos_min=self.obj_threshold,
+                                                           ncc_min=self.obj_ncc_min)
+                if quyet_dinh == NHAN_LAI:
                     if self._confirm(bbox):
                         step = self._reacquire(frame, bbox, score)
                         step.ncc = ncc
@@ -741,17 +839,30 @@ class ReIdSession:
                         # không dòng nào giải thích được "veto đã xảy ra ở đâu".
                         step.vetoed = vetoed
                         return step
+                    # Qua MỌI cổng mà chưa đủ `reacquire_confirm` frame cùng chỗ ⇒ đây là trạng thái
+                    # THỨ BA (không phải "bị loại"): đọc `ly_do=cho_xac_nhan` thành "cổng chặn" là
+                    # biến một FN của xác nhận thành phán quyết sai của cổng (02-12).
+                    ly_do_frame = LY_DO_CHO_XAC_NHAN
+                else:
+                    # Backstop này lặp lại cổng ⇒ chỉ chạm tới khi `_match_object` đổi hành vi;
+                    # ghi lý do THẬT của nó, đừng ghi đè bằng lý do đếm được.
+                    ly_do_frame = ly_do_qd
             best_score = max(best_score, score)
             best_ncc = max(best_ncc, ncc)   # ghi cả khi BỊ LOẠI — để hiệu chuẩn ngưỡng
 
         lost = self._lost_result()
         lost.elapsed_ms = (time.perf_counter() - _t0) * 1000.0   # chi phí TÌM LẠI (không phải VOS)
+        # Bộ đếm chỉ được công bố khi frame này THẬT SỰ chấm ứng viên — nếu không, `0` (= "chấm 0
+        # ứng viên") sẽ đội lốt "chưa đo", và số của frame trước rò sang (P3 review 02-12).
+        cham = self._da_cham_ung_vien
         return Step(result=lost, state=self._state,
                     reid_score=best_score, ncc=best_ncc, vetoed=vetoed,
                     cos_truoc_cong=(self._cos_truoc_cong
-                                    if self._cos_truoc_cong >= 0.0 else None),
-                    cand_n=self._cand_n, cand_sinh_n=self._cand_sinh_n,
-                    cand_ncc_loai=self._cand_ncc_loai)
+                                    if (cham and self._cos_truoc_cong >= 0.0) else None),
+                    cand_n=self._cand_n if cham else None,
+                    cand_sinh_n=self._cand_sinh_n if cham else None,
+                    cand_ncc_loai=self._cand_ncc_loai if cham else None,
+                    ly_do=ly_do_frame)
 
     # -- veto "nhận lại vào mặt/đầu" --
     def _mat_trong(self, frame) -> tuple:
@@ -918,7 +1029,8 @@ class ReIdSession:
                              (self._last_bbox[1] + self._last_bbox[3]) / 2.0)
         if self._verify_left == 0:
             self._collect_reference(frame, getattr(result, "bbox", bbox), getattr(result, "mask", None))
-        return Step(result=result, state=self._state, reid_score=score, reacquired=True)
+        return Step(result=result, state=self._state, reid_score=score, reacquired=True,
+                    ly_do=LY_DO_NHAN)
 
     def _confirm(self, bbox) -> bool:
         """Chỉ nhận lại khi ứng viên khớp Ở CÙNG MỘT CHỖ `reacquire_confirm` frame liên tiếp.
@@ -998,7 +1110,7 @@ class ReIdSession:
         cos = self._last_verify_cos
         self._last_verify_cos = None
         return Step(result=self._lost_result(), state=self._state, reid_score=-1.0,
-                    verify_cos=cos)
+                    verify_cos=cos, ly_do=LY_DO_XAC_MINH_TRUOT)
 
     def _match_object(self, frame):
         """Tìm lại vật: lọc rẻ bằng NCC (top-K) rồi chấm `object_signature` cho từng ô.
@@ -1046,6 +1158,9 @@ class ReIdSession:
         # Vùng tìm nở DẦN: mấy frame đầu chỉ tìm quanh chỗ cũ → không nhảy sang vật khác
         # ở góc phòng (bug thật 29-10: dấu cái ly lại bám vào bóng đèn).
         pairs = self._filter_by_radius(pairs, frame.shape[:2])
+        # ĐẾM SAU bán kính (02-12): thiếu số này thì `cand_sinh_n > 0` + `cand_n = 0` vẫn không tách
+        # được "bán kính bỏ hết" (vùng tìm còn hẹp — đúng ca 23-11 f113/f114) khỏi "cổng NCC bỏ hết".
+        self._cand_sau_ban_kinh = len(pairs)
 
         # Chọn ứng viên chủ yếu theo NCC (khớp mẫu ảnh), KHÔNG theo cosine: đo thật 29-10 trên
         # video người dùng — cosine ly/tay = 0,77 (không tách được, vì khối covariance của ứng viên
@@ -1098,13 +1213,18 @@ class ReIdSession:
                 # giá trị "không có ứng viên" ⇒ artifact KHÔNG hiệu chuẩn được ngưỡng (đúng thứ ta cần
                 # để chốt `NGUONG_PHU_MAT`). Chấm rồi mới bỏ; chi phí ~1,4 ms chỉ khi có veto.
                 self.veto_mat_n += 1
+                self._cand_trung_mat += 1
                 if raw > veto_raw:
                     veto_raw, veto_ncc = raw, ncc
                 continue
             if not accept_candidate(raw, float(ncc), self.obj_threshold, self.obj_ncc_min):
+                # Cổng NCC đã chạy ở trên ⇒ nhánh này chỉ có thể là cos < `obj_threshold`.
+                self._cand_diem_thap += 1
                 continue            # cổng chính = cosine, cổng phụ = NCC (mặc định tắt)
             if not self.geo_profile.is_compatible((x1, y1, x2, y2)):
+                self._cand_hinh_hoc += 1
                 continue            # cổng hình học (ticket 03): chặn mảng tường/công tắc khác tỉ lệ diện tích & w/h
+            self._cand_qua_cong += 1
             prior = 1.0
             if target_area:
                 area = max(1, (x2 - x1) * (y2 - y1))
