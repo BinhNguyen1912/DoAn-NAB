@@ -578,9 +578,12 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   Đo lại 2 lần/nhánh, `git_dirty_code=false` (`data/cong_nhan_mask_2026-12-02_metrics.json`): frame
   TRACKING có mask trong cửa sổ vắng **24 → 0**, `nhan` 26 → **2**, `xac_minh_truot` 24 → **0**,
   `mask_thap` **36**, `reacquired` **giữ nguyên [338, 344]**, **mIoU 0,7793 y nguyên từng frame**
-  (7/11 frame GT). **Cái giá phải nói kèm:** `cho_xac_nhan` 27 → **38** và **36 lần `engine.start()`
-  bị vứt** (210–280 ms/lần) ⇒ cổng chặn **VẼ** mask sai, **KHÔNG** chặn chi phí suy luận;
-  `verify_frames` mất phần lớn sức phân biệt (cùng đại lượng, cùng ngưỡng, cách nhau 1 frame).
+  (7/11 frame GT). **Cái giá phải nói kèm — chi phí TĂNG, không phải trung tính:** số lần
+  `engine.start()` **26 → 38 (+46 %)** và `cho_xac_nhan` 27 → 38, vì loại ngay ở cổng nhận thì
+  `_confirm`/`_confirm_box` bị reset ⇒ frame sau lại là LOST và vòng FP quay **nhanh hơn** (mỗi vòng
+  một `start()` 210–280 ms). Cổng chặn **VẼ mask sai**, không chặn vòng thử. `verify_frames` mất phần
+  lớn sức phân biệt (cùng đại lượng, cùng ngưỡng, cách nhau 1 frame) — nhưng đó là **tuyến 2 cho
+  drift**, ĐỪNG bỏ vì `xac_minh_truot = 0` trên một clip.
   `mask_thap` là giá trị `ly_do` MỚI: đừng cộng nó với `xac_minh_truot` (hai thời điểm khác nhau).
 - **"Bộ nhớ âm theo vùng đã bị loại" là SAI trên clip này — ô nền có thể nằm TRỌN trong ô vật thật.**
   Đo cùng clip: 24 ô bị loại rất ổn định (IoU giữa chúng med **0,785**, tâm lệch med **8 px**), nhưng ô
@@ -590,9 +593,11 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   ở cả 2 nhánh, `reacquired=[294]` cả 4 lần, `tren_chai` 206/217 như nhau ⇒ chỉ là kiểm **không hồi quy**.
   Bằng chứng recall-khi-cổng-bắt là `clip_be2` f338/f344 (cổng bắn 36 lần, vẫn nhận đúng cả hai).
 - **`_mask_cos` phải trả `None` khi cos KHÔNG HỮU HẠN**: mask 1 px làm `np.cov(ddof=0)` ra **NaN**, và
-  `nan < ngưỡng` = `False` ⇒ cổng sẽ **nhận bừa** (bản đầu tiên bị đúng lỗi này; đã khoá bằng
-  `test_mask_1px_nan_la_chua_do_duoc`). `verify_cos` ghi `"nan"` vào CSV cũng bị pandas đọc thành NA ⇒
-  lẫn với "chưa chấm".
+  `nan < ngưỡng` = `False` ⇒ cổng sẽ **nhận bừa** (bản đầu tiên bị đúng lỗi này). Chỗ guard CÓ tác dụng
+  là `_mask_cos`/`_verify_ok`, nên test phải assert **ở đó** (`_mask_cos(...) is None`,
+  `_last_verify_cos is None`): chỉ kiểm qua đường nhận thì đột biến bỏ `math.isfinite` vẫn **xanh**
+  (đã đo — review vòng 2). `verify_cos` ghi `"nan"` vào CSV cũng bị pandas đọc thành NA ⇒ lẫn với
+  "chưa chấm".
 - **Dựng `git worktree` "trước" để A/B: 2 bẫy đã sập.** (a) chạy `python /mnt/d/DOAN-NAB/tools/run_live.py`
   từ trong worktree vẫn import `src/` của **cây chính** (script thêm REPO_ROOT *của nó* vào `sys.path`)
   ⇒ hai nhánh ra số **y hệt** và bạn tưởng "không khác gì"; phải `cd <worktree> && <venv>/bin/python

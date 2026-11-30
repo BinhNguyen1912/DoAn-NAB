@@ -2022,11 +2022,13 @@ class TestCongNhanChamCaMask:
         ref_emb = _vec(1)
         # `cue="both"`: `object_on` và `face_on` cùng bật, `_obj_refs` có mẫu từ `start()`.
         embedder = FakeEmbedder([_hit((10, 10, 60, 60), ref_emb)])   # ≥ min_face_px 40
-        # Mẫu vật lấy từ mask VẬT (vùng nền trơn không qua được cổng chất lượng đặc trưng);
-        # mask của lần `start()` khi nhận lại cũng là vật — ứng viên MẶT thì cổng mask KHÔNG chấm.
+        # `start_masks[0]` = mask VẬT (để có mẫu đặc trưng; vùng nền trơn không qua cổng chất lượng).
+        # `start_masks[1]` = mask của lần `start()` khi NHẬN LẠI phải là **VÙNG KHÁC VẬT** — để nó
+        # cũng là vật thì cổng mask PASS dù có bị chấm, và test không giết được đột biến
+        # `kiem_mask=True` (P1 review vòng 2).
         engine = FakeEngineMasks([np.zeros(self.SHAPE, bool)], shape=self.SHAPE,
                                  start_masks=[_obj_mask(self.VAT, shape=self.SHAPE),
-                                              _obj_mask(self.VAT, shape=self.SHAPE)])
+                                              _obj_mask(self.NEN, shape=self.SHAPE)])
         session = ReIdSession(engine=engine, embedder=embedder, cue="both",
                               threshold=0.5, lost_after_frames=1,
                               reacquire_confirm=1, verify_frames=0, obj_threshold=0.5)
@@ -2037,6 +2039,8 @@ class TestCongNhanChamCaMask:
         step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
         assert step.reacquired is True, "ứng viên MẶT bị cổng mask-vật-thể loại ⇒ sai cue"
         assert step.state == STATE_TRACKING
+        # `ly_do=nhan` là bằng chứng cổng mask KHÔNG chấm (nếu chấm, mask nền < ngưỡng ⇒ `mask_thap`).
+        assert step.ly_do == LY_DO_NHAN
 
     def test_mask_1px_nan_la_chua_do_duoc(self):
         """P2 review 02-12: NaN không được lọt cổng (`nan < ngưỡng` = False ⇒ nhận bừa)."""
@@ -2044,6 +2048,15 @@ class TestCongNhanChamCaMask:
         mot_px[5, 5] = True
         session, _ = self._phien_toi_lost([mot_px])
         self._oracle(session)
-        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
-        assert step.verify_cos is None or step.verify_cos == step.verify_cos  # không được NaN
+        # Chỗ guard CÓ tác dụng là `_mask_cos` / `_verify_ok`: bỏ `math.isfinite` thì hai dòng dưới ra
+        # NaN (và "nan" sẽ vào CSV, pandas đọc thành NA ⇒ lẫn với "chưa chấm"). Chỉ kiểm qua đường
+        # nhận thì đột biến vẫn xanh — P2 review vòng 2.
+        frame = _obj_frame(self.VAT, shape=self.SHAPE)
+        res = type("R", (), {"frame_idx": 0, "mask": mot_px, "bbox": self.NEN,
+                             "score": 1.0, "elapsed_ms": 1.0})()
+        assert session._mask_cos(frame, res) is None, "NaN phải là None (chưa đo được)"
+        session._last_verify_cos = None
+        assert session._verify_ok(frame, res) is False
+        assert session._last_verify_cos is None, "không được ghi NaN vào verify_cos"
+        step = session.step(frame)
         assert step.reacquired is True, "NaN = chưa đo được ⇒ fail-open như `None`, không loại"

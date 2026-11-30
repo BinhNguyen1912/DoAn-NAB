@@ -761,6 +761,9 @@ class ReIdSession:
                 if self.geo_profile.is_compatible(hit.bbox):
                     self.detector_hits += 1
                     if self._confirm(hit.bbox):
+                        # Detector (YOLO-World) tìm đúng VẬT theo mô tả ⇒ chấm mask cùng thang với
+                        # cue vật thể (khác cue MẶT ở dưới, phải `kiem_mask=False`). Phiên `--auto-detect`
+                        # không có ô chọn thì `_obj_refs` rỗng ⇒ cổng tự tắt.
                         return self._reacquire(frame, hit.bbox, float(hit.conf))
                 else:
                     self.detector_rejects += 1
@@ -1152,7 +1155,14 @@ class ReIdSession:
     def _verify_ok(self, frame, result) -> bool:
         """Kiểm chứng sau khi bám lại: mask mới phải còn giống vật (cue vật thể).
 
-        Với cue mặt thì chỉ cần "còn thấy" (score) — đã lọc ở nhánh TRACKING.
+        Từ 02-12 đây là **tuyến 2**: cổng NHẬN (`_reacquire`) đã chấm `_mask_cos` ngay frame
+        `engine.start()`. Đừng bỏ tuyến này vì `xac_minh_truot = 0` trên một clip — nó bắt **drift**
+        (mask trôi sang vùng khác sau vài frame), thứ cổng nhận không thấy.
+
+        ⚠ CÒN NỢ (review 02-12, P3): `cue="both"` + đã có `_obj_refs` thì mask của ứng viên **MẶT**
+        vẫn bị chấm bằng descriptor VẬT THỂ ở đây (cổng NHẬN đã miễn cho cue mặt bằng `kiem_mask`).
+        Đó đúng là hành vi trước 02-12, không tệ hơn; sửa thì phải truyền nguồn cue xuống frame
+        kiểm chứng (chưa làm).
         """
         if not self.object_on or not self._obj_refs:
             return True

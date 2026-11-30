@@ -93,7 +93,11 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               "buoc_seq",
               # 02-12-2026: LÝ DO của quyết định ở frame đó (`Step.ly_do`) — từ vựng dùng chung với
               # `reid.quyet_dinh_nhan_lai` (`trung_mat`/`diem_thap`/`hinh_hoc`/`ncc`) cộng
-              # `bo_sinh_rong`/`ban_kinh`/`cho_xac_nhan`/`nhan`/`xac_minh_truot`. Sáu cột ĐẾM cũ chỉ
+              # `bo_sinh_rong`/`ban_kinh`/`cho_xac_nhan`/`nhan`/`xac_minh_truot`/`mask_thap`. Hai giá
+              # trị CUỐI cùng một đại lượng (cos của mask vs `_obj_refs`) nhưng khác THỜI ĐIỂM:
+              # `mask_thap` = chấm ngay frame `engine.start()` ở cổng NHẬN, `xac_minh_truot` = chấm
+              # ở frame kiểm chứng sau đó ⇒ ĐỪNG cộng gộp hai cột rồi gọi là "cổng xác minh loại".
+              # Sáu cột ĐẾM cũ chỉ
               # nói "bao nhiêu ứng viên bị loại", KHÔNG nói cổng NÀO giết ứng viên cuối cùng ⇒ câu
               # "FP/FN sinh ở cosine, NCC, hình học hay xác nhận" không trả lời được trên artifact.
               # TRỐNG có BỐN nghĩa (đừng lọc `ly_do == ""` thành "frame không tìm lại"): frame
