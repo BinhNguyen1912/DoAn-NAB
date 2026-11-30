@@ -32,11 +32,14 @@
    ghi `1/0/TRỐNG`. Ba cột cũ **giữ nguyên nghĩa** ⇒ artifact trước 30-11 vẫn đọc được.
 3. **`src/live_pipeline.py` + `src/smooth_display.py`** — `_record_from(..., mat_moi=...)`; đường
    `--smooth` truyền `mat_moi=_gd.get("moi")` **cùng chỗ** với `bam_mat` (một lần `worker.do_gan_day()`/bước).
-4. **`scripts/do_hieu_qua_cong_mat.py`** — `_tong_hop` thêm `tuoi = mat_moi is not False`:
-   bước dán lại **không** vào mẫu số `recall`, **không** đếm `cong_bo_sot`/`cong_bat_oan`; đếm riêng
-   `cong_bo_sot_dan_lai`/`cong_bat_oan_dan_lai`/`buoc_phu_mat_dan_lai`/`buoc_mat_moi`/`buoc_mat_dan_lai`;
+4. **`scripts/do_hieu_qua_cong_mat.py`** — `_tong_hop` phân bước theo **ba** trạng thái
+   (`tuoi`/`dan_lai`/`khong_cham`): bước dán lại **không** vào mẫu số `recall`, **không** đếm
+   `cong_bo_sot`/`cong_bat_oan`; đếm riêng `cong_bo_sot_dan_lai`/`cong_bat_oan_dan_lai`/
+   `cong_bat_khong_cham`/`buoc_phu_mat_dan_lai`/`buoc_phu_mat_khong_cham`/`buoc_mat_moi`/`buoc_mat_dan_lai`;
    thêm `recall_gop`/`chinh_xac_gop` (mẫu số gộp cả hai loại = đại lượng đã in trước 30-11) và
-   `mat_moi_co_cot` (CSV cũ không có cột ⇒ rơi đúng về hành vi cũ). `chi_tiet` có thêm `mat_moi_csv`.
+   `mat_moi_co_cot` (CSV cũ không có cột ⇒ rơi đúng về hành vi cũ). Dict mỗi bước do **một** hàm
+   `_buoc_chi_tiet()` sinh ra (khoá `mat_moi`), **dùng chung** với test.
+   Cổng **CÂM** cả phiên ⇒ `_ap_cong_cam()` đặt `recall`/`chinh_xac` = `None` + cờ `cong_cam`.
 5. **`scripts/cham_cong_mat.py`** — ghi `moi` từng bước; cờ `--moi-buoc` (mặc định 2 = runtime, `1` = dò
    mọi bước để chấm LUẬT); `duong_cong()` (đạt thô theo từng ngưỡng `chua`), `bam_mat_pct`,
    `bam_mat_doan_dai` (cột **đuôi**), `so_buoc_mat_moi`/`so_buoc_mat_dan_lai`.
@@ -91,11 +94,15 @@ phải dùng `--reid`, cổng MẶT không thay được.
 **Cột "đuôi":** đoạn ẩn duy nhất trên clip là **7 bước liền** (không phải nhấp nháy 1–2 bước) ⇒ khi cổng
 nhả, HUD vẽ lại mask sai trên vùng mặt ngay bước kế.
 
-- Artifact mới (mọi file có `git_rev`, `git_dirty_code`, `lenh`, `do_luc`; cây sạch `5931645`,
-  `git_dirty_code = false` → `git_dirty = true` chỉ vì chính artifact chưa commit):
-  - `data/cong_mat_theo_buoc_2026-11-30_metrics.json` — gộp 12 lượt + bảng đối chiếu 32 bước.
+- Artifact mới (mọi file có `git_rev`, `git_dirty_code`, `lenh`, `do_luc`; đo trên **cây sạch**,
+  `git_dirty_code = false` → `git_dirty = true` chỉ vì chính artifact chưa commit; `git_rev` đọc
+  **trong** từng file, không chép vào đây):
+  - `data/cong_mat_theo_buoc_2026-11-30_metrics.json` — gộp 12 lượt (mỗi dòng có `lenh_rieng`/
+    `do_luc_rieng`/`nguon_tep`) + bảng đối chiếu 32 bước.
   - `data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi{1,2}_metrics.json`,
-    `data/cong_mat_moi_2026-11-30_demoip-co-reid_moi{1,2}_metrics.json` — chi tiết từng bước (có `moi`).
+    `data/cong_mat_moi_2026-11-30_demoip-co-reid_moi{1,2}_metrics.json`,
+    `data/cong_mat_moi_2026-11-30_lan{1..8}_{khong-reid,reid-object}_moi1_metrics.json` — chi tiết
+    từng bước (có `moi`, `gioi_han`, `clip_trong_git = false`).
 - File code thay đổi:
   - `src/face_guard.py` — cờ `moi` (dò thật / dán lại) trong `_detect`/`_gan_day`/`do_gan_day`.
   - `src/metrics_logger.py` — cột `mat_moi` (cuối) + `FrameRecord.mat_moi`.
@@ -146,3 +153,41 @@ nhả, HUD vẽ lại mask sai trên vùng mặt ngay bước kế.
 - `docs/task/28-11-2026-cong-mat.md` — hiệu chuẩn `chua` trên 7 phiên, `yunet_ms`, cổng CÂM trên clone sạch.
 - `AGENTS.md` §6 — ngưỡng nhiễu, "0/None ≠ đã đo", ánh xạ bước→giây, SAM 2 không tất định.
 - Mã: `src/face_guard.py` (`CongMat`), `scripts/cham_cong_mat.py`, `scripts/do_hieu_qua_cong_mat.py`.
+
+---
+
+## 🔍 Review độc lập (AGENTS §9.1) — 2 vòng, người review KHÔNG phải phiên viết code
+
+Cách chạy: `pi -p --tools read,bash "…"` với brief `.scratch/rev6_brief.md` / `.scratch/rev7_brief.md`
+(phiên chính chỉ đọc kết quả, không sửa hộ). Kết quả vòng 1: `.scratch/rev6_out.md`.
+
+### Vòng 1 — **1 P0, chặn merge**
+
+| Mức | Chỗ | Phát hiện |
+|---|---|---|
+| **P0** | `scripts/do_hieu_qua_cong_mat.py` | `_do()` dựng dict bước bằng khoá **`mat_moi_csv`**, còn `_tong_hop()` đọc khoá **`mat_moi`** ⇒ trên đường chạy thật `tuoi` luôn `True`, tức **việc 3 của ticket là no-op**, mà toàn bộ test vẫn xanh (test tự dựng dict bằng khoá khác). Đúng lớp lỗi "test khoá TÊN nhưng không chứng được GIÁ TRỊ đi qua". |
+| P2 | như trên | `mat_moi = None` trên CSV **có** cột (cổng không chấm) bị coi là "tươi" ⇒ vào mẫu số `recall`. |
+| P2 | như trên | 4 khoá cũ (`cong_bo_sot`, `cong_bat_dung`, `cong_bat_oan`, `buoc_phu_mat_do_duoc`) **giữ tên nhưng đổi nghĩa** ⇒ so artifact trước/sau 30-11 là so hai đại lượng. |
+| P2 | `src/smooth_display.py` | `worker.bam_mat()` và `worker.do_gan_day()` là **hai lần lấy khoá riêng** ⇒ dòng của `seq N` có thể mang số của bước `N+1` (~1 % dòng). |
+| P2 | `.scratch/gop_cong_theo_buoc.py` | Script gộp nằm trong `.scratch/` (không track) ⇒ `lenh` trong artifact **không tồn tại** trên clone sạch. |
+| P3 | `src/face_guard.py`, `scripts/*` | Cổng **CÂM** vẫn khai `moi = 1`; docstring "bước TRƯỚC" sai khi `moi_buoc > 2`; `git_dirty_code` tự viết lại pathspec; `duong_cong` lưới cứng che mất ngưỡng runtime; `--out` ghi đè im lặng; `--lenh` rỗng không cảnh báo; artifact con thiếu `gioi_han`. |
+
+Reviewer cũng **kiểm và bác** hai nghi ngờ của tôi: (a) số 10/32 bước đạt luật và danh sách
+`[140,153,154…160,268]` **đúng**, `phu` luôn đạt nên nút thắt đúng là `chua`; (b) `moi_buoc 1` vs `2`
+cho **cùng** 7 bước ẩn. Nghĩa là hai kết luận chính của phiên không phải artefact dán lại.
+
+### Bản sửa (commit `b3b66de`)
+
+- **P0**: tách `_buoc_chi_tiet()` — `_do()` **và** test dùng **chung** một hàm ⇒ không thể lệch khoá nữa;
+  3 test mới đi qua chính nó. **Diễn tập**: đổi khoá về `mat_moi_csv` ⇒ **3 test ĐỎ** (đã kiểm, rồi khôi phục).
+- P2: ba nhánh `tuoi/dan_lai/khong_cham` + `buoc_phu_mat_khong_cham` (không vào mẫu số); khối `dinh_nghia`
+  trong payload; script gộp chuyển thành `scripts/gop_cong_mat_theo_buoc.py` (có `--ghi-de`,
+  `lenh_rieng`/`do_luc_rieng`/`nguon_tep`/`git_rev_rieng`, giữ `bam_mat_doan`); artifact con khai
+  `gioi_han` + `clip_trong_git`/`csv_trong_git`.
+- P3: `moi = None` khi cổng câm (+test `TestCongCam`); `la_code_ban`; `duong_cong` chèn ngưỡng RUNTIME
+  và in "(RUNTIME)"; `--out` từ chối ghi đè (trừ `--ghi-de`); cảnh báo `--lenh` rỗng.
+- **Không sửa, thành ticket**: `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md`
+  (P2 lệch 1 bước: phải snapshot `(bam_mat, gan_day)` vào `StampedResult` + ghi `seq` vào CSV — > 1 h,
+  và chưa có phiên nào đếm được số dòng lệch thật ⇒ sửa bây giờ là sửa mù).
+- Đo lại toàn bộ **12 lượt** trên **cây sạch** sau khi commit bản sửa (`git_dirty_code = false` trong
+  từng file; `git_rev` đọc **trong** file, không chép ra đây), số **không đổi**.

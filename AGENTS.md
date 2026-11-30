@@ -1113,8 +1113,8 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   **7 bước ẩn (154–160)** và `đạt thô 10` ⇒ con số 7/32 đã công bố không phải artefact dán lại (nhưng vẫn
   là con số của tiêu chí KHÁC, bullet dưới).
 - **"Bỏ sót 25/32" là so HAI TIÊU CHÍ, không phải 25 lần bỏ sót — và hạ `chua` xuống 0,5 cũng không cứu.**
-  Đo 30-11 (`data/cong_mat_theo_buoc_2026-11-30_metrics.json`, `git_rev 5931645`, `git_dirty_code = false`,
-  12 lượt): 32 bước là "∩/diện tích **MẶT** ≥ 0,5" của `cham_o_tren_chai.py`, còn luật cổng đòi thêm
+  Đo 30-11 (`data/cong_mat_theo_buoc_2026-11-30_metrics.json`, `git_dirty_code = false`, `git_rev` đọc
+  **trong** file, 12 lượt): 32 bước là "∩/diện tích **MẶT** ≥ 0,5" của `cham_o_tren_chai.py`, còn luật cổng đòi thêm
   `chua ≥ 0,6` (phần **MẶT** nằm trong ô) ⇒ chỉ **10/32** bước đạt luật, **22 bước bị TIÊU CHÍ chặn**
   (`chua` 0,26–0,55 — mặt TO HƠN ô). Trong 10 bước đạt luật, cổng ẩn **7**; 3 bước không ẩn là **140, 268**
   (lẻ từng bước, chưa đủ `so_buoc = 2`) và **153** (bước chờ xác nhận) ⇒ đại lượng đúng để phát biểu là
