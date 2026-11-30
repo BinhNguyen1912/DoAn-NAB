@@ -527,3 +527,82 @@ trên 7 phiên và nó đang có tác dụng ở đó. Muốn sửa luật thì 
 **Còn nợ:** (a) mIoU mask vs GT vẫn cần người tô 11 frame; (b) luật cổng MẶT cho ca "ô nằm trên một
 phần mặt to" cần đo trên 7 phiên 28-11 trước khi sửa — chưa làm; (c) clip gốc của chuỗi đo này
 (`data/tmp_testbinh/chai_vaolai.mp4`) vẫn nằm ngoài git (lệnh cắt ở mục đầu file).
+
+---
+
+## Bổ sung (29-11, đi tiếp): cổng MẶT đo LẦN ĐẦU, và vì sao mask vẫn vẽ được lên mặt
+
+### 1. Cổng "nghi đổi đối tượng" bắn 0/320 bước — triệu chứng là THẬT
+
+Đọc 2 CSV 320 bước đã commit (`data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv`,
+`lan10_demoip-co-reid_metrics.csv`):
+
+| phiên | bước | mask rỗng | `nghi_doi_tuong` | `reacquired` |
+|---|---|---|---|---|
+| demoip không re-ID | 320 | 84 | **0** | 0 |
+| demoip + re-ID | 320 | **179** | 0 | **1** |
+
+Và trong 32 bước "ô phủ mặt ≥0,5" (bản chấm `data/clip_test_binh_chai_tim_2026-11-29_metrics.json`),
+**cả 32/32 đều có `mask_area > 0`** và **0/32** nằm trong diện `nghi_doi_tuong`.
+
+⇒ Mask SAI **đã thật sự được vẽ lên mặt**, không phải chỉ là số trong CSV. Trước đây mới chỉ nói
+"32/215 bước ô phủ mặt" — chưa chứng minh được nó có hiện ra màn hình; nay chứng minh được.
+
+Đường đi: chai rời khung ⇒ mask rỗng liền **25 bước** (115–139) ⇒ tới bước 140 mask có lại **trên mặt**.
+`last_bbox` bị đặt `(0,0,0,0)` khi mất dấu (luật 22-11) nên bước 140 **không có mốc để chấm cú nhảy**
+⇒ cổng im. Sau một chuỗi mất dấu, vùng mới được nhận **vô điều kiện**: `bbox_area_ratio` chỉ là cột
+chẩn đoán (`src/metrics_logger.py:197-206`), **không ai tiêu thụ**.
+
+### 2. Cổng MẶT (replay `scripts/cham_cong_mat.py`) — bắt 7, bỏ sót 25
+
+Trạng thái nối y `src/smooth_display.py:389-403` (`chon()` một lần, mask rỗng ⇒ `kiem(frame, None)`,
+`moi_buoc=2`, chốt sau 2 bước liền). Artefact: `data/cong_mat_demoip_2026-11-29_khong-reid_metrics.json`,
+`..._co-reid_metrics.json`.
+
+| | n chấm | cổng ẩn | bắt đúng | ẩn oan |
+|---|---|---|---|---|
+| demoip không re-ID | 236 | **7** (bước 154–160) | 7 | **0** |
+| demoip + re-ID | 141 | **0** | – | 0 |
+
+Bỏ sót 25/32. Lý do đọc từ chính `ly_do` của script: **21 bước `chua` 0,33–0,55 < 0,6**, 1 bước
+`phu` 0,43 < 0,5, 3 bước đủ 3 điều kiện nhưng **lẻ từng bước** (không đủ `so_buoc = 2`).
+`tam` = **True ở 25/25 bước bị bỏ sót** ⇒ thứ chặn không phải "tâm ô ngoài mặt", mà là `chua`
+(phần MẶT nằm trong ô) — **mặt TO HƠN ô** (`mặt ~250×320`, `ô 181–302 px`) nên `chua` thấp dù ô nằm
+trọn trên mặt. Hình học này lần hiệu chuẩn 28-11 (7 phiên) **không có**.
+
+### 3. Chạy THẬT đường web (`tools/live_worker.py --cong-mat`) ⇒ 3, không phải 7
+
+```
+tools/live_worker.py --source data/tmp_testbinh/chai_vaolai.mp4 --out-dir /tmp/cm_worker \
+  --bbox 474,258,113,242 --image-size 192 --vos-every 1 --cong-mat --stop-after-frames 320
+# status.json: bam_mat_n = 3, cong_mat_tat_do_o_chon = false, state = stopped, 320 frame
+```
+Hai đường **khác tích hợp** (worker không có `--mask-threshold -1.0` nên mask không nở; và không có
+re-ID — `grep reid src/live_tracking.py` = 0) ⇒ **cấm trộn** con số 7 (CLI `--smooth`) với 3 (worker/web).
+
+### 4. Kết quả ÂM TÍNH: luật DIỆN TÍCH không tách được vùng mặt
+
+`bbox_area_ratio` (EMA tỉ lệ diện tích ô):
+
+| nhóm | n | min | median | max | ≥ 1,8 |
+|---|---|---|---|---|---|
+| bước ô phủ mặt | 32 | 0,82 | 1,56 | 3,17 | **11** |
+| bước bám chai | 195 | 0,19 | 0,89 | 3,28 | **8** |
+
+⇒ thêm luật "diện tích bất thường ⇒ nghi" sẽ **báo oan trên chính clip này** (8 bước bám chai bị nghi).
+Đúng chiều với bằng chứng 23-11 (mask_area lớn nhất chỉ 2,0× trung vị, cổng diện tích không cứu được).
+
+### 5. Kết luận cho kịch bản của người dùng
+
+"Vật rời khung rồi vào lại" ⇒ cơ chế **duy nhất** đo được là **`--reid-cue object`**: 0/120 bước phủ
+mặt, 179 bước không vẽ gì khi chai vắng, 1 lần nhận lại. Cổng MẶT (bản đang ship) **không** chữa được
+triệu chứng (7/32) và **không được** hạ ngưỡng theo đúng một clip này (28-11 hiệu chuẩn trên 7 phiên).
+Lệnh cho demo: `./run demoip --reid-cue object` (cờ người dùng đứng sau nên đè được mặc định).
+
+### 6. Nợ
+
+- **mIoU mask vs GT** — vẫn cần người tô ~11 frame (có chai / chai vắng / 292–295); bộ mask đã dump sẵn.
+- Replay cổng chỉ đúng cho đường CLI `--smooth`; muốn con số cho web phải **ghi `bam_mat` từng bước**
+  ở worker (hiện chỉ có `bam_mat_n` tổng).
+- CSV + clip nguồn: CSV đã lưu vào `data/testbinh_1129_lan*_metrics.csv`; **clip cắt**
+  `data/tmp_testbinh/chai_vaolai.mp4` vẫn ở thư mục tạm (gitignore) — lệnh cắt ghi ở log 29-11 (mục đầu).

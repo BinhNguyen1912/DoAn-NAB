@@ -500,6 +500,17 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   bị mặt phủ, còn "ô phủ mặt" của `cham_o_tren_chai.py` có mẫu số là **diện tích MẶT** ⇒ cấm so trực
   tiếp. ⇒ **cổng MẶT không thay được `--reid`** cho kịch bản "vật rời khung rồi vào lại"; **cấm** hạ
   `nguong_phu_mat` theo đúng một clip này (28-11 hiệu chuẩn trên 7 phiên).
+  **Bổ sung 29-11 (đo tiếp, cùng clip):** (a) cổng "nghi đổi đối tượng" bắn **0/320** bước trên đường
+  KHÔNG re-ID, và **32/32** bước "ô phủ mặt" đều có `mask_area > 0` ⇒ mask SAI **thật sự được VẼ**
+  (trước đó mới chỉ suy từ CSV); nguyên nhân: chai rời khung ⇒ mask rỗng **25 bước liền** (115–139) ⇒
+  `last_bbox` bị đặt `(0,0,0,0)` nên bước 140 **không có mốc để chấm cú nhảy** ⇒ sau một chuỗi mất dấu,
+  vùng mới được nhận **vô điều kiện** (`bbox_area_ratio` chỉ là cột chẩn đoán, `metrics_logger.py:197-206`,
+  không ai tiêu thụ). (b) Chạy THẬT `tools/live_worker.py --cong-mat` trên cùng clip cho `bam_mat_n`
+  **3**, còn replay theo `smooth_display` cho **7** ⇒ hai tích hợp KHÁC nhau (worker không có
+  `--mask-threshold -1.0`, không có re-ID) — **cấm trộn** hai số. (c) Kết quả ÂM TÍNH cho luật diện tích:
+  `bbox_area_ratio >= 1,8` ở **11/32** bước phủ mặt nhưng cũng **8/195** bước bám chai ⇒ thêm luật diện
+  tích là **báo oan**, đừng làm lại. Artefact `data/cong_mat_demoip_2026-11-29_{khong-reid,co-reid}_metrics.json`
+  + 2 CSV `data/testbinh_1129_lan9|10_*`.
   Muốn chấm đúng thì tô GT mask ~11 frame (có chai, chai vắng, và 292–295) rồi `./run miou score`:
   bộ frame + mask của **cả hai** cấu hình đã dump sẵn, lệnh cụ thể ở log
   `docs/task/29-11-2026-do-o-bam-phu-mat.md`.
