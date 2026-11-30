@@ -870,7 +870,8 @@ def _write_run_info(args, metrics=None):
                                and getattr(args, "cong_mat", False)) else None),
         # 30-11: `hieu_luc = None` chỉ nói "chưa dò tới model", KHÔNG nói phiên đã sống được mấy bước
         # của cổng. `cham_n = 0` ⇒ phiên thoát trước khi chọn ô; `> 0` + `hieu_luc = null` ⇒ cổng được
-        # hỏi nhưng chưa bước nào có mask / ô hợp lệ (ticket `hieu-luc-null-hai-nghia`).
+        # hỏi nhưng chưa bước nào có mask / ô hợp lệ (ticket `hieu-luc-null-hai-nghia`). Đây là số bước
+        # **ĐÃ PHÁT** mà cổng được hỏi (cận dưới của số lần `kiem()`), KHÔNG phải số bước dò được mặt.
         cong_mat_cham_n=(int(getattr(args, "_cong_mat_cham_n", 0) or 0)
                          if (getattr(args, "_co_cong_nghi", True)
                              and getattr(args, "smooth", False)

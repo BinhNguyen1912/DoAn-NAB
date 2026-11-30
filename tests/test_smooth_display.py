@@ -1588,6 +1588,7 @@ class TestCongMatTuKhai:
         def __init__(self, phu_mat=False):
             self.phu_mat = phu_mat
             self.n = 0
+            self.goi = []          # bbox của từng lần gọi `kiem` (`None` = bước mask rỗng)
             self._gd = {}
 
         def chon(self, frame, bbox):
@@ -1595,6 +1596,7 @@ class TestCongMatTuKhai:
 
         def kiem(self, frame, bbox):
             self.n += 1
+            self.goi.append(bbox)
             self._gd = {"phu": 0.0, "chua": 0.0, "tam": False, "n_mat": 1, "moi": True}
             return False
 
@@ -1603,6 +1605,7 @@ class TestCongMatTuKhai:
 
         def reset(self):
             self.n = 0
+            self.goi = []
             self._gd = {}
 
         def bo_qua(self):
@@ -1637,7 +1640,7 @@ class TestCongMatTuKhai:
             src.stop()
 
     @staticmethod
-    def _chay(tmp_path, write_video, cong):
+    def _chay(tmp_path, write_video, cong, mask_rong=False):
         import time as _t
 
         from src.live_pipeline import QUIT_KEYS
@@ -1659,7 +1662,8 @@ class TestCongMatTuKhai:
 
             def _res(self):
                 mask = np.zeros((120, 200), bool)
-                mask[10:50, 10:50] = True
+                if not mask_rong:
+                    mask[10:50, 10:50] = True
                 return TrackingResult(frame_idx=0, mask=mask, bbox=(10, 10, 50, 50),
                                       score=1.0, elapsed_ms=20.0)
 
@@ -1696,3 +1700,18 @@ class TestCongMatTuKhai:
         assert s.cong_mat_co_model is None
         assert s.cong_mat_tat_do_o_chon is None
         assert s.cong_mat_cham_n == 0
+
+    def test_mask_rong_van_la_buoc_cong_duoc_hoi(self, tmp_path, write_video):
+        """"Được HỎI" ≠ "dò được mặt": mask RỖNG vẫn gọi `kiem(frame, None)` ⇒ `cham_cong = True`.
+
+        Ca này trước 30-11 không có test nào (review vòng 12, P3#7). Thiếu nó thì ai "sửa"
+        `cham_cong = bool(mask.any())` vẫn thấy cả suite xanh, trong khi `cong_mat_cham_n` tụt về 0 và
+        `hieu_luc = null` quay lại nghĩa "cổng câm" — đúng cái đang phải tách.
+        """
+        cong = self._Cong(phu_mat=False)
+        s = self._chay(tmp_path, write_video, cong, mask_rong=True)
+        assert s.processed >= 2
+        assert s.cong_mat_cham_n == s.processed, "mỗi bước ĐÃ PHÁT đều hỏi cổng, kể cả bước mask rỗng"
+        assert cong.n >= s.processed, "cổng phải được GỌI thật, không chỉ được đếm"
+        assert None in cong.goi, "mask rỗng ⇒ `kiem(frame, None)` (không có ô để chấm mặt)"
+        assert s.cong_mat_tat_do_o_chon is False

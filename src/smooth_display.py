@@ -116,10 +116,11 @@ class StampedResult:
     # SAU publish ⇒ dòng của bước N mang số của bước N+1. Đã ĐO: 3/13 dòng của một phiên khoẻ (vòng
     # hiển thị 250 ms/bước) lệch kiểu này. Chốt ở CÙNG khoá với `bam_mat`/`gan_day`.
     reid: dict = field(default_factory=dict)
-    # Bước này cổng MẶT có được HỎI không (kể cả khi nó trả sớm vì mask rỗng / ô suy biến ⇒ không dò
-    # tới YuNet). `bool(gan_day)` hiện cũng nói đúng điều đó (`do_gan_day()` không bao giờ rỗng), nhưng
-    # đếm bằng một cờ riêng để `run_info.cong_mat_cham_n` không phụ thuộc chi tiết đó — ticket
-    # `.scratch/cong-mat/ticket-hieu-luc-null-hai-nghia.md`.
+    # Bước này cổng MẶT có được HỎI không (kể cả khi nó trả sớm vì mask rỗng / ô suy biến ⇒ KHÔNG dò
+    # tới YuNet). `gan_day` rỗng chỉ vì **caller** (`_loop`) gán `{}` khi không hỏi cổng —
+    # `CongMat.do_gan_day()` không bao giờ rỗng — nên `bool(gan_day)` trùng `cham_cong`, nhưng đó là quy
+    # ước của `_loop`, không phải thuộc tính của cổng; vì thế đếm bằng cờ riêng để
+    # `run_info.cong_mat_cham_n` không phụ thuộc chi tiết đó (ticket `hieu-luc-null-hai-nghia`).
     cham_cong: bool = False
 
     @property
@@ -296,10 +297,16 @@ class InferenceWorker:
     def tat_do_o_chon(self):
         """Ô CHỌN đã TỪNG phủ khuôn mặt ⇒ cổng MẶT bị tắt (ít nhất một lần). `None` = không có cổng.
 
-        Sticky, cùng nghĩa với `LiveStatus.cong_mat_tat_do_o_chon` của đường web: nếu CLI để nghĩa
-        khác thì hai artifact cùng tên nói hai chuyện. Nhờ cờ này, `bam_mat_n = 0` + `hieu_luc = true`
-        không còn đọc thành "cổng bật, chưa gặp mặt" khi cổng đã bị tắt vì người dùng chọn đúng mặt
-        (ticket `ticket-run-info-thieu-tat-do-o-chon.md`).
+        Sticky, cùng nghĩa với **nhánh `chon()`** của đường web (`LiveStatus.cong_mat_tat_do_o_chon`) —
+        nếu CLI để nghĩa khác thì hai artifact cùng tên nói hai chuyện. Nhờ cờ này, `bam_mat_n = 0` +
+        `hieu_luc = true` không còn đọc thành "cổng bật, chưa gặp mặt" khi cổng đã bị tắt vì người dùng
+        chọn đúng mặt (ticket `ticket-run-info-thieu-tat-do-o-chon.md`).
+
+        ⚠ Đường web còn **đường thứ hai** tắt cổng: nút "Vẫn đúng, tiếp tục" (`live_tracking.py:2436`,
+        `confirm`) đặt `cho_phep_bam_mat = True` mà **không** đặt cờ này ⇒ ở ca đó `status.json` cho
+        `false` trong khi CLI cho `true`. Hở đã biết, ticket
+        `.scratch/cong-mat/ticket-web-confirm-tat-cong-khong-khai.md` — đừng đọc hai artifact đó là
+        "cùng một phép đo" cho tới khi sửa.
         """
         with self._lock:
             if self._cong_mat is None:
@@ -394,10 +401,12 @@ class InferenceWorker:
                     if self._cong_mat is not None and self._can_chon_cong:
                         # Ô CHỌN phủ mặt ⇒ người dùng muốn bám MẶT: cổng phải im (`chon()` ghi nhớ).
                         self._cho_phep_bam_mat = bool(self._cong_mat.chon(frame, bbox))
-                        if self._cho_phep_bam_mat:
-                            self._tat_do_o_chon = True
                         with self._lock:
                             self._bam_mat = False
+                            if self._cho_phep_bam_mat:
+                                # Ghi DƯỚI lock như `_bam_mat` (accessor đọc dưới lock); ghi ngoài
+                                # lock chỉ tạo cảm giác an toàn (review 30-11, P3#5).
+                                self._tat_do_o_chon = True
                     with self._lock:
                         self._started = True
                 elif self._reid is not None:
@@ -698,9 +707,10 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
                     summary.bam_mat_n += 1
                 if stamped.cham_cong:
-                    # 30-11: đếm bước cổng ĐƯỢC HỎI (không phải số bước dò được mặt) để
-                    # `cong_mat_hieu_luc = null` còn phân biệt "thoát trước khi chọn ô" (`0`) với
-                    # "cổng sống nhưng chưa lần nào dò tới YuNet" (`> 0`).
+                    # 30-11: đếm bước **ĐÃ PHÁT** mà cổng ĐƯỢC HỎI (≠ số bước dò được mặt). Đếm ở đây
+                    # nên là **cận dưới** của số lần `CongMat.kiem()` — vòng hiển thị bỏ publish là
+                    # chuyện đã đo (`buoc_seq_lech`). Đủ để `cong_mat_hieu_luc = null` phân biệt "thoát
+                    # trước khi chọn ô" (`0`) với "cổng sống nhưng chưa lần nào dò tới YuNet" (`> 0`).
                     summary.cong_mat_cham_n += 1
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,

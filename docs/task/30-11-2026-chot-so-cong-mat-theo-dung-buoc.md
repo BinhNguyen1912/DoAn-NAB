@@ -120,12 +120,13 @@
 ## 📌 Việc cần làm tiếp (Next steps)
 - [ ] Chạy MỘT phiên `./run demoip` (hoặc `--smooth` trên clip) sau thay đổi này rồi đọc
       `buoc_seq_lech` trong artifact `scripts/do_hieu_qua_cong_mat.py` ⇒ có số thật thay cho ước lượng 1 %.
-- [ ] `cong_mat_hieu_luc = None` vẫn có HAI nghĩa ("cổng không bật" và "cổng bật mà chưa dò lần nào") ⇒ thêm
+- [x] `cong_mat_hieu_luc = None` vẫn có HAI nghĩa ("cổng không bật" và "cổng bật mà chưa dò lần nào") ⇒ thêm
       `cong_mat_cham_n` (số bước cổng đã chấm) để tách (P3 review vòng 4) — ticket
-      `.scratch/cong-mat/ticket-hieu-luc-null-hai-nghia.md`.
-- [ ] `run_info` (CLI) vẫn thiếu `cong_mat_tat_do_o_chon` (chỉ `status.json` có) ⇒ chọn ô phủ mặt cho ra
+      `.scratch/cong-mat/ticket-hieu-luc-null-hai-nghia.md`. **XONG 30-11 (`94f362d`)** — xem mục "➕ Bổ sung
+      cuối phiên" ở cuối file.
+- [x] `run_info` (CLI) vẫn thiếu `cong_mat_tat_do_o_chon` (chỉ `status.json` có) ⇒ chọn ô phủ mặt cho ra
       `cong_mat: true` + `hieu_luc: true` + `bam_mat_n: 0` = đọc y "cổng bật, chưa gặp mặt" — ticket
-      `.scratch/cong-mat/ticket-run-info-thieu-tat-do-o-chon.md`.
+      `.scratch/cong-mat/ticket-run-info-thieu-tat-do-o-chon.md`. **XONG 30-11 (`94f362d`)**.
 - [ ] `scripts/cham_cong_mat.py` (replay) chưa đọc `buoc_seq` — CSV trước 30-11 không có cột nên chưa cần,
       nhưng phiên mới thì có thể kiểm chéo thêm một lớp.
 - [ ] Đường WEB (`src/live_tracking.py`) vẫn **không** ghi `mat_*` (chỉ có `bam_mat`/`bam_mat_n`) ⇒ muốn
@@ -137,3 +138,66 @@
 - Ticket: `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md` (đã đóng, ghi rõ phần còn hở).
 - Log phiên trước: `docs/task/30-11-2026-mat-moi-va-cham-lai-cong-theo-buoc.md`.
 - `docs/thuoc-do-bam-dung.md` (vì sao `drift_iou`/`stability` không phải thước đo độ chính xác).
+
+---
+
+## ➕ Bổ sung cuối phiên 30-11 — đóng 2 ticket P3 (commit `94f362d`) + review vòng 12
+
+**Input:** hai ticket P3 từ review vòng 4/5 —
+`.scratch/cong-mat/ticket-hieu-luc-null-hai-nghia.md` và `ticket-run-info-thieu-tat-do-o-chon.md`.
+
+**Xử lý (5 file, +243/−5):**
+
+- `StampedResult.cham_cong` (chốt lúc publish, cùng khoá với `bam_mat`/`gan_day`/`reid`) +
+  `InteractiveSummary.cong_mat_cham_n` + `run_info.cong_mat_cham_n` = số bước **ĐÃ PHÁT** mà cổng MẶT
+  được HỎI (⇒ **cận dưới** của số lần `CongMat.kiem()`; vòng hiển thị bỏ publish là chuyện đã đo).
+- `InferenceWorker._tat_do_o_chon` (sticky, gán **dưới lock** như `_bam_mat`) + accessor
+  `tat_do_o_chon()` + `InteractiveSummary.cong_mat_tat_do_o_chon` + `run_info.cong_mat_tat_do_o_chon`.
+- Cả hai khoá đi qua **cùng** guard `_co_cong_nghi` như 5 cờ cổng khác ⇒ đường headless ra `None`,
+  không phải `0`/`False`.
+
+**Output / Kết quả đo được:**
+
+- `./run lint` → **All checks passed**. `pytest -m "not slow"` → **exit 0, 100 %, 2 skipped** (chạy trên
+  cây trước bản sửa comment/lock); sau đó chạy lại `tests/test_smooth_display.py` +
+  `tests/test_run_live_helpers.py` → **92 passed**.
+- **4 diễn tập ĐỎ**: bỏ dòng `_tat_do_o_chon = True` ⇒ **2** test đỏ; `cham_cong=False` lúc publish ⇒
+  **2** đỏ; bỏ guard `_co_cong_nghi` ⇒ **1** đỏ; buộc `cham_cong` vào `mask.any()` ⇒ **1** đỏ
+  (`test_mask_rong_van_la_buoc_cong_duoc_hoi`, thêm trong vòng 12).
+- Định nghĩa phải nhớ (ticket A **đã đính chính** câu "không thể" của chính nó): `cham_n = 0` +
+  `hieu_luc = null` ⇒ phiên thoát **trước khi chọn ô**; `cham_n > 0` + `null` ⇒ cổng **sống** nhưng chưa
+  bước nào dò tới YuNet (mask rỗng / ô suy biến).
+
+**Vấn đề & cách xử lý:**
+
+- **Review độc lập vòng 12**: công cụ `task` (backend herdr) **treo 45 phút, không trả kết quả** ⇒ theo
+  §9.3 chuyển sang tiến trình `pi -p --provider mistral-bridge --tools read,bash` (session riêng, chỉ đọc;
+  lần đầu gọi provider `mistral` bị **402 hết hạn mức**, phải chỉ định `mistral-bridge`). Kết quả:
+  **MERGE ĐƯỢC**, **0 P0**, 1 P1 + 2 P2 + 5 P3 — đã sửa hết phần sửa được:
+  - **P1** ticket tự khai "Log: … mục bổ sung cuối phiên" mà mục đó **chưa tồn tại** ⇒ chính là mục này
+    (và Next steps đã đánh `[x]`).
+  - **P2** `cham_n` bị gọi là "số bước cổng được HỎI" trong 4 comment, trong khi nó là "số bước **ĐÃ
+    PHÁT** mà cổng được hỏi" ⇒ sửa cả 4 (AGENTS §6 + docstring + vòng hiển thị + `run_info`).
+  - **P2** đường web có **đường thứ hai** tắt cổng (nút `confirm`, `src/live_tracking.py:2439`) mà
+    **không** đặt `cong_mat_tat_do_o_chon` ⇒ hai artifact cùng tên khác nghĩa. Sửa là **quyết định nghĩa**
+    (một cờ hay hai cờ, có đổi schema) ⇒ mở ticket
+    `.scratch/cong-mat/ticket-web-confirm-tat-cong-khong-khai.md`, và **ghi rõ hở này** trong docstring.
+  - **P3** câu "`bool(gan_day)` cũng nói đúng điều đó" ngược lý do ⇒ viết lại ("`gan_day` rỗng là do
+    **caller** gán `{}`, `do_gan_day()` không bao giờ rỗng").
+  - **P3** ghi `_tat_do_o_chon` ngoài lock trong khi accessor đọc dưới lock ⇒ gán dưới lock.
+  - **P3** dòng bảng `cham_n > 0` + `hieu_luc = null` chỉ xảy ra khi `_can_chon_cong = False` ⇒ ghi chú
+    vào ticket, đừng trích như "ca đã gặp".
+  - **P3 (đã sửa)** thiếu test **mask rỗng** — đúng ca làm "hỏi ≠ dò được mặt" có nghĩa ⇒ thêm test.
+  - **P3 (chưa sửa)** `cham_cong` không vào CSV ⇒ `run_info.cong_mat_cham_n` chưa tái lập được offline.
+- **Cây làm việc có việc của PHIÊN KHÁC**: `src/reid.py`, `src/appearance.py`, `src/track_identity.py` +
+  3 test tương ứng (mtime 13:54–14:09) ⇒ `git status` trông như "diff của tôi có 10 file". **Không đụng**;
+  commit `94f362d` stage đúng 5 file của mình (`git diff --stat` sau commit chỉ còn việc của phiên kia).
+  Cũng vì thế **không chạy** `./run demoip` hôm nay (máy đang bận + `--smooth` import `reid` đang sửa dở).
+- **`nohup … &` trong `wsl -e bash -lc` không tạo được file log** (tiến trình chết cùng shell, `/tmp/lane12.log`
+  không tồn tại dù `echo $!` in ra PID) ⇒ chạy làn nền bằng `tools.process.start` của harness.
+
+**Next steps (bổ sung):**
+
+- [ ] `cham_cong` vào `metrics_logger` (cột CSV) để `run_info.cong_mat_cham_n` **tái lập được** từ artifact.
+- [ ] `.scratch/cong-mat/ticket-web-confirm-tat-cong-khong-khai.md` — quyết một cờ hay hai cờ rồi sửa đủ
+      6 tầng như AGENTS §6 dặn.

@@ -1141,8 +1141,13 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   (`tests/test_smooth_display.py::TestCongMatChotTheoBuoc` + `TestDongCsvKhopBuoc` monkeypatch 8 accessor của
   worker thành `raise`), **đã diễn tập ĐỎ**: bỏ snapshot ⇒ **3** test đỏ; bỏ nhánh "không chấm ⇒ `{}`" ⇒ 1 đỏ;
   ghi `mat_n` thẳng ⇒ 1 đỏ.
-  Kèm: `run_info` đường CLI nay có `cong_mat_hieu_luc` (`True` có model · `False` cổng **CÂM** · `None` cổng
-  không bật **hoặc** cổng bật mà chưa dò lần nào — hai nghĩa này CHƯA tách được, ticket đang mở) ⇒
-  `cong_mat: true` + `bam_mat_n: 0` không còn đọc nhầm thành "cổng bật, chưa gặp mặt" khi thiếu
-  `models/face/*.onnx` (review 30-11, P2-C).
+  Kèm: `run_info` đường CLI nay có `cong_mat_hieu_luc` (`True` có model · `False` cổng **CÂM** · `None` =
+  chưa dò tới YuNet lần nào), `cong_mat_cham_n` = **số bước cổng ĐƯỢC HỎI** (`StampedResult.cham_cong`) và
+  `cong_mat_tat_do_o_chon` = ô CHỌN **đã từng** phủ mặt ⇒ cổng bị tắt. Đọc đúng ba khoá đó:
+  `cong_mat: false/null` ⇒ cổng không bật; `true` + `cham_n = 0` ⇒ phiên thoát **trước khi chọn ô**;
+  `true` + `cham_n > 0` + `hieu_luc = null` ⇒ cổng **sống nhưng chưa bước nào dò tới YuNet** (mask rỗng /
+  ô suy biến — đúng ca mà ticket cũ ghi nhầm là "không thể"); `true` + `hieu_luc = true` + `bam_mat_n = 0`
+  ⇒ **chưa gặp mặt** *hoặc* **cổng đã bị tắt vì ô chọn phủ mặt** ⇒ phải đọc `cong_mat_tat_do_o_chon` mới
+  tách được. `cham_n` là số bước cổng được HỎI, **không** phải số bước dò được mặt (cấm làm mẫu số recall).
+  Đường **headless** cho cả ba khoá `None`, không phải `0`/`False` (review 30-11, P2-C + P3 vòng 4/5).
   Log: `docs/task/30-11-2026-chot-so-cong-mat-theo-dung-buoc.md`.
