@@ -224,7 +224,9 @@
       "buoc_o_phu_mat_n": 24,
       "phu_mat_n": 215,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan1_khong-reid_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "reid_final",
@@ -282,7 +284,9 @@
       "buoc_o_phu_mat_n": 0,
       "phu_mat_n": 120,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan2_reid-object_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "base_lan2",
@@ -490,7 +494,9 @@
       "buoc_o_phu_mat_n": 24,
       "phu_mat_n": 215,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan3_khong-reid_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "base_lan3",
@@ -698,7 +704,9 @@
       "buoc_o_phu_mat_n": 24,
       "phu_mat_n": 215,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan4_khong-reid_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "reid_lan2",
@@ -756,7 +764,9 @@
       "buoc_o_phu_mat_n": 0,
       "phu_mat_n": 120,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan5_reid-object_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "reid_lan3",
@@ -814,7 +824,9 @@
       "buoc_o_phu_mat_n": 0,
       "phu_mat_n": 120,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan6_reid-object_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "baseline",
@@ -1089,7 +1101,9 @@
       "buoc_o_phu_mat_n": 26,
       "phu_mat_n": 430,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan7_khong-reid_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "lan_chay": "reid_obj",
@@ -1227,7 +1241,9 @@
       "buoc_o_phu_mat_n": 0,
       "phu_mat_n": 308,
       "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan8_reid-object_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "schema": 1,
@@ -1451,7 +1467,9 @@
       "git_dirty_code_raw": true,
       "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
       "buoc_o_phu_mat_n": 32,
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     },
     {
       "schema": 1,
@@ -1517,7 +1535,9 @@
       "git_dirty_code_raw": true,
       "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
       "buoc_o_phu_mat_n": 0,
-      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00",
+      "csv_luu": "data/testbinh_1129_lan10_demoip-co-reid_metrics.csv",
+      "csv_luu_ghi_chu": "bản lưu của CSV ghi trong `lenh` (CSV gốc ở `data/tmp_*` — bị gitignore, clone sạch không có)"
     }
   ],
   "schema_doi": "schema 2 (29-11): moi dong co git_dirty_code la BOOL (truoc do co dong la chuoi 'true (...)' va 2 dong thieu han khoa), phu_mat_n la mau so tuong minh, buoc_o_phu_mat_50 la LIST frame (truoc do co dong la int)"
