@@ -86,7 +86,7 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               # nào phân biệt. Ba cột cũ GIỮ NGUYÊN nghĩa (artifact cũ vẫn đọc được).
               "mat_moi",
               # 30-11-2026: số thứ tự lần SUY LUẬN (`StampedResult.seq`) mà dòng này lấy số liệu.
-              # Dùng để kiểm chéo "dòng CSV ↔ bước VOS": trước 30-11 vòng hiển thị đọc `bam_mat` và
+              # Dùng để ghi "bước nào sinh ra số liệu trong dòng" (cột `buoc_seq`): trước 30-11 vòng hiển thị đọc `bam_mat` và
               # `do_gan_day()` ở hai thời điểm SAU publish, nên dòng của bước N có thể mang nguyên
               # liệu cổng của bước N+1 (ticket `lech-buoc-smooth-display`). TRỐNG = đường không đi
               # qua `InferenceWorker` (headless/web) ⇒ chưa khai.
@@ -358,7 +358,9 @@ class MetricsLogger:
                     # (`moi_buoc = 2`) ⇒ `mat_*` là số DÁN LẠI, không phải phép đo của frame này.
                     # TRỐNG = bước đó cổng không chấm. Chấm offline phải lọc theo cột này.
                     "" if r.mat_moi is None else (1 if r.mat_moi else 0),
-                    # Bước VOS mà dòng này thuộc về (kiểm chéo với `bam_mat`/`mat_*`).
+                    # Lần suy luận sinh ra số liệu của dòng: đúng cho 27 cột lấy từ `StampedResult`
+                    # (`bam_mat`, `mat_*`, 9 cột re-ID…). Ba cột `bbox_area_*` thì tính ngay trong
+                    # `MetricsLogger.log()` từ `bbox_w/h` của chính dòng; `nghi_doi_tuong` do vòng HIỂN THỊ.
                     "" if r.buoc_seq is None else str(int(r.buoc_seq)),
                 ])
         return str(path)

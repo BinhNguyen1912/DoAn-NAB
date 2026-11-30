@@ -1262,7 +1262,8 @@ class TestCongMatChotTheoBuoc:
     Trước 30-11 vòng hiển thị gọi `worker.bam_mat()` / `worker.do_gan_day()` **sau** khi publish,
     mà publish xong worker chạy `kiem()` cho kết quả KẾ TIẾP ⇒ dòng CSV của `seq N` mang nguyên
     liệu của bước `N+1` (ước ~1 % số dòng). Test dưới đây đỏ ngay khi bỏ phần chốt trong
-    `StampedResult` (đã diễn tập: trả `bam_mat/gan_day` về đọc từ worker ⇒ 2 test đỏ).
+    `StampedResult` (đã diễn tập: bỏ snapshot ⇒ **3** test đỏ; trả `bam_mat`/`gan_day` về đọc từ worker
+    ⇒ **1** test đỏ — ca cuối là `TestDongCsvKhopBuoc`, nhờ monkeypatch 8 accessor thành `raise`).
     """
 
     class _CongDay:

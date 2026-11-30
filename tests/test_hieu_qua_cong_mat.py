@@ -278,7 +278,7 @@ class TestBaNhanhVaCongCam:
 
 
 class TestKiemSeq:
-    """Cột `buoc_seq` (30-11): kiểm chéo "dòng CSV ↔ bước VOS" — ticket `lech-buoc-smooth-display`."""
+    """Cột `buoc_seq` (30-11): dòng CSV thuộc BƯỚC nào — ticket `lech-buoc-smooth-display`."""
 
     def _b(self, i, seq):
         return {"buoc": i, "buoc_seq": seq}
@@ -340,3 +340,23 @@ class TestKiemSeq:
         b = _buoc_chi_tiet(3, R(), (0, 0, 10, 10), 0.5, True)
         assert b["buoc_seq"] == 12, "khoá phải khớp `_kiem_seq`/`_tong_hop` (bài học P0 30-11)"
         assert "mat_moi" in b and "mat_phu_csv" in b
+
+    def test_bang_in_duoc_dong_buoc_seq(self):
+        """`_bang` phải in được dòng `buoc_seq` (và không nổ khi payload cũ thiếu khoá)."""
+        from scripts.do_hieu_qua_cong_mat import _bang, _kiem_seq, _tong_hop
+
+        t = _tong_hop([])
+        t["nguyen_lieu_co"] = 0
+        t["nguyen_lieu_tong"] = 0
+        p = {"clip": "x", "cong_mat": True, "frames": 1, "anh_xa": 1.0, "ti_le_bu": 1.0, "tong": t}
+        s = _bang(p)
+        assert "buoc_seq" in s, "số ra artifact mà không in/nghĩa thì người đọc không biết dùng"
+        # Payload cũ (trước 30-11) không có khoá ⇒ in 0 dòng + "CHƯA KẾT LUẬN", không KeyError.
+        assert "CHƯA KẾT LUẬN" in s
+        # Chiều ngược lại: payload CÓ số phải in ra đúng số (nếu không, dòng in ra vô nghĩa).
+        t2 = dict(t)
+        t2.update(_kiem_seq([{"buoc_seq": 1}, {"buoc_seq": 3}]))
+        s2 = _bang({**p, "tong": t2})
+        assert "2 dòng có cột" in s2, f"phải in số dòng có cột, không phải 0: {s2!r}"
+        assert "lệch liền kề=1" in s2
+        assert "CHƯA KẾT LUẬN" not in s2

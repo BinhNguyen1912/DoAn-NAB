@@ -60,8 +60,8 @@ class TestCsv:
                            # 30-11: 1 = YuNet dò THẬT ở bước này / 0 = dùng lại danh sách mặt của
                            # bước trước / trống = cổng không chấm bước đó.
                            "mat_moi",
-                           # 30-11: số thứ tự lần SUY LUẬN mà dòng này lấy số liệu (kiểm chéo
-                           # dòng CSV ↔ bước VOS; trống = đường không khai).
+                           # 30-11: lần SUY LUẬN sinh ra số liệu của dòng (trống = đường
+                           # không khai; `nghi_doi_tuong` thì do vòng HIỂN THỊ quyết).
                            "buoc_seq"]
         assert len(rows) == 6  # header + 5 dòng
         # So 6 cột đầu + "mọi cột sau đều TRỐNG" thay vì liệt kê 29 ô: mỗi lần thêm cột chẩn đoán ở

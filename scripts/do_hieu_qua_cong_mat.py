@@ -81,9 +81,9 @@ def _buoc_chi_tiet(i, r, o, phu, co_mat):
         # 30-11: `False` = bước đó cổng dùng lại danh sách mặt của lần dò TRƯỚC (cách 1…`moi_buoc-1`
         # bước) ⇒ `mat_phu_csv`/`bam_mat` không phải phép đo của frame này (xem `_tong_hop`).
         "mat_moi": None if mat_moi is None else bool(mat_moi),
-        # 30-11: số thứ tự lần SUY LUẬN mà dòng này mang số liệu (cột `buoc_seq`, ở CUỐI CSV). Dùng
-        # để kiểm chéo "dòng ↔ bước": dòng của bước N từng mang nguyên liệu cổng của bước N+1
-        # (ticket `lech-buoc-smooth-display`). TRỐNG = CSV sinh trước cột này / đường không khai.
+        # 30-11: số thứ tự lần SUY LUẬN sinh ra số liệu của dòng (cột `buoc_seq`, ở CUỐI CSV). Dùng để
+        # biết "dòng thuộc BƯỚC nào" (trước 30-11 dòng của bước N từng mang số của bước N+1 — ticket
+        # `lech-buoc-smooth-display`). TRỐNG = CSV sinh trước cột này / đường không khai.
         "buoc_seq": getattr(r, "buoc_seq", None),
     }
 
@@ -328,8 +328,10 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
     nguyen_lieu = [b for b in co_mask if b["mat_phu_csv"] is not None]
     tong["nguyen_lieu_co"] = len(nguyen_lieu)
     tong["nguyen_lieu_tong"] = len(co_mask)
-    # Kiểm chéo "dòng CSV ↔ bước VOS" (30-11): `buoc_seq` phải TĂNG ĐÚNG 1 mỗi dòng. Lệch = dòng
-    # mang số của bước khác (race `lech-buoc-smooth-display` cũ) hoặc nguồn file lặp `frame_idx`.
+    # `buoc_seq` (30-11) = `StampedResult.seq`, chốt CÙNG khoá với `bam_mat`/`mat_*` ⇒ nó nói "số liệu
+    # trong dòng đến từ CÙNG một lần suy luận". `lech > 0` chỉ có nghĩa **vòng hiển thị BỎ một lần
+    # publish** (bình thường khi vẽ chậm hơn suy luận) — KHÔNG phải "dòng mang số của bước khác" và
+    # KHÔNG phát hiện được race `lech-buoc-smooth-display` (review vòng 4+5, P1).
     tong.update(_kiem_seq(buoc))
     # `.scratch/` là VÙNG NHÁP do AGENTS §8 quy định (ticket/plan/log tạm) — không phải source. Tính nó
     # vào `git_dirty_code` là báo bẩn GIẢ: đo trên cây sạch vẫn ra `dirty_code=True` (đã gặp 29-11, 2
@@ -366,6 +368,9 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
             "buoc_phu_mat_do_duoc": "mẫu số `recall` = bước phủ mặt + cổng CÓ chấm + mặt DÒ TƯƠI",
             "recall_gop/chinh_xac_gop": "mẫu số GỘP cả bước dán lại = định nghĩa trước 30-11 (để so số cũ)",
             "mat_moi": "1 = YuNet dò thật ở bước đó; 0 = dùng lại danh sách mặt của lần dò trước",
+            "buoc_seq_lech": "số lần dòng KHÔNG liền kề dòng trước (vòng hiển thị bỏ một lần publish) "
+                             "— KHÔNG phải bằng chứng 'dòng mang số của bước khác'",
+            "buoc_seq_chua_ket_luan": "True = < 2 dòng có `buoc_seq` ⇒ chưa nói được gì",
         },
         "giay_chay": round(time.perf_counter() - t0, 1),
         "git_rev": rev,
@@ -399,6 +404,12 @@ def _bang(payload):
         f"  mask bị ẩn={t['dien_tich_mask_bi_an']} px ({t['buoc_bi_an_con_mask']} bước)",
         f"nguyên liệu CSV (`mat_phu`): {t['nguyen_lieu_co']}/{t['nguyen_lieu_tong']} bước có mask"
         "  (0 = cột chưa có ⇒ mọi kết luận phải dò mặt lại, sai dần theo ngày)",
+        # `buoc_seq`: số liệu trong dòng có đến từ CÙNG một lần suy luận không. Lệch = vòng hiển thị bỏ
+        # một lần publish (bình thường khi vẽ chậm hơn suy luận), KHÔNG phải "dòng của bước khác".
+        f"`buoc_seq`: {t.get('buoc_seq_n', 0)} dòng có cột,"
+        f" lệch liền kề={t.get('buoc_seq_lech', 0)}"
+        + ("  (n < 2 ⇒ CHƯA KẾT LUẬN)" if t.get("buoc_seq_chua_ket_luan", True) else "")
+        + ("" if t.get("buoc_seq_co_cot") else "  (CSV này CHƯA có cột — trước 30-11)"),
     ]
     return "\n".join(dong)
 

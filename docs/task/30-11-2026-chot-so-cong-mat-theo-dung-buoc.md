@@ -29,7 +29,7 @@
      "**mới nhất**", không phải của kết quả đang hiển thị.
    - `run_smooth_display` ghi `summary.cong_mat_co_model = worker.hieu_luc()` trong `finally` (fail-open).
 
-2. **Cột `buoc_seq` (kiểm chéo dòng ↔ bước)** — `src/metrics_logger.py` + `src/live_pipeline.py`
+2. **Cột `buoc_seq` (dòng thuộc bước nào)** — `src/metrics_logger.py` + `src/live_pipeline.py`
    - `CSV_HEADER` thêm `buoc_seq` ở **CUỐI** (CSV cũ vẫn đọc được); `FrameRecord.buoc_seq: Optional[int]`;
      writer ghi TRỐNG khi `None` ("chưa khai"), không phải `0`.
    - `_record_from(..., buoc_seq=None)`; vòng hiển thị truyền `buoc_seq=stamped.seq`.
@@ -70,7 +70,7 @@
   - ghi thẳng `mat_n = _gd["n_mat"]` (bỏ lọc `moi is None`) ⇒ **1 test đỏ**;
   - trả `_gd` về `worker.do_gan_day()` ⇒ **1 test đỏ** (nhờ monkeypatch 8 accessor thành `raise`);
   - đổi khoá `_buoc_chi_tiet` về `mat_moi_csv` ⇒ **3 test đỏ** (bài học P0 của phiên trước).
-- Cổng kiểm: `./run lint` xanh; làn nhanh `pytest -m "not slow"` **2535 test / 6 deselected, thoát mã 0** (chạy lại sau khi xoá `__pycache__`); `./run provcheck` 172 artifact · 0 lệch · 0 CHẾT-MỚI · 0 lỗi schema.
+- Cổng kiểm: `./run lint` xanh; làn nhanh `pytest -m "not slow"` **2536 passed, 6 deselected (4:58), thoát mã 0** (chạy lại sau khi xoá `__pycache__`); `./run provcheck` 172 artifact · 0 lệch · 0 CHẾT-MỚI · 0 lỗi schema.
 - File thay đổi:
   - `src/smooth_display.py` — snapshot `(bam_mat, gan_day, reid)` lúc publish; `hieu_luc()`; HUD/CSV đọc
     `stamped.*`; `mat_n` TRỐNG khi cổng không chấm; truyền `buoc_seq`
@@ -90,6 +90,13 @@
   re-ID lệch 3/13 dòng) đã sửa bằng cùng mẫu; P2#3 (`mat_n = 0` khi cổng không chấm) đã sửa; P3#4 (test
   đầu-cuối không tất định) đã thành khoá cứng bằng monkeypatch. P3#6 (`hieu_luc = None` chưa tách "chưa dò"
   với "cổng không bật") để lại ticket.
+- **Vòng 5** (`.scratch/rev10_out.md`): **CHƯA** — nhưng vì **câu chữ**, không phải code: P1 mới áp **2/3
+  chỗ** (comment ngay chỗ phát số `scripts/do_hieu_qua_cong_mat.py` vẫn nói `buoc_seq_lech` phát hiện race, và
+  reviewer đo được ca nó gây kết luận sai: 13 dòng khớp hoàn toàn mà `lech = 12`), cộng P2 `tong.buoc_seq_*`
+  ra artifact mà thiếu `dinh_nghia` + không in. Xác nhận các mục khác **đã đóng có số**: probe 3/13 → **0/13**
+  dòng lệch, `CongMat` thật + model thiếu ⇒ 5 cột TRỐNG, 4 diễn tập ĐỎ đúng số.
+- **Vòng 6** (`.scratch/rev11_out.md`): **MERGE ĐƯỢC**, P0 = P1 = P2 = 0. Còn 2 câu comment P3 + 1 nit
+  (test `_bang` chỉ chứng nhánh thiếu khoá) — **đã sửa cả ba** trong cùng commit này.
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 - **`__pycache__` CŨ trên `/mnt/d` làm 9 test đỏ GIẢ** (và nguy hiểm hơn: `inspect.getsource` trả về thân
@@ -103,6 +110,10 @@
   phải bọc `LatestFrameSource(FakeSource(...))` rồi `src.start()`/`worker.start()`.
 - **Diễn tập ĐỎ ở tầng vòng hiển thị KHÔNG tất định nếu chỉ đổi dòng `_gd`** (cửa sổ race vài ms trên bước
   ~120 ms). Cách làm đúng: monkeypatch 8 accessor của `InferenceWorker` thành `raise` ⇒ đỏ 100 %.
+- **Bài học P1 của vòng 4/5: sửa "câu chữ sai" thì phải grep ĐỦ mọi chỗ.** Lần đầu sửa `AGENTS` + docstring
+  mà bỏ sót comment ngay chỗ phát số ⇒ vòng 5 vẫn chặn merge, và reviewer còn đo được ca comment đó gây kết
+  luận sai (13 dòng khớp mà `lech = 12`). Luật rút ra: sau khi đổi **nghĩa** một đại lượng, `grep` tên nó
+  trên toàn repo (code + test + docs + ticket) rồi sửa từng chỗ, đừng sửa chỗ mình nhớ.
 - **Chưa đo được "bao nhiêu % dòng lệch" trên phiên thật**: cần một phiên `--smooth` (SAM 2 + nguồn) rồi
   đọc `buoc_seq_lech`; con số "~1 %" trong ticket vẫn là **ước lượng từ code**. Đã ghi vào ticket.
 
@@ -110,7 +121,11 @@
 - [ ] Chạy MỘT phiên `./run demoip` (hoặc `--smooth` trên clip) sau thay đổi này rồi đọc
       `buoc_seq_lech` trong artifact `scripts/do_hieu_qua_cong_mat.py` ⇒ có số thật thay cho ước lượng 1 %.
 - [ ] `cong_mat_hieu_luc = None` vẫn có HAI nghĩa ("cổng không bật" và "cổng bật mà chưa dò lần nào") ⇒ thêm
-      `cong_mat_cham_n` (số bước cổng đã chấm) để tách (P3 review vòng 4).
+      `cong_mat_cham_n` (số bước cổng đã chấm) để tách (P3 review vòng 4) — ticket
+      `.scratch/cong-mat/ticket-hieu-luc-null-hai-nghia.md`.
+- [ ] `run_info` (CLI) vẫn thiếu `cong_mat_tat_do_o_chon` (chỉ `status.json` có) ⇒ chọn ô phủ mặt cho ra
+      `cong_mat: true` + `hieu_luc: true` + `bam_mat_n: 0` = đọc y "cổng bật, chưa gặp mặt" — ticket
+      `.scratch/cong-mat/ticket-run-info-thieu-tat-do-o-chon.md`.
 - [ ] `scripts/cham_cong_mat.py` (replay) chưa đọc `buoc_seq` — CSV trước 30-11 không có cột nên chưa cần,
       nhưng phiên mới thì có thể kiểm chéo thêm một lớp.
 - [ ] Đường WEB (`src/live_tracking.py`) vẫn **không** ghi `mat_*` (chỉ có `bam_mat`/`bam_mat_n`) ⇒ muốn
