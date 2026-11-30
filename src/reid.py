@@ -88,6 +88,14 @@ DEFAULT_VERIFY_FRAMES = 2             # số frame kiểm chứng sau khi bám l
 # (0,630–0,737 < ngưỡng) trên CÙNG bộ nhớ; ca ĐÚNG cho 0,908–0,939 ⇒ biên tách của mask (0,17) rộng
 # gấp ~4 lần biên của `box_cos` (0,044). Tắt (`False`) = hành vi trước 02-12 (tái lập số cũ).
 DEFAULT_ACCEPT_MASK_CHECK = True
+# Sau một lần bị cổng NHẬN loại (`mask_thap`): NGHỈ N bước rồi mới dò lại. Lý do đo được 02-12:
+# cổng đó chặn được mask sai (24 → 0 frame) NHƯNG vòng dò lại chỉ dài **2 bước** (`_confirm` cần 2
+# frame cùng chỗ, mà `_abandon_reacquire` reset bộ đếm) ⇒ 36 lần `engine.start()` bị VỨT LIỀN trong
+# cửa sổ vật vắng 85 bước (~260 ms mỗi lần). Nghỉ N bước cắt số lần dò mà KHÔNG đổi tiêu chí nhận.
+# CÁI GIÁ phải nói kèm: vật thật quay lại ĐÚNG ngay sau một lần bị loại thì nhận lại chậm ≤ N + 2
+# bước (đo trên `clip_be2`: ca đúng f338/f344 vẫn nhận — xem artifact 02-12). `0` = hành vi trước
+# 02-12 (tái lập số cũ: dò lại ngay bước kế).
+DEFAULT_GOI_LAI_NGHI_BUOC = 6
 
 # Cảnh báo khi KHÔNG lưu được mẫu đặc trưng nào cho vật. Trước 05-11 hệ thống im lặng nên người
 # dùng tưởng "re-ID dở" trong khi thật ra chưa hề có mẫu nào để so. Ca thật `demoip_1105-131222`:
@@ -314,6 +322,10 @@ LY_DO_BO_SINH_RONG = "bo_sinh_rong"      # bộ sinh trả 0 ô (không template
 # không giống vật ⇒ loại NGAY ở frame nhận, không vẽ mask của vùng sai. Đây là giá trị giải thích 24
 # lần `nhan → xac_minh_truot` của `clip_be2` (xem `DEFAULT_ACCEPT_MASK_CHECK`).
 LY_DO_MASK_THAP = "mask_thap"
+# Frame LOST **cố ý** không dò lại vì vừa bị loại ở cổng nhận (`DEFAULT_GOI_LAI_NGHI_BUOC`) — đường
+# về `LOST` vẫn chạy, chỉ bỏ phần tìm ứng viên. Đọc đúng: dòng này nghĩa "CHƯA THỬ", KHÔNG phải "đã
+# thử mà không thấy vật" ⇒ đừng đếm nó vào mẫu số recall (`ly_do_khong_nhan`).
+LY_DO_NGHI_GOI_LAI = "nghi_goi_lai"
 LY_DO_BAN_KINH = "ban_kinh"              # có ô, nhưng `_filter_by_radius` bỏ HẾT (vùng tìm còn hẹp)
 LY_DO_NCC = "ncc"
 LY_DO_TRUNG_MAT = "trung_mat"
@@ -482,6 +494,7 @@ class ReIdSession:
                  reacquire_confirm=DEFAULT_REACQUIRE_CONFIRM,
                  verify_frames=DEFAULT_VERIFY_FRAMES,
                  accept_mask_check=DEFAULT_ACCEPT_MASK_CHECK,
+                 goi_lai_nghi_buoc=DEFAULT_GOI_LAI_NGHI_BUOC,
                  search_grow_frames=DEFAULT_SEARCH_GROW_FRAMES,
                  search_grow_step=DEFAULT_SEARCH_GROW_STEP,
                  jump_ratio=DEFAULT_JUMP_RATIO,
@@ -512,6 +525,11 @@ class ReIdSession:
         self.reacquire_confirm = max(1, int(reacquire_confirm))
         self.verify_frames = max(0, int(verify_frames))
         self.accept_mask_check = bool(accept_mask_check)
+        self.goi_lai_nghi_buoc = max(0, int(goi_lai_nghi_buoc))
+        # Số bước còn phải NGHỈ trước khi dò lại (đặt khi bị cổng nhận loại, xem `_reacquire`);
+        # 0 = được dò. KHÁC `_recover_cooldown` (miễn chấm cú nhảy sau tự phục hồi) — hai đại lượng
+        # này đo hai chuyện khác nhau, đừng gộp.
+        self._nghi_goi_lai = 0
         self.search_grow_frames = max(1, int(search_grow_frames))
         self.search_grow_step = float(search_grow_step)
         self.jump_ratio = float(jump_ratio)
@@ -645,6 +663,7 @@ class ReIdSession:
         self._last_center = None
         self._trusted_center = None       # neo vị trí chỉ chứa lần thấy ĐÃ xác nhận danh tính
         self._recover_cooldown = 0
+        self._nghi_goi_lai = 0            # chọn lại đối tượng ⇒ xoá cả cooldown dò lại
         self._last_bbox = None
         # P2 review vòng 2 (21-11): docstring hứa "về trạng thái ban đầu" ⇒ phải xoá cả quyết định
         # veto. `veto_mat_n` là bộ đếm CẢ PHIÊN (đi vào `run_info`) nên KHÔNG xoá — ghi rõ ở đây.
@@ -669,6 +688,7 @@ class ReIdSession:
         self._stamp_frame_idx(result)
         self._state = STATE_TRACKING
         self._lost_streak = 0
+        self._nghi_goi_lai = 0            # phiên bám MỚI ⇒ được dò lại ngay, không thừa hưởng cooldown
         # Ô chọn ban đầu phủ mặt? ⇒ người dùng MUỐN bám mặt ⇒ veto phải im lặng tuyệt đối.
         # P2 review 21-11: đây là quyết định MỘT frame — YuNet (min_score 0,6) trượt ở frame chọn
         # (mặt quay đi/mờ) là veto bật cho CẢ phiên, dù người dùng chọn đúng mặt. Vì vậy giữ ô chọn
@@ -792,6 +812,15 @@ class ReIdSession:
                     # descriptor VẬT THỂ (đo 02-12: `cue="both"` + đã có mẫu vật ⇒ ứng viên mặt bị
                     # loại nhầm với `mask_thap`; cổng mới chỉ dành cho cue vật thể).
                     return self._reacquire(frame, best_bbox, best_score, kiem_mask=False)
+
+        # Vừa bị cổng NHẬN loại ⇒ NGHỈ dò lại (`DEFAULT_GOI_LAI_NGHI_BUOC`): mỗi vòng dò lại tốn
+        # TRỌN một `engine.start()` (~260 ms) trên ĐÚNG vùng vừa được chứng minh không phải vật.
+        # Đặt SAU cue MẶT + detector (hai nguồn bằng chứng KHÁC, không phải vùng vừa bị loại) nhưng
+        # TRƯỚC cue vật thể. `ly_do = nghi_goi_lai` nghĩa "CHƯA THỬ" — đừng đếm vào mẫu số recall.
+        if self._nghi_goi_lai > 0:
+            self._nghi_goi_lai -= 1
+            return Step(result=self._lost_result(), state=self._state,
+                        ly_do=LY_DO_NGHI_GOI_LAI)
 
         # Cue 2: đặc trưng vật thể — cascade: prefilter NCC rẻ → chấm điểm đắt cho top-K
         if self.object_on and self._obj_refs:
@@ -1060,9 +1089,14 @@ class ReIdSession:
             cos_mask = self._mask_cos(frame, result)
             if cos_mask is not None and cos_mask < self.obj_threshold:
                 self._last_verify_cos = cos_mask
+                # Vừa loại ⇒ NGHỈ dò lại N bước. Không có dòng này thì vòng dò lại chỉ dài 2 bước
+                # (`_abandon_reacquire` reset `_confirm_*`) ⇒ 36 lần `engine.start()` bị vứt trên
+                # 85 bước của cửa sổ vật vắng (đo 02-12, `clip_be2`).
+                self._nghi_goi_lai = self.goi_lai_nghi_buoc
                 return self._abandon_reacquire(LY_DO_MASK_THAP, reid_score=score)
         self._state = STATE_TRACKING
         self._lost_streak = 0
+        self._nghi_goi_lai = 0            # nhận được rồi ⇒ hết nghỉ (không rò sang lần mất dấu sau)
         # Nhận lại THÀNH CÔNG ⇒ hết nghi (nếu giữ cờ, bước tracking kế tiếp sẽ bỏ track ngay và
         # hệ quay vòng vô hạn: nhận lại → bỏ → nhận lại). Tầng hiển thị cũng `watch.reset()` cùng lúc.
         self._suspicious = False

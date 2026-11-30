@@ -15,6 +15,7 @@ from src.reid import (
     STATE_REACQUIRING,
     STATE_TRACKING,
     LY_DO_MASK_THAP,
+    LY_DO_NGHI_GOI_LAI,
     LY_DO_NHAN,
     FaceHit,
     LostResult,
@@ -2060,3 +2061,92 @@ class TestCongNhanChamCaMask:
         assert session._last_verify_cos is None, "không được ghi NaN vào verify_cos"
         step = session.step(frame)
         assert step.reacquired is True, "NaN = chưa đo được ⇒ fail-open như `None`, không loại"
+
+
+class TestNghiDoLaiSauKhiBiLoai:
+    """Bị cổng NHẬN loại ⇒ NGHỈ N bước rồi mới dò lại (`DEFAULT_GOI_LAI_NGHI_BUOC`).
+
+    Cổng nhận chấm mask chặn được mask sai (24 → 0 frame trên `clip_be2`) nhưng vòng dò lại chỉ dài
+    **2 bước**: `_abandon_reacquire` reset `_confirm_*`, nên `_confirm` đếm lại từ đầu — đo được 36
+    lần `engine.start()` bị VỨT trên 85 bước của cửa sổ vật vắng (~260 ms mỗi lần). Nghỉ N bước cắt
+    chi phí đó mà KHÔNG đổi tiêu chí nhận; cái giá: vật thật về ngay sau một lần bị loại thì nhận
+    lại chậm ≤ N + 2 bước (chu kỳ thật = N + `reacquire_confirm`).
+    """
+
+    SHAPE = (96, 96)
+    VAT = (20, 20, 60, 60)
+    NEN = (70, 70, 94, 94)          # vùng nền trơn — mask của SAM ở đây KHÔNG giống vật
+    NGHI = 3                        # số nhỏ cho test chạy nhanh, KHÔNG phải giá trị ship
+
+    def _phien(self, engine, nghi=None, **kw):
+        return ReIdSession(engine=engine, embedder=None, cue="object",
+                           lost_after_frames=1, obj_threshold=0.5,
+                           reacquire_confirm=1, verify_frames=0,
+                           goi_lai_nghi_buoc=self.NGHI if nghi is None else nghi, **kw)
+
+    def _bi_loai_mot_lan(self, nghi=None):
+        """Đưa phiên về đúng ca `mask_thap` MỘT lần; trả (session, engine, frame)."""
+        frame = _obj_frame(self.VAT, shape=self.SHAPE)
+        engine = FakeEngineMasks(
+            [np.zeros(self.SHAPE, bool)], shape=self.SHAPE,
+            start_masks=[_obj_mask(self.VAT, shape=self.SHAPE),      # frame `start()`
+                         _obj_mask(self.NEN, shape=self.SHAPE),      # lần nhận BỊ LOẠI
+                         _obj_mask(self.NEN, shape=self.SHAPE)],     # lần dò lại sau khi nghỉ
+        )
+        session = self._phien(engine, nghi=nghi)
+        session.start(frame, self.VAT)
+        assert session.object_ref_count > 0, "chưa có mẫu vật ⇒ cổng mask tự tắt, test vô nghĩa"
+        session.step(frame)                       # mask rỗng ⇒ LOST
+        session._match_object = lambda f: (0.78, tuple(self.NEN), 0.45)
+        step = session.step(frame)
+        assert step.ly_do == LY_DO_MASK_THAP, "chưa dựng được ca bị cổng NHẬN loại"
+        return session, engine, frame
+
+    def test_bi_loai_thi_nghi_dung_so_buoc(self):
+        session, engine, frame = self._bi_loai_mot_lan()
+        so_start = len(engine.start_calls)
+        for i in range(self.NGHI):
+            step = session.step(frame)
+            assert step.ly_do == LY_DO_NGHI_GOI_LAI, f"bước nghỉ {i} phải mang lý do NGHỈ"
+            assert len(engine.start_calls) == so_start, f"bước nghỉ {i} vẫn dò lại (tốn 1 start)"
+        # Hết nghỉ ⇒ PHẢI dò lại: nếu không, cổng này thành công tắc tắt vĩnh viễn (bài học 23-11).
+        session.step(frame)
+        assert len(engine.start_calls) == so_start + 1, "hết nghỉ mà không dò lại ⇒ kẹt LOST"
+
+    def test_nghi_bang_0_la_hanh_vi_cu(self):
+        """`goi_lai_nghi_buoc=0` = tái lập số trước 02-12 (dò lại NGAY bước kế)."""
+        session, engine, frame = self._bi_loai_mot_lan(nghi=0)
+        so_start = len(engine.start_calls)
+        step = session.step(frame)
+        assert step.ly_do != LY_DO_NGHI_GOI_LAI, "nghỉ = 0 mà vẫn nghỉ"
+        assert len(engine.start_calls) == so_start + 1, "nghỉ = 0 mà không dò lại ngay"
+
+    def test_dang_nghi_van_cho_cue_mat_nhan(self):
+        """Cổng NGHỈ chỉ chặn cue VẬT THỂ — cue MẶT là nguồn bằng chứng KHÁC, phải đi tiếp.
+
+        Pin chỗ đặt cổng: nếu ai dời nó lên TRƯỚC cue MẶT thì một lần bị loại ở cue vật thể sẽ
+        chặn luôn khả năng nhận lại bằng khuôn mặt (cùng lớp lỗi với `kie_mask` chấm chéo, 02-12).
+        """
+        ref = _vec(1)
+        frame = _obj_frame(self.VAT, shape=self.SHAPE)
+        emb = FakeEmbedder([_hit((10, 10, 60, 60), ref)])
+        engine = FakeEngineMasks(
+            [np.zeros(self.SHAPE, bool)], shape=self.SHAPE,
+            start_masks=[_obj_mask(self.VAT, shape=self.SHAPE),
+                         _obj_mask(self.NEN, shape=self.SHAPE),
+                         _obj_mask(self.VAT, shape=self.SHAPE)],
+        )
+        session = ReIdSession(engine=engine, embedder=emb, cue="both", threshold=0.5,
+                              lost_after_frames=1, obj_threshold=0.5,
+                              reacquire_confirm=1, verify_frames=0,
+                              goi_lai_nghi_buoc=self.NGHI)
+        session.start(frame, self.VAT)
+        assert session.object_ref_count > 0 and session.ref_count > 0
+        emb.hits = []                            # frame mất dấu: không có mặt ⇒ rơi xuống cue vật thể
+        session.step(frame)                      # mask rỗng ⇒ LOST
+        session._match_object = lambda f: (0.78, tuple(self.NEN), 0.45)
+        assert session.step(frame).ly_do == LY_DO_MASK_THAP
+        emb.hits = [_hit((40, 40, 90, 90), ref)]  # đang trong cooldown: mặt vẫn phải được nhận
+        step = session.step(frame)
+        assert step.reacquired is True, "cooldown chặn luôn cue MẶT ⇒ đặt cổng sai chỗ"
+        assert step.ly_do == LY_DO_NHAN
