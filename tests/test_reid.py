@@ -595,6 +595,17 @@ class TestCauHinhMacDinh:
     def test_bat_tu_phuc_hoi_mac_dinh(self):
         assert ReIdSession(engine=None, embedder=None, cue="object").auto_recover is True
 
+    def test_cong_nghi_do_lai_va_cong_nhan_mask_mac_dinh(self):
+        """Ghim hai cổng 02-12 vào bản ship — review vòng 3: đổi hằng số 6 → 0 vẫn **xanh**.
+
+        `0` = âm thầm huỷ toàn bộ thay đổi cắt chi phí, còn `accept_mask_check = False` = quay lại
+        việc vẽ mask trên vùng sai. Cả hai đều không được đổi mà không có test đỏ.
+        """
+        s = ReIdSession(engine=None, embedder=None, cue="object")
+        assert s.goi_lai_nghi_buoc == 6, "giá trị SHIP (chu kỳ = N + reacquire_confirm = 8 bước)"
+        assert s.goi_lai_nghi_buoc > 0, "0 = huỷ âm thầm việc nghỉ dò lại"
+        assert s.accept_mask_check is True, "cổng NHẬN chấm mask phải BẬT mặc định"
+
 
 class TestKichThuocEma:
     """Kích thước vật dùng cho vùng tìm phải là EMA, không phải bbox frame cuối (bug 04-11).
@@ -2150,3 +2161,75 @@ class TestNghiDoLaiSauKhiBiLoai:
         step = session.step(frame)
         assert step.reacquired is True, "cooldown chặn luôn cue MẶT ⇒ đặt cổng sai chỗ"
         assert step.ly_do == LY_DO_NHAN
+
+    def test_detector_ban_lien_tuc_khong_duoc_bop_nghet_cue_vat_the(self):
+        """Cổng nghỉ CHỈ arm khi lỗi đến từ cue VẬT THỂ, không phải từ detector/mặt.
+
+        Arm cho mọi nguồn thì detector (mỗi `detector_every` bước) tự tái-arm trước khi bộ đếm về 0
+        ⇒ cue vật thể bị BỎ ĐÓI (review vòng 3 đo: `_match_object` 59 → 2 lần / 60 bước). Ca này
+        khẳng định TRỰC TIẾP điều kiện đó, vì dựng lại chuỗi bóp nghẹt còn phụ thuộc `geo_profile` và
+        `detector_every` (đã thử: xanh giả).
+        """
+        frame = _obj_frame(self.VAT, shape=self.SHAPE)
+        engine = FakeEngineMasks(
+            [np.zeros(self.SHAPE, bool)], shape=self.SHAPE,
+            start_masks=[_obj_mask(self.VAT, shape=self.SHAPE),      # start() đầu phiên
+                         _obj_mask(self.NEN, shape=self.SHAPE),      # lỗi từ DETECTOR
+                         _obj_mask(self.NEN, shape=self.SHAPE)],     # lỗi từ cue VẬT THỂ
+        )
+        session = self._phien(engine)                 # nghi = self.NGHI (3 — test chạy nhanh)
+        session.start(frame, self.VAT)
+        assert session.object_ref_count > 0
+
+        # (a) lỗi đến từ DETECTOR ⇒ KHÔNG nghỉ
+        session._nghi_goi_lai = 0
+        session._reacquire(frame, self.NEN, 0.9, nguon="detector")
+        assert session._nghi_goi_lai == 0, (
+            "detector arm cổng nghỉ ⇒ tự tái-arm ⇒ bỏ đói cue vật thể")
+
+        # (b) lỗi đến từ cue VẬT THỂ ⇒ nghỉ đúng N bước
+        session._nghi_goi_lai = 0
+        session._reacquire(frame, self.NEN, 0.78, nguon="object")
+        assert session._nghi_goi_lai == self.NGHI, (
+            "lỗi ở cue vật thể mà không nghỉ ⇒ mất tác dụng cắt chi phí")
+
+    def test_start_va_reset_xoa_ngu_nghi(self):
+        """`start()` (phiên mới) và `reset()` (chọn lại) PHẢI xoá cổng nghỉ.
+
+        Ba dòng reset từng **không có test nào giữ** (review vòng 3: bỏ từng dòng vẫn xanh) — mà
+        cooldown rò sang phiên sau thì bước đầu của phiên mới bị bỏ qua mà không ai thấy.
+        """
+        frame = _obj_frame(self.VAT, shape=self.SHAPE)
+        engine = FakeEngineMasks([np.zeros(self.SHAPE, bool)], shape=self.SHAPE)
+        session = self._phien(engine)
+        session.start(frame, self.VAT)
+
+        session._nghi_goi_lai = self.NGHI
+        session.start(frame, self.VAT)
+        assert session._nghi_goi_lai == 0, "start() không xoá cổng nghỉ ⇒ phiên mới bị bỏ bước đầu"
+
+        session._nghi_goi_lai = self.NGHI
+        session.reset()
+        assert session._nghi_goi_lai == 0, "reset() không xoá cổng nghỉ ⇒ chọn lại vẫn bị nghỉ"
+
+    def test_nhan_giua_luc_nghi_khong_ro_cooldown(self):
+        """Nhận THÀNH CÔNG giữa lúc nghỉ (ca có thật qua cue MẶT) phải xoá cổng nghỉ.
+
+        Không xoá thì lần mất dấu KẾ TIẾP của phiên bắt đầu bằng mấy bước bị bỏ qua — người dùng thấy
+        "đưa vật vào mà không nhận" (đúng lớp bug 22-11 `last_bbox` đóng băng).
+        """
+        frame = _obj_frame(self.VAT, shape=self.SHAPE)
+        engine = FakeEngineMasks(
+            [np.zeros(self.SHAPE, bool)], shape=self.SHAPE,
+            start_masks=[_obj_mask(self.VAT, shape=self.SHAPE),
+                         _obj_mask(self.VAT, shape=self.SHAPE)],
+        )
+        session = self._phien(engine)
+        session.start(frame, self.VAT)
+        assert session.object_ref_count > 0
+
+        session._nghi_goi_lai = self.NGHI
+        step = session._reacquire(frame, self.VAT, 0.9)     # nhận ĐÚNG, ngay giữa lúc nghỉ
+        assert step.reacquired is True
+        assert session._nghi_goi_lai == 0, (
+            "nhận được rồi mà cổng nghỉ vẫn còn ⇒ rò sang lần mất dấu sau")

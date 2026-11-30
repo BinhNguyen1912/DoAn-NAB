@@ -95,6 +95,9 @@ DEFAULT_ACCEPT_MASK_CHECK = True
 # CÁI GIÁ phải nói kèm: vật thật quay lại ĐÚNG ngay sau một lần bị loại thì nhận lại chậm ≤ N + 2
 # bước (đo trên `clip_be2`: ca đúng f338/f344 vẫn nhận — xem artifact 02-12). `0` = hành vi trước
 # 02-12 (tái lập số cũ: dò lại ngay bước kế).
+# Vì sao ĐÚNG 6: cửa sổ nghỉ thật = N + `reacquire_confirm` (2) = 8 bước; ca ĐÚNG đo được trên
+# `clip_be2` (bị loại cuối f329 → nhận f338) là **9 bước** ⇒ N = 6 là N LỚN NHẤT còn giữ được biên
+# ≥ 1 bước trên ca đó (N = 7 ⇒ 9 = cửa sổ, biên 0). Đổi `reacquire_confirm` thì phải tính lại N.
 DEFAULT_GOI_LAI_NGHI_BUOC = 6
 
 # Cảnh báo khi KHÔNG lưu được mẫu đặc trưng nào cho vật. Trước 05-11 hệ thống im lặng nên người
@@ -207,7 +210,9 @@ class Step:
     # 02-12-2026: LÝ DO của quyết định ở frame này. Từ vựng của 4 cổng dùng CHUNG với
     # `quyet_dinh_nhan_lai` (`trung_mat`/`diem_thap`/`hinh_hoc`/`ncc`), cộng 2 nhánh riêng của vòng
     # tìm lại (`bo_sinh_rong`/`ban_kinh`), trạng thái chờ của `_confirm` (`cho_xac_nhan`) và kết cục
-    # (`nhan`/`xac_minh_truot`), cộng cổng NHẬN chấm mask ngay frame `start()` (`mask_thap`).
+    # (`nhan`/`xac_minh_truot`), cộng cổng NHẬN chấm mask ngay frame `start()` (`mask_thap`), và
+    # `nghi_goi_lai` = frame LOST **cố ý CHƯA THỬ** (vừa bị cổng nhận loại, đang nghỉ
+    # `goi_lai_nghi_buoc`) ⇒ đừng đếm nó vào mẫu số recall.
     # Vì sao phải có: các cột ĐẾM hiện tại chỉ nói "bao nhiêu ứng viên bị
     # loại", **không** nói cổng NÀO giết ứng viên cuối cùng ⇒ câu "FP/FN sinh ở cosine, NCC, hình
     # học hay xác nhận" không trả lời được bằng artifact (đúng P1 của review ngoài 30-11), và không
@@ -784,7 +789,7 @@ class ReIdSession:
                         # Detector (YOLO-World) tìm đúng VẬT theo mô tả ⇒ chấm mask cùng thang với
                         # cue vật thể (khác cue MẶT ở dưới, phải `kiem_mask=False`). Phiên `--auto-detect`
                         # không có ô chọn thì `_obj_refs` rỗng ⇒ cổng tự tắt.
-                        return self._reacquire(frame, hit.bbox, float(hit.conf))
+                        return self._reacquire(frame, hit.bbox, float(hit.conf), nguon="detector")
                 else:
                     self.detector_rejects += 1
 
@@ -885,6 +890,15 @@ class ReIdSession:
                     if self._confirm(bbox):
                         step = self._reacquire(frame, bbox, score)
                         step.ncc = ncc
+                        # Bộ đếm ứng viên: Step của `_abandon_reacquire` là Step MỚI nên rỗng; frame
+                        # `mask_thap` vừa chấm 11–12 ứng viên mà CSV trống ⇒ câu "cổng NHẬN loại ứng
+                        # viên nào" không đọc lại được (P3 review vòng 3). CHỈ cho frame BỊ LOẠI:
+                        # frame `nhan` là TRACKING nên phải giữ bất biến "TRACKING ⇒ chưa đo"
+                        # (`tests/test_reid_ly_do.py::TestKhongRoSoBoDem`).
+                        if not step.reacquired and self._da_cham_ung_vien:
+                            step.cand_n = self._cand_n
+                            step.cand_sinh_n = self._cand_sinh_n
+                            step.cand_ncc_loai = self._cand_ncc_loai
                         # Frame này ĐÃ chấm ứng viên (`_da_cham_ung_vien = True`) ⇒ cột
                         # `cos_truoc_cong` phải có số, kể cả khi cổng NHẬN loại ngay (`mask_thap`):
                         # không có nó thì chính luận điểm "box_cos 0,78 vs mask-cos 0,66" không đọc
@@ -1055,10 +1069,12 @@ class ReIdSession:
         self._confirm_count = 0
         self._confirm_box = None
         self._recover_cooldown = int(DEFAULT_RECOVER_COOLDOWN)
+        self._nghi_goi_lai = 0        # về LOST do NGHI ⇒ được dò lại ngay (đối xứng `reset()`)
         self._last_bbox = None
         return Step(result=self._lost_result(), state=self._state, reid_score=-1.0)
 
-    def _reacquire(self, frame, bbox, score: float, *, kiem_mask: bool = True) -> Step:
+    def _reacquire(self, frame, bbox, score: float, *, kiem_mask: bool = True,
+                   nguon: str = "object") -> Step:
         """Nhận lại đối tượng: khởi động bám lại từ ô vừa khớp (dùng chung cho mọi cue).
 
         `kiem_mask=False` cho ứng viên đến từ cue **MẶT**: mask của nó phải chấm bằng embedder mặt
@@ -1092,7 +1108,12 @@ class ReIdSession:
                 # Vừa loại ⇒ NGHỈ dò lại N bước. Không có dòng này thì vòng dò lại chỉ dài 2 bước
                 # (`_abandon_reacquire` reset `_confirm_*`) ⇒ 36 lần `engine.start()` bị vứt trên
                 # 85 bước của cửa sổ vật vắng (đo 02-12, `clip_be2`).
-                self._nghi_goi_lai = self.goi_lai_nghi_buoc
+                # CHỈ arm khi lỗi đến từ cue VẬT THỂ. Detector (`detector_every` bước) hay cue MẶT mà
+                # lỗi cũng arm thì detector tự tái-arm mãi mãi: N = 6 > `detector_every` = 3 nên bộ
+                # đếm không bao giờ về 0 đúng frame cue vật thể được chạy ⇒ cue vật thể bị BỎ ĐÓI
+                # (đo 02-12: `_match_object` 59 lần → 2 lần / 60 bước) — P1 review vòng 3.
+                if nguon == "object":
+                    self._nghi_goi_lai = self.goi_lai_nghi_buoc
                 return self._abandon_reacquire(LY_DO_MASK_THAP, reid_score=score)
         self._state = STATE_TRACKING
         self._lost_streak = 0

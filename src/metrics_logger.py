@@ -93,7 +93,9 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               "buoc_seq",
               # 02-12-2026: LÝ DO của quyết định ở frame đó (`Step.ly_do`) — từ vựng dùng chung với
               # `reid.quyet_dinh_nhan_lai` (`trung_mat`/`diem_thap`/`hinh_hoc`/`ncc`) cộng
-              # `bo_sinh_rong`/`ban_kinh`/`cho_xac_nhan`/`nhan`/`xac_minh_truot`/`mask_thap`. Hai giá
+              # `bo_sinh_rong`/`ban_kinh`/`cho_xac_nhan`/`nhan`/`xac_minh_truot`/`mask_thap`/
+              # `nghi_goi_lai` (giá trị CUỐI = frame LOST **cố ý CHƯA THỬ** vì vừa bị cổng nhận loại
+              # ⇒ đừng đếm vào mẫu số recall). Hai giá
               # trị CUỐI cùng một đại lượng (cos của mask vs `_obj_refs`) nhưng khác THỜI ĐIỂM:
               # `mask_thap` = chấm ngay frame `engine.start()` ở cổng NHẬN, `xac_minh_truot` = chấm
               # ở frame kiểm chứng sau đó ⇒ ĐỪNG cộng gộp hai cột rồi gọi là "cổng xác minh loại".
