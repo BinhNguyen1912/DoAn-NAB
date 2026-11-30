@@ -234,7 +234,7 @@ def cham(clip: Path, rows: list[dict], o_chon_xywh: tuple[int, int, int, int],
         "cong_ms_trung_binh": round(ms_tong / max(1, len(chi_tiet)), 3),
         "cong_ms_tong": round(ms_tong, 1),
     }
-    return {"tom_tat": tom_tat, "chi_tiet": chi_tiet}
+    return {"tom_tat": tom_tat, "chi_tiet": chi_tiet, "hieu_luc": cong.hieu_luc}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -273,6 +273,10 @@ def main(argv: list[str] | None = None) -> int:
 
     t = ket_qua["tom_tat"]
     print(f"[cổng MẶT] {a.cau_hinh or a.csv}")
+    if ket_qua["hieu_luc"] is False:
+        print("[CANH BAO] cổng MẶT **CÂM** (thiếu/hỏng `models/face/*.onnx`) ⇒ 'đã chấm 0 / ẩn 0 /"
+              " đạt thô 0' là CHƯA ĐO ĐƯỢC, không phải số đo. Cài model mặt rồi chạy lại.",
+              file=sys.stderr)
     print(f"  bước {t['buoc']} · đã chấm {t['so_buoc_da_cham']} · cho_phep_bam_mat {t['cho_phep_bam_mat']}")
     print(f"  dò mặt mỗi {t['moi_buoc']} bước ⇒ tươi {t['so_buoc_mat_moi']}"
           f" · dán lại {t['so_buoc_mat_dan_lai']}")
@@ -294,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = {
             "schema": 1,
             "cau_hinh": a.cau_hinh,
+            "moi_buoc": a.moi_buoc,
             "clip": str(clip),
             "clip_trong_git": _trong_git(clip),
             "csv": a.csv,
@@ -304,12 +309,22 @@ def main(argv: list[str] | None = None) -> int:
             **ghi_provenance(),
             "gioi_han": [
                 "Replay CHÍNH `CongMat` trên CSV đã chạy + clip: KHÔNG nạp SAM 2, không phải mIoU mask vs GT.",
-                "`moi_buoc = 2` (như runtime) ⇒ nửa số bước là số DÁN LẠI (`moi = 0`); chấm LUẬT phải dùng `--moi-buoc 1`.",
+                # Câu này phải ĐỘNG: bản đầu ghi cứng "moi_buoc = 2 ⇒ nửa số bước là dán lại" cho MỌI
+                # lượt ⇒ 10/12 artifact tự mâu thuẫn với `tom_tat.so_buoc_mat_dan_lai = 0` của chính nó
+                # (review độc lập 30-11 vòng 3, P1).
+                (f"`moi_buoc = {a.moi_buoc}`" + (
+                    " (như runtime) ⇒ nửa số bước là số DÁN LẠI (`moi = 0`), nên chỉ bước `moi = 1` được"
+                    " dùng để chấm LUẬT." if a.moi_buoc > 1 else
+                    " ⇒ YuNet dò MỌI bước, không có số dán lại; đây là lượt chấm LUẬT."
+                )),
                 "`phu` = phần diện tích Ô bị mặt phủ; `chua` = phần diện tích MẶT nằm trong ô ⇒ `chua` KHÁC "
                 "`buoc_o_phu_mat_50` của `cham_o_tren_chai.py` (cùng tử số, khác mẫu số).",
                 "YuNet @0,6 sót mặt nghiêng/khuất ⇒ `phu`/`chua` là CẬN DƯỚI.",
                 "MỘT clip, một ô chọn ⇒ không phải tỉ lệ của hệ.",
             ],
+            # Cổng CÂM (thiếu `models/face/*.onnx`) ⇒ mọi bước `da_cham = False`; thiếu cờ này thì
+            # "0 đã chấm / 0 ẩn / 0 đạt thô" bị đọc như SỐ ĐO (bẫy "0 ≠ đã đo" — review vòng 3, P2).
+            "cong_mat_hieu_luc": ket_qua["hieu_luc"],
             "tom_tat": t,
             "chi_tiet": ket_qua["chi_tiet"],
         }

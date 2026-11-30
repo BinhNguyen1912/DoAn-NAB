@@ -401,6 +401,12 @@ def main(argv=None):
         print(f"[LOI] --bbox phải là 4 số dương `x,y,w,h`, nhận: {args.bbox!r}", file=sys.stderr)
         return 2
 
+    # Kiểm TRƯỚC khi nạp model: quên `--ghi-de` mà phải chờ cả lượt SAM 2 + YuNet mới biết bị từ chối
+    # (review vòng 3, P3).
+    if args.out and Path(args.out).exists() and not args.ghi_de:
+        print(f"[LOI] {args.out} đã tồn tại — ghi đè artifact công bố phải nói rõ: thêm `--ghi-de`",
+              file=sys.stderr)
+        return 2
     payload, bang = _do(args.clip, bbox, args.frames, args.image_size, args.cong_mat,
                         args.nguong_phu, args.mat_model, args.mat_score)
     print(bang)
@@ -423,10 +429,6 @@ def main(argv=None):
               "— đổi clip/ô chọn hoặc chạy dài hơn", file=sys.stderr)
     if args.out:
         out = Path(args.out)
-        if out.exists() and not args.ghi_de:
-            print(f"[LOI] {out} đã tồn tại — ghi đè artifact công bố phải nói rõ: thêm `--ghi-de`",
-                  file=sys.stderr)
-            return 2
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"[artifact] {out}  git_rev={payload['git_rev']} dirty_code={payload['git_dirty_code']}")
