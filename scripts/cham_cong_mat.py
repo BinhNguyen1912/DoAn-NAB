@@ -83,12 +83,20 @@ def _doan(buoc: list[int]) -> list[dict]:
 
 
 def cham(clip: Path, rows: list[dict], o_chon_xywh: tuple[int, int, int, int],
-         nguong_phu: float, nguong_phu_mat: float, so_buoc: int) -> dict:
-    """Replay cổng trên từng bước. Trả `(tom_tat, chi_tiet)` — nguyên liệu đủ để chấm lại offline."""
+         nguong_phu: float, nguong_phu_mat: float, so_buoc: int,
+         moi_buoc: int = 2) -> dict:
+    """Replay cổng trên từng bước. Trả `(tom_tat, chi_tiet)` — nguyên liệu đủ để chấm lại offline.
+
+    `moi_buoc` = số bước dò mặt 1 lần (runtime = **2**: YuNet 28,9 ms/lần). Truyền `1` khi câu hỏi là
+    "**LUẬT** `tam ∧ phu ∧ chua` có tách được vùng mặt không" — ở `2`, nửa số bước dùng danh sách mặt
+    của bước TRƯỚC (`moi = 0`), nên một phần "bỏ sót"/"ẩn oan" có thể là artefact dán lại chứ không
+    phải lỗi luật (ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`).
+    """
     cap = cv2.VideoCapture(str(clip))
     if not cap.isOpened():
         raise SystemExit(f"không mở được clip: {clip}")
-    cong = CongMat(nguong_phu=nguong_phu, nguong_phu_mat=nguong_phu_mat, so_buoc=so_buoc)
+    cong = CongMat(nguong_phu=nguong_phu, nguong_phu_mat=nguong_phu_mat, so_buoc=so_buoc,
+                   moi_buoc=moi_buoc)
 
     # Ô CHỌN → `chon()` một lần, y như `smooth_display` lúc người dùng kéo xong ô.
     x, y, w, h = o_chon_xywh
@@ -132,23 +140,36 @@ def cham(clip: Path, rows: list[dict], o_chon_xywh: tuple[int, int, int, int],
             "chua": nguyen_lieu["chua"],
             "tam": nguyen_lieu["tam"],
             "n_mat": nguyen_lieu["n_mat"],
+            # `1` = bước này YuNet DÒ THẬT; `0` = dùng lại danh sách mặt của bước TRƯỚC (`moi_buoc`)
+            # ⇒ `phu/chua/tam` là số dán lại, không phải phép đo của frame này.
+            "moi": nguyen_lieu["moi"],
             "cong_ms": round(ms, 3),
         })
     cap.release()
 
     da_cham = [c for c in chi_tiet if c["da_cham"]]
+    moi = [c for c in da_cham if c["moi"]]
+    dan_lai = [c for c in da_cham if c["moi"] is False]
     an = [c["buoc"] for c in chi_tiet if c["bam_mat"]]
     dat_tho = [c["buoc"] for c in da_cham
                if c["tam"] and c["phu"] >= nguong_phu and c["chua"] >= nguong_phu_mat]
     tom_tat = {
         "buoc": len(chi_tiet),
         "so_buoc_da_cham": len(da_cham),
+        # Chấm LUẬT thì chỉ đếm bước dò tươi; `moi_buoc = 2` ⇒ nửa số bước là số dán lại.
+        "moi_buoc": moi_buoc,
+        "so_buoc_mat_moi": len(moi),
+        "so_buoc_mat_dan_lai": len(dan_lai),
         "cho_phep_bam_mat": cho_phep_bam_mat,
         "nguong_phu": nguong_phu,
         "nguong_phu_mat": nguong_phu_mat,
         "so_buoc_xac_nhan": so_buoc,
         "dat_tho_n": len(dat_tho),
+        "dat_tho_moi_n": len([c for c in moi
+                              if c["tam"] and c["phu"] >= nguong_phu
+                              and c["chua"] >= nguong_phu_mat]),
         "bam_mat_n": len(an),
+        "bam_mat_moi_n": len([c for c in chi_tiet if c["bam_mat"] and c["moi"]]),
         "bam_mat_buoc": an,
         "bam_mat_doan": _doan(an),
         "cong_ms_trung_binh": round(ms_tong / max(1, len(chi_tiet)), 3),
@@ -167,6 +188,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--nguong-phu", type=float, default=NGUONG_PHU_O)
     p.add_argument("--nguong-phu-mat", type=float, default=NGUONG_PHU_MAT)
     p.add_argument("--so-buoc", type=int, default=SO_BUOC_XAC_NHAN)
+    p.add_argument("--moi-buoc", type=int, default=2,
+                   help="dò mặt 1 lần mỗi N bước (runtime = 2 như `smooth_display`); `1` = dò MỌI "
+                        "bước để chấm LUẬT, không lẫn artefact dán lại")
     p.add_argument("--out", default="")
     a = p.parse_args(argv)
 
@@ -175,13 +199,16 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--o-chon phải là x,y,w,h")
     clip = Path(a.clip)
     rows = doc_csv(Path(a.csv))
-    ket_qua = cham(clip, rows, o_chon, a.nguong_phu, a.nguong_phu_mat, a.so_buoc)
+    ket_qua = cham(clip, rows, o_chon, a.nguong_phu, a.nguong_phu_mat, a.so_buoc, a.moi_buoc)
 
     t = ket_qua["tom_tat"]
     print(f"[cổng MẶT] {a.cau_hinh or a.csv}")
     print(f"  bước {t['buoc']} · đã chấm {t['so_buoc_da_cham']} · cho_phep_bam_mat {t['cho_phep_bam_mat']}")
-    print(f"  đạt thô {t['dat_tho_n']} · ẨN (bam_mat) {t['bam_mat_n']} bước "
-          f"· YuNet {t['cong_ms_trung_binh']} ms/bước")
+    print(f"  dò mặt mỗi {t['moi_buoc']} bước ⇒ tươi {t['so_buoc_mat_moi']}"
+          f" · dán lại {t['so_buoc_mat_dan_lai']}")
+    print(f"  đạt thô {t['dat_tho_n']} (chỉ bước tươi: {t['dat_tho_moi_n']}) · ẨN (bam_mat)"
+          f" {t['bam_mat_n']} bước (bước tươi: {t['bam_mat_moi_n']})"
+          f" · YuNet {t['cong_ms_trung_binh']} ms/bước")
     if t["bam_mat_doan"]:
         for d in t["bam_mat_doan"]:
             print(f"    ẩn bước {d['dau']}–{d['cuoi']} ({d['n']} bước)")

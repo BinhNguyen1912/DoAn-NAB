@@ -142,6 +142,9 @@ class CongMat:
         self.cho_phep_bam_mat = False
         self._lan_goi = 0
         self._faces: list = []
+        # Lần gọi `_detect()` gần nhất có DÒ THẬT không (`False` = dùng lại danh sách của lần trước).
+        # Đi vào `do_gan_day()` để CSV phân biệt "đo bước này" với "số dán lại" — xem `do_gan_day`.
+        self._moi = False
         self._dem = 0
         self._dang_an = False
         # Nguyên liệu của lần chấm GẦN NHẤT (`kiem()`): `phu`/`chua`/`tam` là đúng bộ ba mà cổng dùng
@@ -152,14 +155,20 @@ class CongMat:
 
     @staticmethod
     def _gan_day_rong() -> dict:
-        return {"phu": None, "chua": None, "tam": None, "n_mat": 0}
+        return {"phu": None, "chua": None, "tam": None, "n_mat": 0, "moi": None}
 
     def do_gan_day(self) -> dict:
-        """Bản sao nguyên liệu lần chấm gần nhất: `{"phu", "chua", "tam", "n_mat"}`.
+        """Bản sao nguyên liệu lần chấm gần nhất: `{"phu", "chua", "tam", "n_mat", "moi"}`.
 
         Trả `phu/chua/tam = None` khi bước đó cổng **không chấm** (cổng bị tắt do ô CHỌN phủ mặt,
         không có ô, hoặc `bo_qua()` vì mask rỗng) — để CSV phân biệt được "chấm và không đạt" với
         "không chấm" (bẫy `0/None ≠ đã đo`).
+
+        `moi = False` nghĩa là bước đó **không dò mặt lại** (`moi_buoc = 2`) ⇒ `phu/chua/tam` là phép
+        so với **danh sách mặt của bước TRƯỚC**, không phải phép đo của frame này. Thiếu cờ này thì
+        người chấm offline không có cách nào phân biệt hai chuyện đó và đọc một cột "từng bước"
+        thành số liệu của từng bước (ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`, ca
+        `binh2`: `mat_phu = 0,626` mà dò lại trên chính frame đó ra `phu_mat = 0,0`).
         """
         return dict(self._gan_day)
 
@@ -210,7 +219,8 @@ class CongMat:
         phu, chua, tam = phan_bi_phu((x1, y1, x2 - x1, y2 - y1), faces)
         # Ghi nguyên liệu NGAY tại đây (không phải nơi khác) ⇒ CSV luôn khớp đúng bộ ba đã dùng để ra
         # quyết định, và chấm lại offline bằng ngưỡng nào cũng được.
-        self._gan_day = {"phu": phu, "chua": chua, "tam": bool(tam), "n_mat": len(faces or ())}
+        self._gan_day = {"phu": phu, "chua": chua, "tam": bool(tam), "n_mat": len(faces or ()),
+                         "moi": bool(self._moi)}
         dat = bool(tam) and phu >= self.nguong_phu and chua >= self.nguong_phu_mat
         if dat:
             self._dem += 1
@@ -222,9 +232,13 @@ class CongMat:
         return self._dang_an
 
     def _detect(self, frame) -> list:
-        """Danh sách mặt của frame GẦN NHẤT — chỉ dò mỗi `moi_buoc` lần gọi (YuNet 28,9 ms)."""
+        """Danh sách mặt của frame GẦN NHẤT — chỉ dò mỗi `moi_buoc` lần gọi (YuNet 28,9 ms).
+
+        Đặt `self._moi` = lần gọi này có **dò thật** không; `moi_buoc = 1` (dò mỗi bước) ⇒ luôn `True`.
+        """
         self._lan_goi += 1
-        if (self._lan_goi - 1) % self.moi_buoc == 0:
+        self._moi = (self._lan_goi - 1) % self.moi_buoc == 0
+        if self._moi:
             self._faces = list(self._bo_do.detect(frame) or ())
         return self._faces
 
@@ -234,6 +248,7 @@ class CongMat:
         self._dem = 0
         self._dang_an = False
         self._faces = []
+        self._moi = False
         self._lan_goi = 0      # để lần `kiem()`/`chon()` kế tiếp DÒ lại, không dùng danh sách rỗng
         self._gan_day = self._gan_day_rong()
 

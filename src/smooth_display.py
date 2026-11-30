@@ -255,8 +255,8 @@ class InferenceWorker:
     def do_gan_day(self) -> dict:
         """Nguyên liệu chấm của cổng MẶT ở bước gần nhất (`{}` khi cổng tắt).
 
-        Dùng để ghi `mat_phu/mat_chua/mat_tam/mat_n` ra CSV: nhờ đó ngưỡng của cổng chấm lại được
-        **offline** trên artifact đã commit, không phải dò lại mặt trên video HUD (29-11).
+        Dùng để ghi `mat_phu/mat_chua/mat_tam/mat_n/mat_moi` ra CSV: nhờ đó ngưỡng của cổng chấm lại
+        được **offline** trên artifact đã commit, không phải dò lại mặt trên video HUD (29-11).
         """
         with self._lock:
             cong = self._cong_mat
@@ -625,7 +625,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              cand_n=worker.cand_n(),
                                              bam_mat=True if bam_buoc else None,
                                              mat_phu=_gd.get("phu"), mat_chua=_gd.get("chua"),
-                                             mat_tam=_gd.get("tam"), mat_n=_gd.get("n_mat")))
+                                             mat_tam=_gd.get("tam"), mat_n=_gd.get("n_mat"),
+                                             mat_moi=_gd.get("moi")))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:

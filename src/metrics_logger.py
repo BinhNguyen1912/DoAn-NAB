@@ -77,7 +77,14 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               # thay bằng "diện tích mặt trong ô ≥ 0,5" của baseline `do_bam_sang_mat.py` (tiêu chí
               # khác, cho ra con số khác: 3,90 % là của tiêu chí đó).
               # Trống = bước đó cổng KHÔNG chấm (cổng bật ở ô chọn / mask rỗng).
-              "mat_phu", "mat_chua", "mat_tam", "mat_n"]
+              "mat_phu", "mat_chua", "mat_tam", "mat_n",
+              # 30-11-2026: `1` = YuNet DÒ THẬT ở bước này; `0` = dùng lại danh sách mặt của bước
+              # TRƯỚC (`CongMat.moi_buoc = 2`, YuNet 28,9 ms/lần) ⇒ `mat_phu/mat_chua/mat_tam` là số
+              # **dán lại**, không phải phép đo của frame này. Thiếu cột này thì `mat_phu = 0,626` ở
+              # một bước và `phu_mat = 0,0` đo lại trên chính frame đó là hai số "không thể cùng đúng"
+              # (ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`) — người đọc CSV không có cách
+              # nào phân biệt. Ba cột cũ GIỮ NGUYÊN nghĩa (artifact cũ vẫn đọc được).
+              "mat_moi"]
 
 
 @dataclass
@@ -132,6 +139,9 @@ class FrameRecord:
     mat_chua: Optional[float] = None
     mat_tam: Optional[bool] = None
     mat_n: Optional[int] = None
+    # 30-11: bước đó có DÒ mặt thật không (`False` = `mat_*` là số dán lại của bước trước).
+    # `None` = cổng không chấm bước đó / CSV sinh trước khi có cột này (chưa biết).
+    mat_moi: Optional[bool] = None
 
 
 def is_lost(record: FrameRecord, threshold: float = LOST_SCORE_THRESHOLD) -> bool:
@@ -336,6 +346,10 @@ class MetricsLogger:
                     f"{float(r.mat_chua):.4f}" if r.mat_chua is not None else "",
                     "" if r.mat_tam is None else (1 if r.mat_tam else 0),
                     "" if r.mat_n is None else str(int(r.mat_n)),
+                    # 30-11: `1` = bước này YuNet DÒ THẬT; `0` = dùng lại danh sách mặt của bước trước
+                    # (`moi_buoc = 2`) ⇒ `mat_*` là số DÁN LẠI, không phải phép đo của frame này.
+                    # TRỐNG = bước đó cổng không chấm. Chấm offline phải lọc theo cột này.
+                    "" if r.mat_moi is None else (1 if r.mat_moi else 0),
                 ])
         return str(path)
 

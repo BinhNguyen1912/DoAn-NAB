@@ -145,7 +145,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
                  vetoed=None, track_cos=None, nghi_doi_tuong=None, verify_cos=None,
                  cos_truoc_cong=None, cand_n=None, cand_sinh_n=None,
                  cand_ncc_loai=None, bam_mat=None, mat_phu=None, mat_chua=None,
-                 mat_tam=None, mat_n=None) -> FrameRecord:
+                 mat_tam=None, mat_n=None, mat_moi=None) -> FrameRecord:
     """TrackingResult → FrameRecord cho MetricsLogger: tâm từ bbox, mất dấu khi mask rỗng."""
     x1, y1, x2, y2 = [int(v) for v in result.bbox]
     mask = getattr(result, "mask", None)
@@ -177,6 +177,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
         mat_chua=mat_chua,
         mat_tam=mat_tam,
         mat_n=mat_n,
+        mat_moi=mat_moi,
     )
 
 

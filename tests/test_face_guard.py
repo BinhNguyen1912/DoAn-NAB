@@ -210,7 +210,8 @@ class TestNguyenLieuChoArtifact:
         return CongMat(bo_do=_BoCoDinh([self.MAT]), **kw)
 
     def test_chua_cham_thi_None_chu_khong_phai_khong(self):
-        assert self._cong().do_gan_day() == {"phu": None, "chua": None, "tam": None, "n_mat": 0}
+        assert self._cong().do_gan_day() == {"phu": None, "chua": None, "tam": None, "n_mat": 0,
+                                             "moi": None}
 
     def test_ghi_dung_bo_ba_ma_cong_dung(self):
         cong = self._cong()
@@ -253,3 +254,75 @@ class TestNguyenLieuChoArtifact:
             dem = dem + 1 if dat else 0
             lai.append(dem >= cong.so_buoc)
         assert lai == chuoi_an
+
+
+class TestCoMoiDanLai:
+    """30-11: `mat_phu/mat_chua/mat_tam` phải khai bước nào là số **DÁN LẠI** (`moi = 0`).
+
+    Ca sinh ra ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`: `binh2`, cùng một record ghi
+    `mat_phu = 0,626` (63 % Ô là mặt) mà dò lại trên chính frame đó ra `phu_mat = 0,0` (0 % MẶT nằm
+    trong ô) — hai số "không thể cùng đúng" vì `moi_buoc = 2` làm cột đó là số của **bước trước**.
+    """
+
+    FRAME = np.zeros((480, 640, 3), np.uint8)
+    MAT = (200, 100, 100, 120)
+    O_TREN_MAT = (200, 100, 300, 220)
+    O_CHAI = (80, 300, 180, 460)
+
+    def _cong(self, moi_buoc=2):
+        bo = _BoCoDinh([self.MAT])
+        return CongMat(bo_do=bo, moi_buoc=moi_buoc), bo
+
+    def test_moi_buoc_2_thi_nua_so_buoc_la_dan_lai(self):
+        cong, bo = self._cong(moi_buoc=2)
+        moi = []
+        for _ in range(6):
+            cong.kiem(self.FRAME, self.O_TREN_MAT)
+            moi.append(cong.do_gan_day()["moi"])
+        assert moi == [True, False, True, False, True, False]
+        assert bo.n_goi == 3, "chỉ dò thật ở các bước `moi = True` (YuNet 28,9 ms/lần)"
+
+    def test_moi_buoc_1_thi_luon_moi(self):
+        cong, bo = self._cong(moi_buoc=1)
+        moi = []
+        for _ in range(4):
+            cong.kiem(self.FRAME, self.O_CHAI)
+            moi.append(cong.do_gan_day()["moi"])
+        assert moi == [True] * 4 and bo.n_goi == 4
+
+    def test_buoc_dan_lai_giu_nguyen_so_cua_buoc_truoc(self):
+        """Số dán lại = số của bước trước; cờ `moi` là thứ DUY NHẤT phân biệt được hai bước."""
+        cong, _ = self._cong(moi_buoc=2)
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        tuoi = cong.do_gan_day()
+        cong.kiem(self.FRAME, self.O_TREN_MAT)   # bước lẻ: KHÔNG dò lại ⇒ vẫn so với mặt cũ
+        dan_lai = cong.do_gan_day()
+        assert dan_lai["moi"] is False and tuoi["moi"] is True
+        assert (dan_lai["phu"], dan_lai["chua"], dan_lai["tam"]) == (tuoi["phu"], tuoi["chua"], tuoi["tam"])
+
+    def test_khong_cham_thi_moi_la_None_chu_khong_phai_False(self):
+        """`None` = "chưa chấm" ⇒ đừng lọc như thể bước đó đã đo (bẫy `0/None ≠ đã đo`)."""
+        cong, _ = self._cong(moi_buoc=2)
+        assert cong.do_gan_day()["moi"] is None
+        cong.kiem(self.FRAME, self.O_TREN_MAT)
+        cong.bo_qua()
+        assert cong.do_gan_day()["moi"] is None
+        cong.reset()
+        assert cong.do_gan_day()["moi"] is None
+
+    def test_sau_chon_buoc_ke_dung_lai_mat_cua_luc_chon(self):
+        """`chon()` dò NGAY (không dùng mặt của vật trước) ⇒ bước kế dùng lại danh sách đó.
+
+        Kiểm đúng hành vi thật: `chon()` đặt `_lan_goi = 0` rồi dò ⇒ bước kế là parity lẻ nên
+        `moi = False`; điều phải bảo đảm là **không** dò thêm lần nữa VÀ số mặt không phải của vật
+        trước (`n_goi` chỉ tăng ở `chon()`).
+        """
+        cong, bo = self._cong(moi_buoc=2)
+        cong.kiem(self.FRAME, self.O_CHAI)          # bước 1: dò (call 1)
+        cong.chon(self.FRAME, self.O_CHAI)          # chọn ô ⇒ dò NGAY (call 2)
+        assert bo.n_goi == 2
+        assert cong.do_gan_day()["moi"] is None, "lúc chọn không ghi nguyên liệu"
+        cong.kiem(self.FRAME, self.O_CHAI)          # bước kế: dùng lại mặt của lúc chọn
+        assert cong.do_gan_day()["moi"] is False
+        assert bo.n_goi == 2, "không được dò lại ở bước ngay sau `chon()`"
+        assert cong.do_gan_day()["n_mat"] == 1, "mặt của lúc chọn, không phải danh sách rỗng"

@@ -56,7 +56,10 @@ class TestCsv:
                            "bam_mat",          # 28-11: cổng MẶT đã ẩn mask (0/1/trống)
                            # 29-11: nguyên liệu của cổng MẶT (`phu`/`chua`/`tam`/số mặt) — ghi để
                            # chấm lại ngưỡng cổng OFFLINE trên artifact (trống = không chấm).
-                           "mat_phu", "mat_chua", "mat_tam", "mat_n"]
+                           "mat_phu", "mat_chua", "mat_tam", "mat_n",
+                           # 30-11: 1 = YuNet dò THẬT ở bước này / 0 = dùng lại danh sách mặt của
+                           # bước trước / trống = cổng không chấm bước đó.
+                           "mat_moi"]
         assert len(rows) == 6  # header + 5 dòng
         # So 6 cột đầu + "mọi cột sau đều TRỐNG" thay vì liệt kê 29 ô: mỗi lần thêm cột chẩn đoán ở
         # CUỐI (21-11, 24-11, 28-11, 29-11) không phải sửa 2 dòng dài này nữa — mà vẫn bắt được lỗi
@@ -311,7 +314,8 @@ class TestTrangThaiTaiNhanDien:
         # 21-11 (cổng nhảy CÓ NHỚ): thêm cột `nghi_doi_tuong` ở CUỐI ⇒ 10 cột cuối.
         # 28-11 (cổng MẶT): thêm `bam_mat` ⇒ 19 cột cuối.
         # 29-11: thêm 4 cột NGUYÊN LIỆU cổng MẶT ⇒ 23 cột cuối.
-        assert header[-23:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
+        # 30-11: thêm `mat_moi` (bước đó DÒ mặt thật hay dán lại) ⇒ 24 cột cuối.
+        assert header[-24:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
                                 "bbox_w", "bbox_h", "mask_area", "track_cos", "nghi_doi_tuong",
                                 "verify_cos", "cos_truoc_cong", "cand_n", "cand_sinh_n",
                                 "cand_ncc_loai",
@@ -320,7 +324,9 @@ class TestTrangThaiTaiNhanDien:
                                 # 28-11: cổng MẶT ẩn mask (0/1/trống) — cũng ở CUỐI
                                 "bam_mat",
                                 # 29-11: nguyên liệu cổng MẶT để chấm lại ngưỡng OFFLINE
-                                "mat_phu", "mat_chua", "mat_tam", "mat_n"]
+                                "mat_phu", "mat_chua", "mat_tam", "mat_n",
+                                # 30-11: 1 = YuNet dò thật / 0 = số dán lại của bước trước
+                                "mat_moi"]
         assert rows[3][header.index("state")] == "reacquiring"
         assert float(rows[3][header.index("reid_score")]) == pytest.approx(0.21)
         assert rows[4][header.index("reacquired")] == "1"
@@ -498,8 +504,9 @@ class TestCotChanDoanTran:
 
         from src.metrics_logger import CSV_HEADER, FrameRecord
 
-        # 4 cột NGUYÊN LIỆU cổng MẶT (29-11) nằm sau `bam_mat` — vẫn ở CUỐI để CSV cũ đọc được.
-        assert CSV_HEADER[-5:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n"]
+        # 4 cột NGUYÊN LIỆU cổng MẶT (29-11) nằm sau `bam_mat` — vẫn ở CUỐI để CSV cũ đọc được;
+        # `mat_moi` (30-11) phải là cột CUỐI CÙNG, đứng SAU `mat_n` (xem test ngay dưới).
+        assert CSV_HEADER[-6:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi"]
         m = self._m()
         m.log(FrameRecord(frame_idx=0, latency_ms=100.0, score=1.0, center=(10, 10),
                           lost=False, bbox_w=76, bbox_h=76))
@@ -610,7 +617,32 @@ def test_cot_nguyen_lieu_cong_mat_o_CUOI_va_trong_khac_khong(tmp_path):
 
     with path.open(encoding="utf-8", newline="") as fh:
         rows = list(csv.reader(fh))
-    assert rows[0][-4:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n"]
+    assert rows[0][-5:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi"]
     assert all(len(r) == len(rows[0]) for r in rows), "header và mọi dòng phải cùng số cột"
-    assert rows[1][-4:] == ["", "", "", ""], "không chấm ⇒ TRỐNG"
-    assert rows[2][-4:] == ["0.0000", "0.0000", "0", "0"], "chấm và bằng 0 ⇒ ghi 0"
+    assert rows[1][-5:] == ["", "", "", "", ""], "không chấm ⇒ TRỐNG"
+    assert rows[2][-5:] == ["0.0000", "0.0000", "0", "0", ""], \
+        "chấm và bằng 0 ⇒ ghi 0; `mat_moi` không khai ⇒ TRỐNG (không phải 0 = dán lại)"
+
+
+def test_cot_mat_moi_ba_trang_thai(tmp_path):
+    """30-11: `mat_moi` = `1` dò thật / `0` DÁN LẠI / TRỐNG chưa chấm — ba trạng thái, không gộp.
+
+    Vì sao phải khoá: chính cột này là thứ duy nhất cho người chấm offline biết `mat_phu` của một bước
+    là phép đo của frame đó hay số của **bước trước** (`CongMat.moi_buoc = 2`). Gộp `0` với TRỐNG là
+    biến "chưa chấm" thành "số dán lại" (hoặc ngược lại) — đúng bẫy `0/None ≠ đã đo`.
+    """
+    import csv
+
+    from src.metrics_logger import CSV_HEADER, FrameRecord, MetricsLogger
+
+    m = MetricsLogger()
+    for idx, moi in enumerate((True, False, None)):
+        m.log(FrameRecord(frame_idx=idx, latency_ms=1.0, score=0.0, center=(10, 10),
+                          mat_phu=0.63, mat_chua=0.4, mat_tam=True, mat_n=1, mat_moi=moi))
+    out = tmp_path / "moi.csv"
+    m.write_csv(str(out))
+    rows = list(csv.DictReader(open(out, encoding="utf-8")))
+    assert [r["mat_moi"] for r in rows] == ["1", "0", ""]
+    assert all(len(r) == len(CSV_HEADER) for r in rows)
+    # Ba cột cũ GIỮ NGUYÊN nghĩa (artifact trước 30-11 phải đọc được y như trước).
+    assert [r["mat_phu"] for r in rows] == ["0.6300"] * 3

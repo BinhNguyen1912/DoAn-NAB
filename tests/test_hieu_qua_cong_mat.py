@@ -124,3 +124,57 @@ class TestCoCongHieuLuc:
         cong, frame = self._cong((200, 100, 100, 120))
         assert cong.chon(frame, (40, 300, 140, 460)) is False, "ô chọn trên vật ⇒ không tắt cổng"
         assert cong.cho_phep_bam_mat is False, "cổng vẫn BẬT ⇒ script KHÔNG được báo 'tắt do ô chọn'"
+
+
+class TestBuocMatDanLai:
+    """30-11: bước mà cổng KHÔNG dò mặt lại (`mat_moi = 0`) không được dùng chấm recall.
+
+    Ca sinh ra ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`: `moi_buoc = 2` ⇒ nửa số bước so
+    ô với danh sách mặt của **bước trước**; một "bỏ sót" ở bước đó có thể là artefact dán lại, không
+    phải lỗi luật. Hai số phải cùng tồn tại: `recall` (chỉ bước dò tươi) và `recall_gop` (như mọi
+    artifact trước 30-11) — không được im lặng đổi mẫu số.
+    """
+
+    def test_bo_sot_o_buoc_dan_lai_khong_vao_bo_sot(self):
+        t = _tong_hop([
+            _b(co_mat=True, phu_mat=0.9, bam_mat=False, mat_moi=True),    # bỏ sót THẬT
+            _b(co_mat=True, phu_mat=0.9, bam_mat=False, mat_moi=False),   # số dán lại
+        ])
+        assert t["cong_bo_sot"] == 1
+        assert t["cong_bo_sot_dan_lai"] == 1
+        assert t["buoc_phu_mat_do_duoc"] == 1, "mẫu số recall chỉ gồm bước dò tươi"
+        assert t["buoc_phu_mat_dan_lai"] == 1
+        assert t["recall"] == 0.0 and t["recall_n"] == 1
+        assert t["recall_gop"] == 0.0 and t["recall_gop_n"] == 2
+
+    def test_an_dung_o_buoc_dan_lai_van_hien_o_so_gop(self):
+        t = _tong_hop([
+            _b(co_mat=True, phu_mat=0.9, bam_mat=True, mat_moi=True, mask_area=100.0),
+            _b(co_mat=True, phu_mat=0.9, bam_mat=True, mat_moi=False, mask_area=100.0),
+        ])
+        assert (t["cong_bat"], t["cong_bat_moi"], t["cong_bat_dung"]) == (2, 1, 1)
+        assert t["cong_bat_dung_dan_lai"] == 1
+        assert t["recall"] == 1.0 and t["recall_gop"] == 1.0
+        # `chinh_xac` dùng mẫu số bước tươi; `chinh_xac_gop` dùng mọi phán quyết.
+        assert (t["chinh_xac"], t["chinh_xac_gop"]) == (1.0, 1.0)
+        # Diện tích mask bị ẩn là chuyện ĐÃ XẢY RA ⇒ cộng cả bước dán lại.
+        assert t["dien_tich_mask_bi_an"] == 200.0 and t["buoc_bi_an_con_mask"] == 2
+
+    def test_csv_khong_co_cot_thi_giu_hanh_vi_cu(self):
+        """Artifact trước 30-11 không có `mat_moi` ⇒ không được lặng lẽ đổi mẫu số."""
+        t = _tong_hop([
+            _b(co_mat=True, phu_mat=0.9, bam_mat=True),
+            _b(co_mat=True, phu_mat=0.9, bam_mat=False),
+        ])
+        assert t["mat_moi_co_cot"] is False
+        assert (t["buoc_mat_moi"], t["buoc_mat_dan_lai"]) == (0, 0)
+        assert t["buoc_phu_mat_do_duoc"] == 2 and t["recall"] == 0.5
+        assert t["cong_bo_sot"] == 1 and t["cong_bo_sot_dan_lai"] == 0
+
+    def test_buoc_dan_lai_ma_cong_an_oan_dem_rieng(self):
+        t = _tong_hop([
+            _b(co_mat=True, phu_mat=0.1, bam_mat=True, mat_moi=False, mask_area=900.0),
+        ])
+        assert (t["cong_bat_oan"], t["cong_bat_oan_dan_lai"]) == (0, 1)
+        assert t["chinh_xac"] is None, "không có phán quyết ở bước tươi ⇒ CHƯA ĐO ĐƯỢC (None)"
+        assert t["chinh_xac_gop"] == 0.0
