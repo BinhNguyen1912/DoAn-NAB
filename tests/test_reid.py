@@ -7,8 +7,11 @@ import pytest
 
 from src.reid import (
     NGUONG_PHU_MAT,
+    LOAI_BO,
+    NHAN_LAI,
     STATE_LOST,
     accept_candidate,
+    quyet_dinh_nhan_lai,
     STATE_REACQUIRING,
     STATE_TRACKING,
     FaceHit,
@@ -497,6 +500,16 @@ class TestCongNhanLai:
 
     def test_tat_cong_bang_0_thi_chi_xet_cos_floor(self):
         assert accept_candidate(0.10, 0.90, 0.0, 0.40) is True
+
+    def test_ncc_am_la_chua_co_diem_thi_khong_ap_cong(self):
+        """`-1.0` = bộ sinh KHÔNG có điểm NCC (nhánh lưới) ⇒ không được áp cổng NCC.
+
+        Bản cũ so `-1.0 >= ncc_min` ⇒ sai với mọi `ncc_min > 0`: toàn bộ nhánh dự phòng là code
+        chết, `cand_sinh_n = 20` mà `cand_n = 0` dù ô đúng nằm trong danh sách.
+        """
+        assert accept_candidate(0.90, -1.0, 0.70, 0.40) is True
+        # …nhưng cosine vẫn là cổng chính: không có điểm NCC không có nghĩa là được nhận bừa.
+        assert accept_candidate(0.10, -1.0, 0.70, 0.40) is False
 
 
 class TestTuPhucHoi:
@@ -1575,3 +1588,285 @@ class TestCosTruocCong:
         assert step.cand_n == 0, "cổng NCC loại hết ⇒ không ứng viên nào được CHẤM"
         assert step.cand_sinh_n >= 1, "bộ sinh VẪN đưa ra ô ⇒ không được gọi là 'bộ sinh rỗng'"
         assert step.cand_ncc_loai >= 1
+
+
+class TestPhase2LuoiPhuKhapKhung:
+    """Phase 2: nhánh LƯỚI của `_match_object` không được bỏ nửa dưới / góc phải-dưới khung.
+
+    Bug cũ (đo được): khi không có template NCC nào, `_match_object` dựng lưới bằng
+    `candidate_boxes()` rồi cắt `boxes[:obj_top_k]`. `candidate_boxes` sinh ô **tỉ lệ trước, hàng
+    sau** ⇒ với frame 640x480, vật 100x100, `top_k = 20`: cả **20/20 ô** là tỉ lệ 0,75 (75x75) và
+    `y2` tối đa **113** ⇒ chỉ phủ **3/9 ô lưới 3x3** (đúng hàng trên), không có ô nào ở nửa dưới
+    khung (đo bằng `candidate_boxes`, 30-11). Vật vào lại ở góc phải-dưới **không có ứng viên nào**
+    để chấm descriptor ⇒ hệ "không bao giờ nhận lại" dù mẫu tham chiếu khớp hoàn hảo.
+
+    Ở đây cô lập ĐÚNG bộ sinh: `prefilter_candidates` bị vô hiệu (ép nhánh lưới) và
+    `_filter_by_radius` bị thay bằng identity (bán kính nở dần là cơ chế RIÊNG, đã đo 29-10 —
+    không phải thứ test này chấm), descriptor được thay bằng "oracle" chỉ trả cos cao cho ô
+    chồng lên vùng vật.
+    """
+
+    SHAPE = (480, 640)
+    O_CHON = (40, 40, 140, 140)          # chọn ban đầu: góc trên-trái
+    O_VE_LAI = (500, 350, 600, 450)      # vật vào lại: góc phải-dưới
+
+    def _phien(self, monkeypatch):
+        empty = np.zeros(self.SHAPE, bool)
+        # Mask ĐẦU của `start()` phải có vật, nếu không `_collect_reference` bỏ qua ⇒ không có
+        # `_size_ema`/mẫu ⇒ nhánh lưới không bao giờ chạy (test sẽ xanh giả).
+        engine = FakeEngineMasks([_obj_mask(self.O_CHON, self.SHAPE)] + [empty] * 4,
+                                 shape=self.SHAPE)
+        s = ReIdSession(engine=engine, embedder=None, cue="object",
+                        lost_after_frames=1, obj_threshold=0.6,
+                        reacquire_confirm=1, verify_frames=0)
+        s.start(_obj_frame(self.O_CHON, shape=self.SHAPE), self.O_CHON)
+        monkeypatch.setattr("src.reid.prefilter_candidates", lambda *a, **k: [])
+        monkeypatch.setattr(s, "_filter_by_radius", lambda pairs, shape: pairs)
+        s.step(_obj_frame(shape=self.SHAPE))         # mask rỗng ⇒ LOST
+        return s
+
+    def _oracle(self, monkeypatch, frame):
+        """Descriptor giả: chỉ ô chồng ≥ 0,2 lên vùng vật mới cho cos cao (tách bộ sinh khỏi model)."""
+        from src.appearance import mask_to_bbox, object_signature
+
+        ref = object_signature(frame, _obj_mask(self.O_VE_LAI, self.SHAPE))
+
+        def oracle(_f, mask):
+            box = mask_to_bbox(mask)
+            if box is None:
+                return None
+            return ref if _iou(box, self.O_VE_LAI) >= 0.2 else np.zeros_like(ref)
+
+        monkeypatch.setattr("src.reid.object_signature", oracle)
+
+    def test_goc_phai_duoi_co_ung_vien_de_cham(self, monkeypatch):
+        s = self._phien(monkeypatch)
+        frame = _obj_frame(self.O_VE_LAI, shape=self.SHAPE)
+        self._oracle(monkeypatch, frame)
+        score, bbox, _ncc = s._match_object(frame)
+        assert bbox is not None, "bộ sinh không đưa ra ứng viên nào ở góc phải-dưới"
+        assert _iou(bbox, self.O_VE_LAI) >= 0.2
+        assert score >= 0.6
+
+    def test_cat_dau_danh_sach_la_dung_nguyen_nhan(self, monkeypatch):
+        """ĐỐI CHỨNG: khôi phục đúng cách cắt cũ (`pairs[:k]`) thì test trên phải ĐỎ.
+
+        Không có test này thì không ai biết `spread_select` là thứ sửa được lỗi, hay chỉ là
+        trang trí — đúng bẫy "sửa mà không chứng minh được sửa cái gì".
+        """
+        s = self._phien(monkeypatch)
+        frame = _obj_frame(self.O_VE_LAI, shape=self.SHAPE)
+        self._oracle(monkeypatch, frame)
+        monkeypatch.setattr("src.reid.spread_select",
+                            lambda pairs, k, shape: list(pairs)[: int(k)])
+        score, bbox, _ncc = s._match_object(frame)
+        assert bbox is None, "cách cắt cũ lại tìm ra vật ở góc phải-dưới — bug không tái hiện"
+        assert score < 0.6
+
+
+class TestPhase3BoNhoTinCay:
+    """Phase 3: VỊ TRÍ TIN CẬY + neo danh tính chỉ nhích khi danh tính đã được xác nhận.
+
+    Hai bộ nhớ phải TÁCH nhau: `_last_center` (mốc vùng tìm, nhích mọi frame tracking — hành vi
+    đã đo 29-10) và `trusted_center` (bằng chứng danh tính, chỉ nhích khi đặc trưng khớp neo).
+    Trước Phase 3 chỉ có cái đầu, nên "vị trí của vật" và "vị trí đang bám" là một — đúng đường
+    dẫn tới việc bám sang vùng khác rồi coi vùng đó là vật (ca 23-11).
+    """
+
+    SHAPE = (200, 300)
+    VAT = (40, 40, 120, 140)
+
+    def _s(self, masks, **kw):
+        # `bboxes` phải khai tường minh: `FakeEngineMasks` mặc định trả ô (10,10,50,50) chứ không
+        # phải ô của mask ⇒ cổng `signature_quality_ok` trong `neo.thu()` sẽ loại mẫu (fill 6 %) và
+        # test xanh/đỏ vì lý do KHÔNG liên quan tới thứ đang chấm.
+        eng = FakeEngineMasks(masks, shape=self.SHAPE, bboxes=[self.VAT] * len(masks))
+        return ReIdSession(engine=eng, embedder=None, cue="object", lost_after_frames=2,
+                           obj_threshold=0.6, reacquire_confirm=1, verify_frames=0, **kw)
+
+    def test_frame_dau_dat_moc_tin_cay(self):
+        s = self._s([_obj_mask(self.VAT, self.SHAPE)] * 3)
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        assert s.trusted_center == pytest.approx((80.0, 90.0))
+        assert s.neo.vi_tri_tin_cay == s.trusted_center
+
+    def test_frame_troi_sang_vung_khac_chi_nhich_last_center(self):
+        """Frame lạ (vật khác màu) KHÔNG được thành mốc tin cậy, dù `_last_center` vẫn nhích."""
+        s = self._s([_obj_mask(self.VAT, self.SHAPE)] + [np.zeros(self.SHAPE, bool)] * 3)
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        moc = s.trusted_center
+        assert moc is not None
+        xa = (200, 60, 280, 160)
+        frame_khac = _obj_frame(xa, color=(200, 90, 20), shape=self.SHAPE)
+        s._collect_reference(frame_khac, xa, _obj_mask(xa, self.SHAPE))
+        assert s._last_center != moc, "mốc vùng tìm phải nhích như hành vi cũ (29-10)"
+        assert s.trusted_center == moc, "vùng khác màu KHÔNG được thành vị trí tin cậy"
+
+    def test_frame_cung_vat_o_cho_moi_VAN_nhich_moc(self):
+        """Cùng vật, chỗ khác ⇒ mốc tin cậy PHẢI đi theo (nếu không sẽ đóng băng vĩnh viễn)."""
+        s = self._s([_obj_mask(self.VAT, self.SHAPE)] + [np.zeros(self.SHAPE, bool)] * 3)
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        moi = (170, 60, 250, 160)
+        s._collect_reference(_obj_frame(moi, shape=self.SHAPE), moi, _obj_mask(moi, self.SHAPE))
+        assert s.trusted_center == pytest.approx((210.0, 110.0))
+
+    def test_cua_so_kiem_chung_khong_nap_neo(self):
+        """Sau `engine.start()` trên ứng viên chưa xác minh, neo KHÔNG được nạp mẫu của frame đó."""
+        from src.track_identity import dem_neo
+
+        present = _obj_mask(self.VAT, self.SHAPE)
+        s = self._s([present, present, present])
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        assert dem_neo(s.neo) == 0                  # `start()` không nạp neo (chỉ `step()` nạp)
+        s._verify_left = 2                          # giả lập: vừa nhận lại, chưa xác minh xong
+        s.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert dem_neo(s.neo) == 0, "frame trong cửa sổ kiểm chứng đã lọt vào neo"
+
+    def test_frame_binh_thuong_thi_nap_neo(self):
+        """ĐỐI CHỨNG: cùng frame đó, khi KHÔNG ở cửa sổ kiểm chứng, neo phải được nạp."""
+        from src.track_identity import dem_neo
+
+        present = _obj_mask(self.VAT, self.SHAPE)
+        s = self._s([present, present, present])
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        s.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert dem_neo(s.neo) == 1
+
+    def test_reset_xoa_moc_tin_cay(self):
+        s = self._s([_obj_mask(self.VAT, self.SHAPE)] * 3)
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        assert s.trusted_center is not None
+        s.reset()
+        assert s.trusted_center is None
+        assert s.neo.vi_tri_tin_cay is None
+
+    def test_cong_theo_NEO_chu_khong_theo_bo_nho_cuon(self):
+        """Khi neo và bộ nhớ cuốn KHÁC nhau, cổng phải theo NEO (mốc gốc của phiên).
+
+        Đây là P1 của review 30-11: bản đầu chấm `best_match(_obj_refs, sig)` — cửa sổ 8 frame bị
+        thay liên tục — nên "khớp" chỉ có nghĩa "giống frame gần nhất". Dựng đúng ca trôi dần:
+        neo = vật ĐỎ (mẫu gốc), bộ nhớ cuốn = vật XANH (8 frame gần nhất đã trôi đi) ⇒ cửa sổ "thấy"
+        khớp 1,0 trong khi cos với neo thấp. Cổng cũ cho qua; cổng mới phải CHẶN.
+        """
+        from src.appearance import object_signature
+        from src.track_identity import MIN_ANCHORS
+
+        s = self._s([_obj_mask(self.VAT, self.SHAPE)] * 3)
+        s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        s.neo.xoa()
+        for _ in range(MIN_ANCHORS):
+            s.neo.thu(_obj_frame(self.VAT, color=(0, 0, 220), shape=self.SHAPE),
+                      _obj_mask(self.VAT, self.SHAPE), self.VAT)
+        assert s.neo.co_neo
+        xanh = _obj_frame(self.VAT, color=(220, 0, 0), shape=self.SHAPE)
+        s._obj_refs.clear()
+        s._obj_refs.append(object_signature(xanh, _obj_mask(self.VAT, self.SHAPE)))
+        moc = s.trusted_center
+        s._collect_reference(xanh, self.VAT, _obj_mask(self.VAT, self.SHAPE))
+        assert s._last_center is not None
+        assert s.trusted_center == moc, "cổng đang chấm với bộ nhớ cuốn, không phải với neo"
+
+
+class TestPhase4QuyetDinhNhanLai:
+    """Phase 4: MỘT hàm quyết định, MỘT thứ tự kiểm, và trả ra LÝ DO.
+
+    Khoá hồi quy cho đúng lỗi tìm ra 02-12: hai cổng (`accept_candidate` bên trong
+    `_match_object`, và khối `if score >= obj_threshold and ncc_ok` trong `step`) xử lý sentinel
+    `ncc = -1.0` KHÁC nhau ⇒ nhánh lưới dự phòng bị loại ở cổng thứ hai dù cổng đầu đã cho qua.
+    """
+
+    def test_du_bang_chung_thi_nhan(self):
+        assert quyet_dinh_nhan_lai(0.9, 0.5, cos_min=0.6) == (NHAN_LAI, "du_bang_chung")
+
+    def test_veto_mat_dung_dau_tien(self):
+        """Veto mặt thắng mọi cổng sau, và lý do nêu ĐÚNG cớ (không phải `diem_thap`)."""
+        assert quyet_dinh_nhan_lai(1.0, 0.9, cos_min=0.6, trung_mat=True) == (LOAI_BO, "trung_mat")
+
+    def test_diem_thap(self):
+        assert quyet_dinh_nhan_lai(0.59, 0.9, cos_min=0.6) == (LOAI_BO, "diem_thap")
+
+    def test_hinh_hoc(self):
+        assert quyet_dinh_nhan_lai(0.9, 0.9, cos_min=0.6, hinh_hoc_ok=False) == (LOAI_BO, "hinh_hoc")
+
+    def test_cong_ncc_chi_ap_cho_o_co_diem_that(self):
+        assert quyet_dinh_nhan_lai(0.9, 0.3, cos_min=0.6, ncc_min=0.5) == (LOAI_BO, "ncc")
+        # sentinel -1.0 = "bộ sinh không có điểm" ⇒ KHÔNG áp cổng NCC. Nếu áp thì cả nhánh dự
+        # phòng là code chết (đo 02-12: `cand_sinh_n` 20, `cand_n` 0, descriptor khớp 1,0).
+        assert quyet_dinh_nhan_lai(0.9, -1.0, cos_min=0.6, ncc_min=0.5)[0] == NHAN_LAI
+
+    def test_accept_candidate_bang_mot_luat_voi_quyet_dinh(self):
+        """`accept_candidate` là VỎ của `quyet_dinh_nhan_lai` ⇒ chỉ cần khoá quan hệ đó.
+
+        Test CŨ ở đây lái vòng lặp so hai hàm cho cùng kết quả — vô nghĩa vì chúng cùng một thân
+        (review 30-11, P2: test tự xanh giả). Việc thật cần khoá là **cổng trong `step()`**, nằm ở
+        `test_nhanh_luoi_qua_duoc_cong_step_khi_ncc_min_bat` dưới đây.
+        """
+        for ncc, ncc_min in ((-1.0, 0.5), (0.0, 0.5), (0.3, 0.5), (0.9, 0.5), (0.3, 0.0)):
+            assert accept_candidate(0.9, ncc, 0.6, ncc_min) == (
+                quyet_dinh_nhan_lai(0.9, ncc, cos_min=0.6, ncc_min=ncc_min)[0] == NHAN_LAI)
+
+    # -- TÍCH HỢP: cổng trong `step()` (lỗi gốc 02-12) ---------------------------------------
+    SHAPE = (480, 640)
+    O_CHON = (40, 40, 140, 140)          # chọn ban đầu: góc trên-trái
+    O_VE_LAI = (500, 350, 600, 450)      # vật vào lại: góc phải-dưới (ngoài top-K kiểu cũ)
+
+    def _phien_ncc_min(self, monkeypatch):
+        empty = np.zeros(self.SHAPE, bool)
+        engine = FakeEngineMasks([_obj_mask(self.O_CHON, self.SHAPE)] + [empty] * 3,
+                                 shape=self.SHAPE, bboxes=[self.O_CHON] * 4)
+        s = ReIdSession(engine=engine, embedder=None, cue="object", lost_after_frames=1,
+                        obj_threshold=0.6, obj_ncc_min=0.5, reacquire_confirm=1, verify_frames=0)
+        s.start(_obj_frame(self.O_CHON, shape=self.SHAPE), self.O_CHON)
+        # Cô lập ĐÚNG cổng đang chấm: bộ sinh = nhánh lưới (prefilter rỗng), bán kính = identity.
+        monkeypatch.setattr("src.reid.prefilter_candidates", lambda *a, **k: [])
+        monkeypatch.setattr(s, "_filter_by_radius", lambda pairs, shape: pairs)
+        return s
+
+    def _oracle(self, monkeypatch, frame):
+        from src.appearance import mask_to_bbox, object_signature
+
+        ref = object_signature(frame, _obj_mask(self.O_VE_LAI, self.SHAPE))
+
+        def oracle(_f, mask):
+            box = mask_to_bbox(mask)
+            if box is None:
+                return None
+            return ref if _iou(box, self.O_VE_LAI) >= 0.2 else np.zeros_like(ref)
+
+        monkeypatch.setattr("src.reid.object_signature", oracle)
+
+    def _buoc_toi_lost(self, s):
+        """Đẩy frame rỗng cho tới khi session vào LOST (hàng đợi mask của engine giả có 4 phần tử)."""
+        for _ in range(4):
+            s.step(np.full((self.SHAPE[0], self.SHAPE[1], 3), 30, np.uint8))
+            if s._state == STATE_LOST:
+                return
+        raise AssertionError("không đưa được session vào LOST — hàng đợi mask của fixture quá ngắn")
+
+    def test_nhanh_luoi_qua_duoc_cong_step_khi_ncc_min_bat(self, monkeypatch):
+        """`obj_ncc_min = 0,5` + nhánh lưới (mọi ô `ncc = -1,0`) vẫn phải NHẬN LẠI được.
+
+        Đây là lỗi gốc đã làm cả nhánh dự phòng thành code chết: `_match_object` bỏ qua sentinel
+        `ncc = -1,0`, còn khối `score >= obj_threshold and ncc_ok` trong `step()` thì áp
+        `-1,0 >= 0,5` ⇒ loại sạch.
+        """
+        s = self._phien_ncc_min(monkeypatch)
+        self._buoc_toi_lost(s)
+        frame = _obj_frame(self.O_VE_LAI, shape=self.SHAPE)
+        self._oracle(monkeypatch, frame)
+        step = s.step(frame)
+        assert step.reacquired, "cổng NCC của `step` đã loại ứng viên nhánh lưới ⇒ không bao giờ nhận lại"
+
+    def test_doi_cong_step_ve_cach_cu_thi_do(self, monkeypatch):
+        """ĐỐI CHỨNG: khôi phục đúng cách cũ (`ncc >= ncc_min`) ở cổng `step` ⇒ test trên phải ĐỎ."""
+        s = self._phien_ncc_min(monkeypatch)
+        self._buoc_toi_lost(s)
+        frame = _obj_frame(self.O_VE_LAI, shape=self.SHAPE)
+        self._oracle(monkeypatch, frame)
+
+        def cu(cos, ncc, *, cos_min, ncc_min=0.0, **_kw):
+            return (NHAN_LAI, "cu") if (cos >= cos_min and ncc >= ncc_min) else (LOAI_BO, "cu")
+
+        monkeypatch.setattr("src.reid.quyet_dinh_nhan_lai", cu)
+        step = s.step(frame)
+        assert not step.reacquired, "cách cũ lại nhận được ⇒ bug không tái hiện, test vô nghĩa"

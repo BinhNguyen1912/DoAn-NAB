@@ -20,6 +20,7 @@ from src.appearance import (
     object_signature,
     prefilter_candidates,
     signature_quality_ok,
+    spread_select,
 )
 
 ORANGE = (0, 140, 255)   # BGR — "vật" cam
@@ -233,3 +234,102 @@ class TestCatDaiMepKhung:
 
         clean, box = clip_mask_border(np.zeros((480, 640), bool), 640, 480)
         assert clean is None and box is None
+
+
+class TestSpreadSelect:
+    """Phase 2 (long-term re-ID): cắt top-K phải phủ KHẮP khung và đủ MỌI tỉ lệ.
+
+    Bẫy thật: `candidate_boxes()` sinh ô theo thứ tự hàng-trước + tỉ-lệ-trước, nên bản cũ cắt
+    `boxes[:top_k]` ⇒ chỉ lấy dải TRÊN của tỉ lệ nhỏ nhất. Vật vào lại ở góc phải-dưới không có
+    ứng viên nào được chấm descriptor ⇒ "không bao giờ nhận lại" dù đặc trưng khớp hoàn hảo.
+    """
+
+    TARGETS = {
+        "góc trên-trái": (12, 12, 112, 112),
+        "góc trên-phải": (528, 12, 628, 112),
+        "góc dưới-trái": (12, 368, 112, 468),
+        "góc dưới-phải": (528, 368, 628, 468),
+        "giữa khung": (270, 190, 370, 290),
+    }
+
+    def _luoi(self, scales=(1.0,)):
+        """Dựng `pairs` như nhánh lưới của `reid._match_object` (không có điểm NCC ⇒ -1,0)."""
+        boxes = candidate_boxes(SHAPE, (100, 100), stride_frac=0.5, scales=scales)
+        return [(b, -1.0) for b in boxes]
+
+    @staticmethod
+    def _o(chon):
+        """Chỉ lấy ô từ kết quả (ô, điểm)."""
+        return [b for b, _ in chon]
+
+    def test_cat_dau_danh_sach_bo_sot_nua_duoi_khung(self):
+        """KHOÁ BẰNG CHỨNG CỦA BUG: `boxes[:20]` không có ô nào ở nửa dưới khung."""
+        cat_dau = [b for b, _ in self._luoi()[:20]]
+        assert cat_dau, "lưới rỗng thì test này vô nghĩa"
+        assert not any((b[1] + b[3]) / 2 > SHAPE[0] / 2 for b in cat_dau), \
+            "thứ tự sinh của `candidate_boxes` đã đổi — đọc lại `spread_select`"
+
+    def test_bon_goc_va_giua_deu_co_ung_vien(self):
+        """Yêu cầu của task: 4 góc + giữa khung đều phải có ứng viên được chấm."""
+        chon = self._o(spread_select(self._luoi(), 20, SHAPE))
+        for ten, o in self.TARGETS.items():
+            assert any(_iou(b, o) >= 0.3 for b in chon), f"không có ứng viên nào chồng lên {ten}"
+
+    def test_moi_ti_le_deu_co_mat(self):
+        chon = self._o(spread_select(self._luoi(scales=(0.75, 1.0, 1.5)), 27, SHAPE))
+        widths = {round(b[2] - b[0]) for b in chon}
+        assert {75, 100, 150} <= widths
+
+    def test_ngan_sach_san_xuat_k20_phu_du_9_o_luoi(self):
+        """Ngân sách THẬT (`obj_top_k = 20`) vẫn phải phủ 9 ô lưới và còn suất cho cả 3 cỡ.
+
+        Review 30-11 (P2): bản đầu luân phiên theo nhóm nên với `k = 20 < 27 nhóm` cỡ LỚN NHẤT chỉ
+        được 2/9 ô, và 2 ô đó nằm ở nửa trái khung — đúng dạng lỗi vừa sửa, chỉ dời sang cỡ khác.
+        """
+        pairs = self._luoi(scales=(0.75, 1.0, 1.5))
+        chon = self._o(spread_select(pairs, 20, SHAPE))
+        o_luoi = {(min(2, max(0, int(((b[0] + b[2]) / 2) * 3 / SHAPE[1]))),
+                   min(2, max(0, int(((b[1] + b[3]) / 2) * 3 / SHAPE[0])))) for b in chon}
+        assert len(o_luoi) == 9, f"chỉ phủ {len(o_luoi)}/9 ô lưới"
+        assert {75, 100, 150} <= {round(b[2] - b[0]) for b in chon}, "có cỡ ô bị cỡ khác nuốt mất"
+
+    def test_khu_trung_o_truoc_khi_boc(self):
+        """Một ô trùng không được chiếm 2 suất `k`, và phải giữ ĐIỂM CAO NHẤT của ô đó."""
+        o = (5, 5, 15, 15)
+        chon = spread_select([(o, -1.0), (o, 0.9), ((100, 100, 120, 120), 0.5)], 5, SHAPE)
+        assert self._o(chon) == [o, (100, 100, 120, 120)]
+        assert chon[0][1] == 0.9
+
+    def test_vat_gan_bang_khung_khong_lam_hong_luot_phu(self):
+        """Vật gần bằng khung (mọi ô rơi vào 1 ô lưới) ⇒ không ném, không lặp, không quá `k`."""
+        pairs = [(b, -1.0) for b in candidate_boxes(SHAPE, (600, 400), stride_frac=0.5)]
+        chon = spread_select(pairs, 20, SHAPE)
+        assert 0 < len(chon) <= 20
+
+    def test_khong_qua_k_va_khong_roi_rong(self):
+        pairs = self._luoi(scales=(0.75, 1.0, 1.5))
+        assert len(spread_select(pairs, 7, SHAPE)) <= 7
+        assert spread_select([], 20, SHAPE) == []
+        assert spread_select(pairs, 0, SHAPE) == []
+
+    def test_khong_phu_thuoc_thu_tu_dau_vao(self):
+        """Đảo `pairs` không được đổi tập ô được chọn (điểm hoà ⇒ xếp theo vị trí, không theo thứ tự)."""
+        pairs = self._luoi(scales=(0.75, 1.0, 1.5))
+        a = [tuple(int(v) for v in b) for b in self._o(spread_select(pairs, 15, SHAPE))]
+        b = [tuple(int(v) for v in x) for x in self._o(spread_select(pairs[::-1], 15, SHAPE))]
+        assert a == b
+
+    def test_uu_tien_diem_cao_trong_tung_vung(self):
+        """Trong CÙNG một ô lưới, ô có điểm NCC cao phải được chọn trước (xếp hạng theo điểm thật)."""
+        tot = (200, 200, 300, 300)          # ô giữa khung, điểm cao
+        kem = (210, 210, 310, 310)         # cùng ô lưới, lệch 10 px, điểm thấp
+        chon = spread_select([(kem, 0.10), (tot, 0.90)], 1, SHAPE)
+        assert self._o(chon) == [tot]
+
+    def test_khung_nho_khong_no(self):
+        """Frame nhỏ (fixture 96x96) vẫn chạy được và ô nằm trong khung."""
+        pairs = [(b, -1.0) for b in candidate_boxes((96, 96), (20, 20), stride_frac=0.5)]
+        chon = self._o(spread_select(pairs, 12, (96, 96)))
+        assert chon
+        for x1, y1, x2, y2 in chon:
+            assert 0 <= x1 < x2 <= 96 and 0 <= y1 < y2 <= 96

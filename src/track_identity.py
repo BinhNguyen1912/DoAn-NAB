@@ -41,6 +41,12 @@ from src.appearance import (clip_mask_border, mask_to_bbox, object_signature,
 MIN_ANCHORS = 3
 MAX_ANCHORS = 5
 
+# Ngưỡng cos DỰ PHÒNG để ghi vào bộ nhớ TIN CẬY (vị trí neo) khi nơi gọi KHÔNG truyền ngưỡng của
+# phiên. Đây KHÔNG phải ngưỡng đã hiệu chuẩn riêng cho việc "neo vị trí" (repo chưa có phân bố đủ
+# mẫu để chọn θ); `ReIdSession` luôn truyền `obj_threshold` của chính nó (`cap_nhat_vi_tri(...,
+# cos_min=self.obj_threshold)`) để hai nơi không lệch ngưỡng (review 30-11, P3).
+TRUST_COS = 0.60
+
 
 class NeoDanhTinh:
     """3–5 đặc trưng NEO của vùng được chọn lúc đầu + `cos` của vùng đang bám so với neo.
@@ -57,6 +63,9 @@ class NeoDanhTinh:
         self._refs: deque = deque(maxlen=self.max_anchors)
         self.n_cham = 0            # số lần đã chấm cos (để báo "chưa đo" ≠ "đo được 0")
         self.n_none = 0            # số lần không chấm được (mask rỗng/None)
+        # Vị trí TIN CẬY: tâm ô của lần thấy cuối mà danh tính ĐÃ được xác nhận. Tách khỏi
+        # `_last_center` của đường bám (cập nhật ở MỌI frame tracking, kể cả frame đang trôi).
+        self._vi_tri: Optional[tuple] = None
 
     # -- nạp neo --
     def thu(self, frame, mask, bbox=None) -> bool:
@@ -123,6 +132,47 @@ class NeoDanhTinh:
     def xoa(self) -> None:
         """Quên neo (khi người dùng chọn lại đối tượng). Bộ đếm **giữ nguyên** để tổng hợp phiên."""
         self._refs.clear()
+        self._vi_tri = None          # vị trí tin cậy của vật CŨ không dùng được cho vật mới
+
+    # -- bộ nhớ VỊ TRÍ tin cậy --
+    def cap_nhat_vi_tri(self, center, cos: Optional[float], cos_min: Optional[float] = None) -> bool:
+        """Ghi tâm `center` vào bộ nhớ tin cậy — CHỈ khi danh tính đã được xác nhận.
+
+        Trả True nếu đã ghi. Ba luật:
+
+        1. **Chưa xác nhận được `cos` (`None`) mà đã có neo** ⇒ KHÔNG ghi. `None` là "chưa đo",
+           không phải "khớp" (AGENTS §6: `0/None ≠ đã đo`).
+        2. **Neo còn < `min_anchors`** ⇒ tin: đây là những frame đầu do người dùng chọn ô, đúng ca
+           "vị trí tin cậy" cần có mốc ban đầu. Không có luật này thì không bao giờ có mốc (chấm
+           `cos` cần ≥ 3 neo, mà neo lại chỉ nạp ở chính các frame này).
+        3. `cos < cos_min` ⇒ KHÔNG ghi: vùng đang bị nghi/trôi không được thành mốc.
+
+        `cos_min` **phải** là ngưỡng của chính phiên (`ReIdSession.obj_threshold`), không để mặc
+        định: hai nguồn sự thật cho một ngưỡng thì `--reid-obj-threshold 0,5` sẽ cho `_tin_cay_duoc`
+        ghi còn hàm này từ chối (mốc đóng băng im lặng — review 30-11, P3). `None` = dùng
+        `TRUST_COS` (chỉ để nơi gọi cũ/không có ngưỡng riêng vẫn chạy).
+
+        `center` là (x, y) pixel; `None`/giá trị không hợp lệ ⇒ bỏ qua (fail-open, không ném).
+        """
+        if center is None:
+            return False
+        try:
+            cx, cy = float(center[0]), float(center[1])
+        except (TypeError, IndexError, ValueError):
+            return False
+        if not (np.isfinite(cx) and np.isfinite(cy)):     # NaN/inf từ phép đo lỗi
+            return False
+        if self.co_neo:
+            nguong = TRUST_COS if cos_min is None else float(cos_min)
+            if cos is None or float(cos) < nguong:
+                return False
+        self._vi_tri = (cx, cy)
+        return True
+
+    @property
+    def vi_tri_tin_cay(self) -> Optional[tuple]:
+        """Tâm (x, y) tin cậy gần nhất; `None` = chưa có bằng chứng nào để tin."""
+        return self._vi_tri
 
 
 def cos_voi_neo(neo: Optional[NeoDanhTinh], frame, mask) -> Optional[float]:
@@ -140,4 +190,4 @@ def dem_neo(neo: Optional[NeoDanhTinh]) -> int:
     return len(getattr(neo, "_refs", ()) or ()) if neo is not None else 0
 
 
-__all__ = ["NeoDanhTinh", "cos_voi_neo", "dem_neo", "MIN_ANCHORS", "MAX_ANCHORS"]
+__all__ = ["NeoDanhTinh", "cos_voi_neo", "dem_neo", "MIN_ANCHORS", "MAX_ANCHORS", "TRUST_COS"]

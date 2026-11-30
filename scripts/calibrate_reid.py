@@ -69,6 +69,11 @@ def read_reacquire_events(path) -> List[Event]:
 
     `path` nhận 1 đường dẫn hoặc DANH SÁCH đường dẫn — gộp sự kiện của nhiều clip để hiệu
     chỉnh ngưỡng trên toàn bộ dữ liệu có nhãn (không phải từng clip rời).
+
+    Dòng có `ncc < 0` bị BỎ (review 30-11, P2): `-1` là quy ước "bộ sinh không có điểm NCC" (nhánh
+    lưới `candidate_boxes()`), không phải phép đo. Đọc nó thành một điểm thật thì mọi dòng như vậy
+    được tính là "đã có ncc" và bị NHẬN với mọi `ncc_min` của lưới quét (vì `accept_candidate` bỏ
+    qua cổng khi `ncc < 0`) ⇒ trục NCC bị vô hiệu hoá đúng ở lớp sự kiện đông nhất.
     """
     paths = [path] if isinstance(path, (str, bytes)) else list(path)
     events: List[Event] = []
@@ -83,6 +88,10 @@ def read_reacquire_events(path) -> List[Event]:
                 except (KeyError, TypeError, ValueError):
                     print(f"[calibrate] bỏ {p} frame {row.get('frame_idx')}: thiếu cosine/ncc",
                           file=sys.stderr)
+                    continue
+                if ncc < 0.0:
+                    print(f"[calibrate] bỏ {p} frame {row.get('frame_idx')}: nhận lại KHÔNG có "
+                          "điểm NCC (ncc < 0 = sentinel, không phải phép đo)", file=sys.stderr)
                     continue
                 events.append(Event(int(row["frame_idx"]), cos, ncc, None, i))
     return events

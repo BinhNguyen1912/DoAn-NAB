@@ -135,3 +135,89 @@ class TestNeoDanhTinh:
         m[0:10, 0:71] = True                     # dải mỏng dính MÉP TRÊN-TRÁI (như mask rác SAM 2)
         assert neo.thu(f, m) is False
         assert dem_neo(neo) == 0
+
+
+class TestViTriTinCay:
+    """Phase 3: neo VỊ TRÍ tin cậy — tách khỏi `_last_center` của đường bám.
+
+    `_last_center` (`src/reid.py`) nhích ở MỌI frame tracking, kể cả frame đang trôi sang vùng
+    khác (ca 23-11: ô bò 60–150 px/bước sang máy lạnh/áo người mà không cổng nhảy nào bắt). Nếu
+    dùng nó làm "vị trí danh tính" thì vùng SAI trở thành mốc. Bộ nhớ này chỉ nhích khi danh tính
+    đã được xác nhận.
+    """
+
+    def _neo_day_du(self):
+        neo = NeoDanhTinh()
+        f, m = _frame(), _mask()
+        for _ in range(MIN_ANCHORS):
+            neo.thu(f, m)
+        assert neo.co_neo is True
+        return neo
+
+    def test_chua_co_neo_thi_tin_frame_dau(self):
+        """Frame đầu = lúc người dùng chọn ô ⇒ phải có mốc, nếu không cả phiên không có neo vị trí."""
+        neo = NeoDanhTinh()
+        assert neo.vi_tri_tin_cay is None
+        assert neo.cap_nhat_vi_tri((100.0, 80.0), cos=None) is True
+        assert neo.vi_tri_tin_cay == (100.0, 80.0)
+
+    def test_cos_duoi_nguong_thi_KHONG_ghi(self):
+        from src.track_identity import TRUST_COS
+
+        neo = self._neo_day_du()
+        assert neo.cap_nhat_vi_tri((10.0, 10.0), cos=TRUST_COS - 0.01) is False
+        assert neo.vi_tri_tin_cay is None
+
+    def test_cos_dat_nguong_thi_ghi(self):
+        from src.track_identity import TRUST_COS
+
+        neo = self._neo_day_du()
+        assert neo.cap_nhat_vi_tri((200.0, 120.0), cos=TRUST_COS) is True
+        assert neo.vi_tri_tin_cay == (200.0, 120.0)
+
+    def test_chua_do_duoc_cos_thi_KHONG_ghi(self):
+        """`None` = "chưa đo", KHÔNG phải "khớp" (AGENTS §6) — có neo rồi thì không được ghi."""
+        neo = self._neo_day_du()
+        assert neo.cap_nhat_vi_tri((10.0, 10.0), cos=None) is False
+        assert neo.vi_tri_tin_cay is None
+
+    def test_nguong_lay_tu_noi_goi_khong_dung_hang_so(self):
+        """Review 30-11 (P3): hai nguồn sự thật cho một ngưỡng ⇒ `--reid-obj-threshold 0,5` sẽ cho
+        `_tin_cay_duoc` ghi còn hàm này từ chối (mốc đóng băng im lặng). Truyền `cos_min` phải thắng
+        hằng số `TRUST_COS` theo CẢ HAI chiều.
+        """
+        from src.track_identity import TRUST_COS
+
+        neo = self._neo_day_du()
+        # ngưỡng phiên THẤP hơn hằng số ⇒ 0,55 phải được ghi (hằng số 0,60 sẽ từ chối)
+        assert neo.cap_nhat_vi_tri((11.0, 12.0), cos=0.55, cos_min=0.5) is True
+        assert neo.vi_tri_tin_cay == (11.0, 12.0)
+        # ngưỡng phiên CAO hơn hằng số ⇒ 0,65 phải bị từ chối (hằng số 0,60 sẽ cho ghi)
+        assert neo.cap_nhat_vi_tri((99.0, 99.0), cos=0.65, cos_min=0.9) is False
+        assert neo.vi_tri_tin_cay == (11.0, 12.0)
+        assert TRUST_COS == 0.60
+
+    def test_xoa_neo_thi_quen_ca_vi_tri(self):
+        """Chọn lại đối tượng ⇒ vị trí tin cậy của vật CŨ không được dùng cho vật mới."""
+        neo = self._neo_day_du()
+        assert neo.cap_nhat_vi_tri((50.0, 60.0), cos=1.0) is True
+        neo.xoa()
+        assert neo.vi_tri_tin_cay is None
+        assert neo.co_neo is False
+
+    @pytest.mark.parametrize("center", [None, (float("nan"), 1.0), (), ("a", "b")])
+    def test_center_hong_thi_bo_qua_khong_nem(self, center):
+        """Fail-open: dữ liệu đo hỏng không được giết phiên."""
+        neo = NeoDanhTinh()
+        assert neo.cap_nhat_vi_tri(center, cos=1.0) is False
+        assert neo.vi_tri_tin_cay is None
+
+    def test_neo_khong_bi_ghi_de(self):
+        """3–5 neo đầu là BẤT BIẾN: `thu()` thêm đủ `MAX_ANCHORS` rồi thôi, không thay mẫu cũ."""
+        neo = NeoDanhTinh()
+        f, m = _frame(), _mask()
+        for _ in range(MAX_ANCHORS):
+            assert neo.thu(f, m) is True
+        assert dem_neo(neo) == MAX_ANCHORS
+        assert neo.thu(_frame(color=(20, 20, 200)), _mask()) is False
+        assert dem_neo(neo) == MAX_ANCHORS

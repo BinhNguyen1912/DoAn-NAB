@@ -29,7 +29,7 @@ import numpy as np
 from src.track_identity import NeoDanhTinh, cos_voi_neo
 from src.geometry_guard import GeometricProfile, generate_contrast_points
 from src.appearance import (candidate_boxes, clip_mask_border, mask_to_bbox, object_signature,
-                            prefilter_candidates, signature_quality_ok)
+                            prefilter_candidates, signature_quality_ok, spread_select)
 
 DEFAULT_DETECTOR_PATH = "models/face/face_detection_yunet_2023mar.onnx"
 DEFAULT_RECOGNIZER_PATH = "models/face/face_recognition_sface_2021dec.onnx"
@@ -211,6 +211,69 @@ def best_match(refs: Sequence[np.ndarray], emb: np.ndarray) -> float:
     return max(cosine(r, emb) for r in refs)
 
 
+# -- Phase 4 (30-11): quyết định nhận lại phải TƯỜNG MINH, một thứ tự kiểm duy nhất --
+# Trạng thái thứ ba (CONTINUE: "có ứng viên nhưng chưa đủ ⇒ giữ LOST") do `_confirm` thể hiện —
+# nó có BỘ ĐẾM frame nên không nằm trong hàm thuần này.
+NHAN_LAI = "nhan"        # đủ bằng chứng ⇒ được phép `engine.start()` trên ứng viên này
+LOAI_BO = "loai"         # có bằng chứng CHỐNG LẠI ⇒ bỏ ứng viên, không được `engine.start()`
+
+
+def ncc_dat_cong(ncc, ncc_min: float = 0.0) -> bool:
+    """Cổng PHỤ NCC cho MỘT ứng viên — nguồn sự thật duy nhất của luật này.
+
+    `ncc < 0` (và `None`/NaN) là quy ước "bộ sinh KHÔNG có điểm NCC": nhánh lưới
+    `candidate_boxes()` dựng ô hình học nên gán `-1.0` cho mọi ô, và `prefilter_candidates()` không
+    bao giờ trả điểm < 0 (`min_score = 0,05`) ⇒ giá trị âm không thể là phép đo thật. Vì vậy cổng
+    NCC **không áp** cho chúng; `-1.0 >= ncc_min` luôn sai nên nếu áp thì cả nhánh dự phòng là code
+    chết (đo 02-12: `cand_sinh_n = 20`, `cand_n = 0` dù ô đúng nằm trong danh sách, descriptor khớp
+    1,0).
+
+    Tách hàm riêng (review 30-11, P3) vì luật này từng bị CHÉP HAI LẦN (`quyet_dinh_nhan_lai` và
+    cổng đếm `_cand_ncc_loai` trong `_match_object`); chép hai lần là hai lần trôi.
+    """
+    if ncc_min is None or float(ncc_min) <= 0.0:
+        return True                      # cổng TẮT
+    if ncc is None:
+        return True                      # chưa có điểm
+    try:
+        gia_tri = float(ncc)
+    except (TypeError, ValueError):
+        return True
+    if not np.isfinite(gia_tri) or gia_tri < 0.0:
+        return True                      # sentinel / rác ⇒ không áp cổng
+    return gia_tri >= float(ncc_min)
+
+
+def quyet_dinh_nhan_lai(cos: float, ncc: float, *, cos_min: float, ncc_min: float = 0.0,
+                        hinh_hoc_ok: bool = True, trung_mat: bool = False) -> tuple:
+    """Trả `(quyết định, lý do)` cho MỘT ứng viên nhận lại.
+
+    Vì sao phải gom về một chỗ (Phase 4): bản cũ rải quyết định ở 4 nơi — `_match_object` trả
+    `bbox`, `step` kiểm lại `score`/`ncc`, `_trung_mat` chốt chặn, `_confirm` đếm frame — và
+    **hai cổng trong số đó đã lệch nhau**: `_match_object` xử lý sentinel `ncc = -1.0` (không
+    áp cổng), còn `step` thì áp `-1.0 >= ncc_min` ⇒ nhánh lưới bị loại ở cổng sau dù cổng đầu
+    đã cho qua. Một hàm, một thứ tự, và `ly_do` trả ra để test từng điều kiện độc lập.
+
+    Thứ tự kiểm là thứ tự ĐÃ ĐO (đổi thứ tự là đổi kết quả trên ca biên):
+      1. `trung_mat` — ô trùng mặt/đầu của CHÍNH frame này (veto, đo 23-11);
+      2. `cos < cos_min` — cổng CHÍNH (cosine đặc trưng), xem `accept_candidate`;
+      3. `hinh_hoc_ok` — tỉ lệ w/h + diện tích so với `geo_profile`;
+      4. cổng PHỤ NCC, mặc định TẮT, và **không áp cho `ncc < 0`** (sentinel "bộ sinh không
+         có điểm" của nhánh lưới `candidate_boxes()`).
+    Xác nhận theo THỜI GIAN (`_confirm`, 2 frame cùng chỗ) áp SAU khi hàm này trả `NHAN_LAI` —
+    cố ý không gộp vào đây vì nó có trạng thái (bộ đếm frame), còn hàm này phải thuần.
+    """
+    if trung_mat:
+        return LOAI_BO, "trung_mat"
+    if cos < float(cos_min):
+        return LOAI_BO, "diem_thap"
+    if not hinh_hoc_ok:
+        return LOAI_BO, "hinh_hoc"
+    if not ncc_dat_cong(ncc, ncc_min):
+        return LOAI_BO, "ncc"
+    return NHAN_LAI, "du_bang_chung"
+
+
 def accept_candidate(cos: float, ncc: float, cos_min: float, ncc_min: float = 0.0) -> bool:
     """Quyết định NHẬN LẠI một ứng viên — hàm thuần, test không cần model.
 
@@ -223,9 +286,12 @@ def accept_candidate(cos: float, ncc: float, cos_min: float, ncc_min: float = 0.
     (`ncc_min`, mặc định 0,0 = TẮT). Chống bám nhầm dựa vào: vùng tìm nở dần + xác nhận 2 frame
     + kiểm chứng 2 frame (xem `_filter_by_radius`, `_confirm`, `_verify_ok`).
     """
-    if cos < float(cos_min):
-        return False
-    return ncc >= float(ncc_min)
+    # `ncc = -1.0` là QUY ƯỚC "bộ sinh không có điểm NCC" (nhánh lưới `candidate_boxes()` dựng ô
+    # hình học, không chấm mẫu ảnh) ⇒ KHÔNG áp cổng NCC: `-1.0 >= ncc_min` luôn sai, làm mọi ứng
+    # viên của nhánh dự phòng bị loại, tức nhánh đó là code chết (đo 02-12: `cand_sinh_n = 20`,
+    # `cand_n = 0` dù ô đúng nằm trong danh sách và descriptor khớp 1,0). Cổng NCC chỉ có nghĩa
+    # với ô CÓ điểm thật. Luật đó nằm ở `quyet_dinh_nhan_lai` để hai cổng không lệch nhau nữa.
+    return quyet_dinh_nhan_lai(cos, ncc, cos_min=cos_min, ncc_min=ncc_min)[0] == NHAN_LAI
 
 
 def _iou(a, b) -> float:
@@ -389,6 +455,12 @@ class ReIdSession:
         self._verify_left = 0
         self._lost_age = 0          # đã mất dấu bao nhiêu frame (để mở rộng vùng tìm dần)
         self._last_center = None    # tâm vật ở lần thấy cuối (mốc để giới hạn vùng tìm)
+        # Tâm TIN CẬY = lần thấy cuối mà DANH TÍNH đã được xác nhận (đặc trưng khớp neo). Tách
+        # hẳn khỏi `_last_center` (cập nhật ở mọi frame tracking, kể cả frame đang trôi) — xem
+        # `_tin_cay_duoc`. Không dùng nó làm mốc cho `_filter_by_radius`: bán kính nở dần quanh
+        # "chỗ vừa thấy" là hành vi đã ĐO (29-10) để không nhảy sang vật khác ở góc phòng; đổi mốc
+        # là đổi hành vi đó mà chưa có số. Nó phục vụ bằng chứng/kiểm hình học của bước nhận lại.
+        self._trusted_center = None
         # KÍCH THƯỚC TRUNG BÌNH (EMA) của vật — mốc để tính bán kính vùng tìm.
         # Vì sao cần: `_last_obj_size` là bbox frame CUỐI trước khi mất dấu; khi vật RỜI KHUNG
         # SAM 2 co mask về mép (bằng chứng 04-11: 71×10 px mà size thật 220×204) → radius co
@@ -482,6 +554,7 @@ class ReIdSession:
         self._verify_left = 0
         self._lost_age = 0
         self._last_center = None
+        self._trusted_center = None       # neo vị trí chỉ chứa lần thấy ĐÃ xác nhận danh tính
         self._recover_cooldown = 0
         self._last_bbox = None
         # P2 review vòng 2 (21-11): docstring hứa "về trạng thái ban đầu" ⇒ phải xoá cả quyết định
@@ -570,7 +643,11 @@ class ReIdSession:
                 # frame đó = 1,0 **cấu trúc** (so frame với chính nó) ⇒ 4/108 mẫu mỗi lần chạy bị
                 # thổi lên 1,0 và phân bố bị lệch về phía "đúng".
                 track_cos = cos_voi_neo(self.neo, frame, mask)
-                self.neo.thu(frame, mask, getattr(result, "bbox", None))
+                # Neo 3–5 mẫu là BẤT BIẾN của phiên ⇒ chỉ nạp khi frame đã đủ tin. Bản cũ nạp ở
+                # MỌI frame TRACKING, gồm cả frame trong cửa sổ kiểm chứng sau nhận lại và frame
+                # đang bị nghi ⇒ vùng SAI trở thành neo và không có đường sửa về sau.
+                if self._duoc_ghi_bo_nho():
+                    self.neo.thu(frame, mask, getattr(result, "bbox", None))
             return Step(result=result, state=self._state, track_cos=track_cos,
                         verify_cos=verify_cos)
 
@@ -648,10 +725,13 @@ class ReIdSession:
                     print(HINT_VETO_MAT)
                 bbox = None
             if bbox is not None:
+                # Quyết định đi qua `quyet_dinh_nhan_lai` (Phase 4) — CÙNG một thứ tự kiểm với
+                # `accept_candidate` ở `_match_object`, để hai cổng không lệch nhau nữa (bản cũ:
+                # cổng đầu bỏ qua sentinel `ncc = -1.0`, cổng này lại áp ⇒ nhánh lưới bị loại).
                 # Cổng NCC (mặc định tắt): với vật đen/ít texture, cosine không phân biệt
                 # được (đo: 1,000 giữa hai vật đen khác nhau) nên phải có thêm điều kiện hình dạng.
-                ncc_ok = self.obj_ncc_min <= 0.0 or ncc >= self.obj_ncc_min
-                if score >= self.obj_threshold and ncc_ok:
+                if quyet_dinh_nhan_lai(score, ncc, cos_min=self.obj_threshold,
+                                       ncc_min=self.obj_ncc_min)[0] == NHAN_LAI:
                     if self._confirm(bbox):
                         step = self._reacquire(frame, bbox, score)
                         step.ncc = ncc
@@ -940,7 +1020,7 @@ class ReIdSession:
                 for box, ncc in prefilter_candidates(frame, tpl, **kwargs):
                     if box not in merged or ncc > merged[box]:
                         merged[box] = ncc
-            pairs = sorted(merged.items(), key=lambda kv: -kv[1])[: self.obj_top_k]
+            pairs = sorted(merged.items(), key=lambda kv: -kv[1])
         if not pairs and (self._size_ema or self._last_obj_size):
             # Không có template (hoặc NCC thất bại) → quét lưới quanh kích thước vật.
             # Dùng EMA kích thước (không phải bbox frame cuối): khi vật đã chui khỏi khung,
@@ -951,7 +1031,13 @@ class ReIdSession:
             if scales:
                 grid_kwargs["scales"] = scales
             boxes = candidate_boxes(frame.shape[:2], size_grid, **grid_kwargs)
-            pairs = [(b, -1.0) for b in boxes[: self.obj_top_k]]
+            pairs = [(b, -1.0) for b in boxes]
+        # Cắt top-K phải RẢI ĐỀU khắp khung và đủ MỌI tỉ lệ. Bản cũ cắt đầu danh sách
+        # (`boxes[:top_k]` / `sorted(...)[:top_k]`) mà bộ sinh xếp hàng-trước và tỉ-lệ-trước ⇒
+        # chỉ dải trên của tỉ lệ nhỏ nhất được chấm descriptor, nửa dưới/góc phải-dưới không bao
+        # giờ có ứng viên (chi tiết + số đo ở `appearance.spread_select`). Đây là nguyên nhân
+        # "vật vào lại ở chỗ khác thì không nhận ra" khi không còn template NCC nào.
+        pairs = spread_select(pairs, self.obj_top_k, frame.shape[:2])
 
         # ĐẾM BỘ SINH ở đây (trước lọc bán kính + trước cổng NCC) — P1 review 23-11: đếm sau 2 cổng
         # đó thì `cand_n = 0` lẫn ba ca khác nhau và artifact không trả lời được "bộ sinh có đưa vật
@@ -993,7 +1079,7 @@ class ReIdSession:
             # Lưu ý khi đọc `veto_mat_n` (P3 review vòng 3): cổng NCC đứng TRƯỚC kiểm veto nên bộ đếm
             # chỉ tính ứng viên **đã qua cổng** ⇒ nó là CẬN DƯỚI của "số ứng viên trùng mặt bị chặn"
             # (ca "vào ĐẦU" ncc 0,356 bị cổng 0,40 loại trước, không được đếm là veto).
-            if self.obj_ncc_min > 0.0 and ncc < self.obj_ncc_min:
+            if self.obj_ncc_min > 0.0 and not ncc_dat_cong(ncc, self.obj_ncc_min):
                 self._cand_ncc_loai += 1
                 if ncc > best_ncc:
                     best_ncc = ncc          # ghi lại điểm ứng viên tốt nhất bị loại (để hiệu chuẩn)
@@ -1047,6 +1133,63 @@ class ReIdSession:
     def _lost_result(self) -> LostResult:
         return LostResult(frame_idx=self._frame_idx)
 
+    def _duoc_ghi_bo_nho(self) -> bool:
+        """Trạng thái hiện tại có đủ tin để GHI vào bộ nhớ dài hạn (neo/danh tính) không.
+
+        Hai ca bị chặn, đều là đường NHIỄM BỘ NHỚ đã gặp thật:
+
+        - `_suspicious`: tầng hiển thị đã kết luận vùng này không phải vật ⇒ mask ở đây là vùng
+          SAI (ca 21-11: bám sang cửa/tường be cùng tông với điện thoại be).
+        - `_verify_left > 0`: vừa `engine.start()` trên một ứng viên CHƯA xác minh xong ⇒ 1–2
+          frame đầu chưa được coi là "vật thật".
+        """
+        return not (self._suspicious or self._verify_left > 0)
+
+    def _tin_cay_duoc(self, frame, mask) -> bool:
+        """Frame này có đủ bằng chứng để trở thành VỊ TRÍ TIN CẬY không.
+
+        Điều kiện chặt hơn `_duoc_ghi_bo_nho`: đặc trưng phải khớp **neo của phiên**
+        (`cos_voi_neo` — 3–5 mẫu, `NeoDanhTinh`) với ngưỡng cosine của chính phiên, chứ KHÔNG phải
+        khớp bộ nhớ cuốn `_obj_refs`.
+
+        Vì sao đổi sang neo (review độc lập 30-11, P1): `_obj_refs` là cửa sổ 8 frame (bị thay liên
+        tục) nên "khớp bộ nhớ cuốn" chỉ là **liên tục giữa hai frame liền nhau** — mẫu cũ rời khỏi
+        cửa sổ sau 8 bước, sau đó cửa sổ so với chính nó. `NeoDanhTinh` khác hẳn: `thu()` **ngừng
+        nạp khi đủ `max_anchors`** (khoá bằng `test_neo_khong_bi_ghi_de`) nên neo là 3–5 mẫu ĐẦU
+        của phiên ⇒ cos ở đây là khoảng cách tới **mốc gốc**, không trôi theo vật.
+        (Review đo trên cảnh nền đổi: tịnh tiến 5/10/20/40 px cho cos 0,951/0,846/0,667/0,500. Fixture
+        tổng hợp của repo KHÔNG tái lập được dãy đó vì `object_signature` chuẩn hoá theo ô nên tịnh
+        tiến cứng gần như không đổi — muốn tái lập phải có nền có texture.)
+
+        **Giới hạn còn lại, phải nói kèm:** neo BẤT BIẾN ⇒ đổi sáng/đổi góc lớn làm cos tụt dưới
+        ngưỡng và mốc tin cậy **đứng yên** (đúng ý "chỉ cập nhật sau khi xác nhận", nhưng nghĩa là
+        phiên dài có thể giữ mốc cũ); và nếu người dùng chọn ô lệch thì 3–5 mẫu neo là vùng nền —
+        ca đó cần nhãn người, không phải ngưỡng.
+
+        Frame ĐẦU (neo chưa đủ `MIN_ANCHORS`) dùng bộ nhớ cuốn — cửa sổ đó chỉ gồm những frame người
+        dùng chọn ô, còn từ frame thứ 3–5 trở đi thì neo là bằng chứng.
+        """
+        if not self._duoc_ghi_bo_nho() or frame is None or mask is None or not np.any(mask):
+            return False
+        if not self.neo.co_neo:
+            # Chưa đủ neo (3 mẫu): cửa sổ này chỉ gồm những frame ĐẦU do người dùng chọn ô, nên
+            # vẫn dùng bộ nhớ cuốn để không đóng băng mốc ngay từ frame 1.
+            if not self._obj_refs:
+                return True
+            sig = object_signature(frame, mask)
+            if sig is None:
+                return False
+            return best_match(self._obj_refs, sig) >= float(self.obj_threshold)
+        cos = cos_voi_neo(self.neo, frame, mask)
+        if cos is None:
+            return False                      # "chưa đo" ≠ "khớp"
+        return cos >= float(self.obj_threshold)
+
+    @property
+    def trusted_center(self):
+        """Tâm (x, y) của lần thấy cuối ĐÃ xác nhận danh tính; `None` = chưa có bằng chứng nào."""
+        return self._trusted_center
+
     def _collect_reference(self, frame, bbox, mask=None) -> None:
         """Lưu mẫu tham chiếu: khuôn mặt nằm trong bbox (nếu bật cue mặt) VÀ/hoặc
         đặc trưng ngoại hình của vùng mask (nếu bật cue vật thể). Cả hai đều qua cổng chất lượng.
@@ -1096,6 +1239,17 @@ class ReIdSession:
             sig = object_signature(frame, mask)
             if sig is None:
                 return
+            # --- BỘ NHỚ TIN CẬY (Phase 3) ---
+            # `_last_center` ở trên đã nhích theo MỌI frame tracking (kể cả frame đang trôi sang
+            # vùng khác), nên nó không phải bằng chứng danh tính. Tâm TIN CẬY chỉ nhích khi frame
+            # này khớp NEO của phiên — xem `_tin_cay_duoc`.
+            if self._tin_cay_duoc(frame, mask):
+                self._trusted_center = ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
+                # Chấm TRƯỚC khi nạp mẫu này vào neo/bộ nhớ cuốn: `cos` trên chính mẫu vừa thêm
+                # luôn ≈ 1,0 một cách CẤU TRÚC (so frame với chính nó) — đúng bẫy đã ghi 21-11.
+                self.neo.cap_nhat_vi_tri(self._trusted_center,
+                                         cos_voi_neo(self.neo, frame, mask),
+                                         cos_min=self.obj_threshold)
             self._obj_refs.append(sig)
             # Nạp template NCC ĐỊNH KỲ (không mỗi frame — bug 29-10; không chỉ lần đầu — bug 04-11):
             # nạp khi (1) chưa có template nào, HOẶC (2) ≥ DEFAULT_TEMPLATE_EVERY frame kể từ lần
