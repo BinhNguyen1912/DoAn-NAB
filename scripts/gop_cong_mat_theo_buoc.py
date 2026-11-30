@@ -125,12 +125,23 @@ def main(argv=None) -> int:
         return 2
 
     dong, chi_tiet = [], None
+    if a.doi_chieu_chi_tiet and a.doi_chieu_chi_tiet not in a.tep:
+        print(f"[CANH BAO] --doi-chieu-chi-tiet {a.doi_chieu_chi_tiet} không nằm trong --tep ⇒ "
+              "bảng đối chiếu sẽ tính từ lượt KHÁC với ý định (cố ý thì bỏ qua cảnh báo này)",
+              file=sys.stderr)
     for tep in a.tep:
         path = Path(tep)
         if not path.exists():
             print(f"[LOI] không thấy {path}", file=sys.stderr)
             return 2
         d = doc(path)
+        if "tom_tat" not in d:
+            # Artifact của `scripts/do_hieu_qua_cong_mat.py` dùng khoá `tong` + `chi_tiet` theo lược đồ
+            # KHÁC (khoá mỗi bước `phu_mat`/`mat_moi` thay vì `phu`/`moi`) ⇒ gộp nhầm sẽ ra số sai lặng lẽ.
+            print(f"[LOI] {path} không phải artifact của `scripts/cham_cong_mat.py` "
+                  "(thiếu khoá `tom_tat`) — script này KHÔNG đọc được lược đồ của "
+                  "`do_hieu_qua_cong_mat.py`", file=sys.stderr)
+            return 2
         dong.append(dong_tom_tat(d, path))
         if chi_tiet is None or path.as_posix() == a.doi_chieu_chi_tiet:
             chi_tiet = d.get("chi_tiet")
@@ -150,7 +161,7 @@ def main(argv=None) -> int:
 
     porcelain = _git("status", "--porcelain")
     payload = {
-        "schema": 1,
+        "schema": 2,   # 2 (30-11): mỗi dòng thêm nguon_tep/do_luc_rieng/git_rev_rieng/clip_trong_git
         "cau_hoi": ("cổng MẶT ẩn bao nhiêu bước, và con số 'bỏ sót N/M bước ô phủ mặt' là lỗi LUẬT, "
                     "lỗi TIÊU CHÍ (mẫu số/ngưỡng khác nhau) hay artefact mặt DÁN LẠI (`moi_buoc`)"),
         "cach_cham": ("replay CHÍNH `src.face_guard.CongMat` trên CSV đã chạy + clip, nối trạng thái y "

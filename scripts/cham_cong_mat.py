@@ -260,6 +260,15 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--o-chon phải là x,y,w,h")
     clip = Path(a.clip)
     rows = doc_csv(Path(a.csv))
+    # Kiểm TRƯỚC khi replay: quên `--ghi-de` thì không phải chờ xong cả lượt chấm mới biết bị từ chối.
+    out = Path(a.out) if a.out else None
+    if out is not None and out.exists() and not a.ghi_de:
+        print(f"[LOI] {out} đã tồn tại — ghi đè artifact công bố phải nói rõ: thêm `--ghi-de`",
+              file=sys.stderr)
+        return 2
+    if out is not None and not a.lenh:
+        print("[CANH BAO] `--lenh` rỗng ⇒ artifact KHÔNG truy ngược được lệnh đã chạy "
+              "(truyền `--lenh \"<lệnh thật>\"`)", file=sys.stderr)
     ket_qua = cham(clip, rows, o_chon, a.nguong_phu, a.nguong_phu_mat, a.so_buoc, a.moi_buoc)
 
     t = ket_qua["tom_tat"]
@@ -281,14 +290,6 @@ def main(argv: list[str] | None = None) -> int:
               f" đạt thô {d['dat_tho_n']} (bước tươi {d['dat_tho_moi_n']})")
 
     out = Path(a.out) if a.out else None
-    if out is not None and out.exists() and not a.ghi_de:
-        print(f"[LOI] {out} đã tồn tại — ghi đè artifact công bố phải nói rõ: thêm `--ghi-de`",
-              file=sys.stderr)
-        return 2
-    if out is not None and not a.lenh:
-        print("[CANH BAO] `--lenh` rỗng ⇒ artifact KHÔNG truy ngược được lệnh đã chạy "
-              "(truyền `--lenh \"<lệnh thật>\"`)", file=sys.stderr)
-
     if out is not None:
         payload = {
             "schema": 1,

@@ -340,4 +340,6 @@ class TestCongCam:
         assert cong.kiem(np.zeros((64, 64, 3), np.uint8), (10, 10, 40, 40)) is False
         gd = cong.do_gan_day()
         assert gd["moi"] is None, "cổng CÂM ⇒ chưa dò được, không phải 'dò thật mà 0 mặt'"
+        assert gd["phu"] is None, "cổng CÂM ⇒ KHÔNG ghi `mat_phu = 0.0000` (sẽ bị đọc là đã chấm)"
         assert gd["n_mat"] == 0
+        assert cong.hieu_luc is False

@@ -222,10 +222,15 @@ class CongMat:
             return False
         faces = self._detect(frame)
         phu, chua, tam = phan_bi_phu((x1, y1, x2 - x1, y2 - y1), faces)
+        if self.hieu_luc is False:
+            # Cổng CÂM: "0 mặt" ở đây là "KHÔNG dò được", không phải "frame không có mặt" ⇒ không
+            # ghi nguyên liệu nào (bẫy `0/None ≠ đã đo`); `mat_phu = 0.0000` sẽ bị đọc thành "đã chấm".
+            self._gan_day = self._gan_day_rong()
+            return False
         # Ghi nguyên liệu NGAY tại đây (không phải nơi khác) ⇒ CSV luôn khớp đúng bộ ba đã dùng để ra
         # quyết định, và chấm lại offline bằng ngưỡng nào cũng được.
         self._gan_day = {"phu": phu, "chua": chua, "tam": bool(tam), "n_mat": len(faces or ()),
-                         "moi": None if self.hieu_luc is False else bool(self._moi)}
+                         "moi": bool(self._moi)}
         dat = bool(tam) and phu >= self.nguong_phu and chua >= self.nguong_phu_mat
         if dat:
             self._dem += 1

@@ -243,3 +243,35 @@ class TestGopArtifact:
         assert t["bi_tieu_chi_chan_n"] == 1, "bước 2 chỉ trượt ngưỡng `chua` ⇒ bị TIÊU CHÍ chặn"
         assert t["dat_luat_le_tung_buoc"] == [3]
         assert t["dat_luat_ma_khong_an"] == [3]
+
+
+class TestBaNhanhVaCongCam:
+    """Vòng 2 review: ba trạng thái phải BA nhánh, và cổng CÂM cả phiên không được ra `recall = 0`."""
+
+    def test_khong_cham_ma_cong_an_khong_vao_dan_lai(self):
+        """Tổ hợp có thật: `bam_mat = 1` (bước N+1) + `mat_moi` trống (bước N mask rỗng)."""
+        t = _tong_hop([
+            _b(co_mat=True, phu_mat=0.9, bam_mat=True, mat_moi=None, mask_area=100.0),
+            _b(co_mat=True, phu_mat=0.9, bam_mat=True, mat_moi=True, mask_area=100.0),
+            _b(co_mat=True, phu_mat=0.0, bam_mat=True, mat_moi=None),
+        ])
+        assert t["cong_bat_khong_cham"] == 2
+        assert t["cong_bat_dung_dan_lai"] == 0 and t["cong_bat_oan_dan_lai"] == 0
+        assert t["recall_gop"] <= 1.0 and t["chinh_xac_gop"] <= 1.0
+        assert t["cong_bat"] == 3
+
+    def test_cong_cam_ca_phien_thi_recall_la_None(self):
+        from scripts.do_hieu_qua_cong_mat import _ap_cong_cam
+
+        t = _tong_hop([_b(co_mat=True, phu_mat=0.9, bam_mat=False) for _ in range(5)])
+        assert t["recall"] == 0.0, "trước khi áp cờ: 0 = 'đo được 0 bắt đúng'"
+        _ap_cong_cam(t, co_cong=True, hieu_luc=False)
+        assert t["cong_cam"] is True
+        assert (t["recall"], t["chinh_xac"], t["recall_gop"], t["chinh_xac_gop"]) == (None,) * 4
+
+    def test_cong_chay_binh_thuong_thi_khong_bi_ghi_de_recall(self):
+        from scripts.do_hieu_qua_cong_mat import _ap_cong_cam
+
+        t = _tong_hop([_b(co_mat=True, phu_mat=0.9, bam_mat=True, mat_moi=True)])
+        _ap_cong_cam(t, co_cong=True, hieu_luc=True)
+        assert t["cong_cam"] is False and t["recall"] == 1.0

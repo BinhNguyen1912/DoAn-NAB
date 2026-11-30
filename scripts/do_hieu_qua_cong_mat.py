@@ -84,6 +84,21 @@ def _buoc_chi_tiet(i, r, o, phu, co_mat):
     }
 
 
+def _ap_cong_cam(tong: dict, co_cong: bool, hieu_luc) -> dict:
+    """Cổng MẶT **CÂM** cả phiên (thiếu `models/face/*.onnx` ⇒ `BoDoMat.hieu_luc is False`).
+
+    Ca này nguy hiểm vì nó TRÔNG như "cổng bật mà không bắt được gì": mọi bước đều có `bam_mat` trống,
+    `mat_*` = 0 ⇒ `recall = 0,0` và `cong_bo_sot = N` — đọc thành "cổng bỏ sót N bước". Thực tế là
+    **chưa đo được gì** (bẫy `0/None ≠ đã đo`). Nay: `recall`/`chinh_xac`/bản GỘP = `None`, cờ
+    `cong_cam = True` để chỗ in cảnh báo. HÀM THUẦN (test được, không I/O).
+    """
+    tong["cong_cam"] = bool(co_cong and hieu_luc is False)
+    if tong["cong_cam"]:
+        for k in ("recall", "chinh_xac", "recall_gop", "chinh_xac_gop"):
+            tong[k] = None
+    return tong
+
+
 def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
     """Gộp danh sách bước → bảng đếm. HÀM THUẦN (test được, không I/O).
 
@@ -115,6 +130,7 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
         "cong_bat_dung_dan_lai": 0,  # ...trên bước dán lại (chỉ dùng cho `recall_gop`)
         "cong_bat_oan": 0,         # ẩn mà ô KHÔNG phủ mặt (false alarm, chỉ bước dò tươi)
         "cong_bat_oan_dan_lai": 0,  # ...trên bước dán lại (chỉ dùng cho `chinh_xac_gop`)
+        "cong_bat_khong_cham": 0,  # ...ở bước cổng KHÔNG chấm ⇒ KHÔNG vào bất kỳ tử/mẫu số nào
         "cong_bo_sot": 0,          # ô phủ mặt mà KHÔNG ẩn, ở bước dò tươi
         "cong_bo_sot_dan_lai": 0,  # ...ở bước dán lại: KHÔNG phải bằng chứng cổng bỏ sót
         "cong_bo_sot_khong_cham": 0,  # ...ở bước cổng KHÔNG chấm (mask rỗng / cổng tắt)
@@ -161,7 +177,12 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
             d["cong_bat"] += 1
             if tuoi:
                 d["cong_bat_moi"] += 1
-            if co_phu:
+            if loai == "khong_cham":
+                # Ba trạng thái phải có BA nhánh: bước cổng không chấm mà `bam_mat = 1` (đọc
+                # `bam_mat()` và `do_gan_day()` ở hai thời điểm — ticket `lech-buoc-smooth-display`)
+                # không được rơi vào `*_dan_lai`, nếu không `recall_gop`/`chinh_xac_gop` có thể > 1.
+                d["cong_bat_khong_cham"] += 1
+            elif co_phu:
                 d["cong_bat_" + ("dung" if tuoi else "dung_dan_lai")] += 1
             else:
                 d["cong_bat_" + ("oan" if tuoi else "oan_dan_lai")] += 1
@@ -272,6 +293,8 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
 
     tong = _tong_hop(buoc, nguong_phu, co_cong=bool(cong_mat) and not tat_do_o_chon)
     tong["cong_tat_do_o_chon"] = tat_do_o_chon
+    _ap_cong_cam(tong, bool(cong_mat) and not tat_do_o_chon,
+                 getattr(cong, "hieu_luc", None) if cong is not None else None)
     # Nghiệm thu của việc ghi nguyên liệu ra CSV (29-11): phải có `mat_phu` ở gần như MỌI bước có mask
     # — thiếu thì mọi kết luận về cổng vẫn phải dò lại mặt trên video (đại lượng sai dần theo ngày).
     co_mask = [b for b in buoc if b["mask_area"]]
@@ -365,6 +388,8 @@ def main(argv=None):
     ap.add_argument("--khong-cong-mat", dest="cong_mat", action="store_false",
                     help="chạy KHÔNG cổng (đối chứng; mặc định là CÓ cổng)")
     ap.add_argument("--out", default=None, help="file JSON artifact")
+    ap.add_argument("--ghi-de", dest="ghi_de", action="store_true",
+                    help="cho phép ghi đè file artifact đã tồn tại (mặc định TỪ CHỐI)")
     args = ap.parse_args(argv)
 
     try:
@@ -388,11 +413,20 @@ def main(argv=None):
     elif not payload["cong_mat"]:
         print("[CANH BAO] phiên ĐỐI CHỨNG (không cổng) ⇒ `recall`/`chính xác` = None là ĐÚNG: "
               "không có phán quyết nào để chấm", file=sys.stderr)
+    elif t.get("cong_cam"):
+        print("[CANH BAO] cổng MẶT **CÂM** cả phiên (thiếu/hỏng `models/face/*.onnx` ⇒ "
+              "`hieu_luc = False`) ⇒ recall/chính xác = None là ĐÚNG: KHÔNG đo được gì, "
+              "KHÔNG phải 'cổng bỏ sót'. Cài model mặt (xem `scripts/demo_preflight.py`) rồi chạy lại.",
+              file=sys.stderr)
     elif t["buoc_phu_mat_do_duoc"] == 0:
         print("[CANH BAO] không bước nào có ô phủ mặt ⇒ **CHƯA đo được** recall (None), KHÔNG phải 0 "
               "— đổi clip/ô chọn hoặc chạy dài hơn", file=sys.stderr)
     if args.out:
         out = Path(args.out)
+        if out.exists() and not args.ghi_de:
+            print(f"[LOI] {out} đã tồn tại — ghi đè artifact công bố phải nói rõ: thêm `--ghi-de`",
+                  file=sys.stderr)
+            return 2
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"[artifact] {out}  git_rev={payload['git_rev']} dirty_code={payload['git_dirty_code']}")
