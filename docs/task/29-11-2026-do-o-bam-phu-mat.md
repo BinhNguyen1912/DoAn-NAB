@@ -361,3 +361,74 @@ Với kịch bản "vật rời khung rồi vào lại", `./run demoip` cần th
 Đổi mặc định thì không được ẩu: bảng 2×2 ngày 23-11 trên `binh1`/`be2` (**có GT**) cho re-ID thua (0,4236 vs 0,7794). Hai bộ clip khác nhau cho kết luận khác nhau ⇒ chọn theo **kịch bản demo**, không theo một clip. Đề xuất: thêm biến thể `./run demoip --reid` có ghi chú "dùng khi demo cảnh vật rời/vào khung".
 
 Caveat giữ nguyên: đại lượng là "ô bao có nằm trên chai" (HSV nhãn tím), **không** phải mIoU mask vs GT; và 2 cấu hình có bật/tắt re-ID nên `tren_chai` không so được với bảng 700 bước ở trên theo nghĩa "cùng số bước có mask".
+
+## Bổ sung 29-11 (khuya) — chuẩn bị bộ GT cho mIoU + một đính chính
+
+### Đã dump mask 11 frame cho CẢ HAI cấu hình
+
+`tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192
+--max-frames 505 --dump-mask-frames 30,140,150,200,260,292,294,300,350,400,500 --dump-mask-dir
+data/tmp_testbinh/masks_<cfg>` (`khong_reid` và `reid` = `--reid --reid-cue object
+--reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40`). Mỗi thư mục 11 PNG + `manifest.json`.
+
+Diện tích mask (px, ngưỡng 127):
+
+| frame | chai (proxy HSV) | không re-ID | re-ID |
+|---|---|---|---|
+| 30 | có | 36 604 | 36 604 |
+| 140 | vừa rời khung | 1 211 (rác) | **0** |
+| 150 | vắng | **10 711 — trên MẶT** | **0** |
+| 200 | vắng | 0 | 0 |
+| 260 | vắng | **32 427 — mặt/tóc** | **0** |
+| 292 | vừa về | 11 103 | 0 |
+| 294 | vừa về | 18 396 | 0 |
+| 300 | có | 27 899 | 26 909 |
+| 350 | có | 28 472 | 27 766 |
+| 400 | chưa rõ (cả hai 0) | 0 | 0 |
+| 500 | có | 25 581 | 25 712 |
+
+⇒ Triệu chứng người dùng báo nằm đúng ở **150** và **260**: không re-ID vẫn tô 10,7k / 32,4k px trong
+khi chai đã rời khung; re-ID **không tô gì** ở mọi frame vắng.
+
+Kiểm chéo đường dump: `mask_area` trong CSV của **chính lần dump** trùng **tới từng pixel** với diện
+tích file PNG (frame 300 → 26 909 ở cả hai) ⇒ dump không lệch frame, số file dùng được để chấm GT.
+
+### Đính chính: bước bắt lại là **294–295**, không cố định 294
+
+`reid_final_metrics.csv`: `reid_score 0,978` ở **293** ⇒ `reacquired=1` ở **294**; lần dump này
+`reacquired=1` ở **295**. Chênh **1 bước** giữa hai lần chạy (không phải lỗi): `reid_reacquire_confirm
+= 2` nên bước chốt nhích theo điểm của lần đó. Đã sửa câu trong `AGENTS.md` §6 từ "294 / trễ 2 bước"
+thành "294–295 / trễ 2–3 bước".
+
+### Việc của NGƯỜI (~10 phút) để có mIoU thay cho proxy
+
+```bash
+./run gt --clip data/tmp_testbinh/chai_vaolai.mp4 --ten chai_tim \
+  --nguoi-gan "<tên người tô>" --phuong-phap-gt "tô tay trên gợi ý HSV" \
+  --frames 30,140,150,200,260,292,294,300,350,400,500
+# tô silhouette chai; frame chai vắng để TRỐNG (= GT rỗng, hợp lệ)
+./run miou score --gt docs/gt/chai_tim --pred-dir data/tmp_testbinh/masks_khong_reid \
+  --out data/miou_chai_tim_khong_reid.json
+./run miou score --gt docs/gt/chai_tim --pred-dir data/tmp_testbinh/masks_reid \
+  --out data/miou_chai_tim_reid.json
+```
+
+Ba điều phải nói kèm khi trích số:
+
+1. GT rỗng ⇒ **không chấm** frame đó (AGENTS §6). Muốn chứng minh "re-ID không bịa mask" thì đọc
+   `mask_area = 0`, **không** trông vào mIoU tăng.
+2. Frame **400**: cả hai cấu hình 0 px nhưng proxy HSV không phân biệt được "chai vắng" với "chai
+   quay mặt sau" ⇒ cứ để trống, và **đừng** dùng nó làm bằng chứng.
+3. 11 frame < ngưỡng 30 mẫu ⇒ `mIoU_p05 = None`; chỉ đọc `mIoU` mean + `frames`.
+
+### Việc đã xong trong cùng lượt: provenance "code bẩn" còn MỘT định nghĩa
+
+Đóng phần còn nợ của ticket `.scratch/provenance-scratch/ticket-4-cho-con-sot.md`: `src/provenance.py`
+(`BO_QUA = ("data/", ".scratch/")` + `la_code_ban(porcelain)`), 5 đường còn sót nay gọi nó
+(`bench_gpu_binh2`, `gt_noise`, `measure_hud_jitter`, `measure_watchdog`, `tools/run_live`), và
+`do_hieu_qua_cong_mat` khai đủ `git_dirty_bo_qua: ["data", ".scratch"]`.
+
+Đo trên cây thật (chỉ `.scratch/` + `data/` bẩn): `run_live._git_dirty() = (True, False)`,
+`gt_noise._dirty_code() = (True, False)`, `measure_hud_jitter._git_dirty_code() = False` — trước bản
+sửa cả ba đều `True` (đúng lỗi ticket mô tả). `./run lint` xanh · `./run test` **2 493 passed**,
+6 deselected (345 s) · `tests/test_provenance_git.py` 19 ca phân loại + 5 đường, lật cờ cả hai chiều.

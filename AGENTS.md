@@ -472,7 +472,8 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   `lenh`/`git_rev`/`do_luc`; các dòng 320 bước đo trên cây sạch `e445c3a`, `git_dirty_code=false`).
   Ô phủ **mặt** ≥ 0,5: không re-ID **24/215** bước (max 0,99) → `--reid-cue object` **0/120** (max 0,21);
   mask nằm **trên chai** 56,8 % → **93,6 %**. Diễn biến: chai vắng **115–291** — không re-ID **vẫn vẽ
-  mask** (rơi lên mặt), re-ID **không vẽ gì** rồi bắt lại ở bước **294** (chai về 292 ⇒ trễ 2 bước).
+  mask** (rơi lên mặt), re-ID **không vẽ gì** rồi bắt lại ở bước **294–295** (chai về 292 ⇒ trễ
+  **2–3 bước**: hai lần chạy nhích 1 bước vì `confirm=2`, không phải lỗi).
   Bộ cờ **đang ship** làm triệu chứng **nặng hơn**: `--mask-threshold -1.0` ⇒ **33/215** bước phủ mặt
   (mask nở ⇒ ô to). ⇒ Kịch bản "vật rời khung rồi vào lại" **phải** dùng `--reid`; nhưng **đừng** đổi
   mặc định của `./run demoip` vì bảng 2×2 ngày 23-11 trên `binh1`/`be2` (**có GT**) vẫn cho re-ID thua
