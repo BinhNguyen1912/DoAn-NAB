@@ -1617,8 +1617,8 @@ class TestChamCongNDemOWorker:
         finally:
             worker.stop()
             src.stop()
-        # Đọc SAU `stop()` = số CHỐT: đọc lúc worker còn chạy thì bước đang bay chưa kịp cộng
-        # (review độc lập 30-11, P3). Accessor chỉ đọc state dưới lock nên gọi được sau `stop()`.
+        # Đọc SAU `stop()` = số CHỐT **khi `join(3.0)` không timeout** (`stop()` không xoá state; accessor
+        # chỉ đọc dưới lock); đọc lúc worker còn chạy thì bước đang bay chưa kịp cộng (review vòng 13, P3).
         return cong, worker.cham_cong_n()
 
     def test_dem_du_khong_ai_tieu_thu(self):

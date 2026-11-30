@@ -486,10 +486,9 @@ class InferenceWorker:
             cham_cong = False
             if self._cong_mat is not None and not self._cho_phep_bam_mat:
                 cham_cong = True
-                # Đếm NGAY CHỖ HỎI, trước khi gọi `kiem()`: bước này đã hỏi cổng kể cả khi `kiem()`
-                # ném (`float(v) for v in bbox[:4]` và `phan_bi_phu` không nuốt lỗi như `detect()`).
-                # Cộng SAU lời gọi thì bước ném bị đếm thiếu, trong khi `bam_mat`/`cham_cong` của bước
-                # đó vẫn được đặt ⇒ lệch không đối xứng (review độc lập 30-11, P3).
+                # Đếm NGAY CHỖ HỎI, trước khi gọi `kiem()`: định nghĩa là **ĐÃ HỎI**, không phải **HỎI
+                # XONG** ⇒ bước làm `kiem()` ném vẫn là bước đã hỏi (bước đó không publish gì nên không
+                # có `bam_mat`/`cham_cong` nào để "đối xứng", đừng lập luận kiểu đó — review vòng 13, P3).
                 with self._lock:
                     self._cham_cong_n += 1
                 mask_buoc = getattr(result, "mask", None)
@@ -871,7 +870,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
         # DỪNG nhạc cụ TRƯỚC rồi mới đọc (review độc lập 30-11, P3): đọc lúc worker còn chạy thì
         # `cham_n` hụt 1 (bước đang bay đã vào vòng lặp, chưa kịp cộng) ⇒ `cham_n == cong.n` không bao
         # giờ đúng và mọi phép trừ `processed - cham_n` lệch theo nhịp máy. Accessor chỉ đọc state dưới
-        # lock, `stop()` đã `join(3.0)` và không xoá `CongMat` ⇒ sau `stop()` số là **số chốt**.
+        # lock nên sau `stop()` không phải chờ khoá nào; `CongMat`/bộ đếm không bị `stop()` xoá.
+        # ⚠ CHỈ là **số chốt** khi `join(3.0)` KHÔNG timeout: timeout ⇒ thread còn sống và có thể cộng
+        # thêm 1 sau lúc đọc (review vòng 13, P3-3 — đừng đọc câu này thành bảo đảm vô điều kiện).
         worker.stop()
         frames.stop()
         # Ba câu trả lời KHÁC nhau, đừng gộp (30-11): `hieu_luc` = model mặt có chạy được không,
