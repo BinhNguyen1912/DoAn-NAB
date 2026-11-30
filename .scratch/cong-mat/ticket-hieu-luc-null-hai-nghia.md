@@ -38,6 +38,7 @@ P3, không chặn merge; đã ghi vào `Next steps` của log `docs/task/30-11-2
 |---|---|---|---|
 | `null`/`false` | `null` | `null` | cổng **không bật** (headless, hoặc `--no-cong-mat`) |
 | `true` | **0** | `null` | bật nhưng phiên thoát **trước khi chọn ô** ⇒ chưa hỏi lần nào (*hoặc* cổng đã bị TẮT vì ô chọn phủ mặt ⇒ đọc `tat_do_o_chon`) |
+| `true` | **0** | `true` | ô CHỌN phủ mặt ⇒ cổng bị tắt: `chon()` đã `detect()` nên `hieu_luc = true`, mà chưa bước nào được hỏi ⇒ **phải** đọc `tat_do_o_chon = true` mới không nhầm với dòng trên |
 | `true` | **> 0** | `null` | cổng **sống**, nhưng chưa bước nào dò tới YuNet (mask rỗng / ô suy biến) |
 | `true` | `> 0` | `true`/`false` | đã dò; `false` = thiếu/hỏng `models/face/*.onnx` ⇒ cổng **CÂM** |
 

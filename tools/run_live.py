@@ -870,9 +870,10 @@ def _write_run_info(args, metrics=None):
                                and getattr(args, "cong_mat", False)) else None),
         # 30-11: `hieu_luc = None` chỉ nói "chưa dò tới model", KHÔNG nói cổng đã được HỎI ở bước nào.
         # `cham_n` do CHÍNH WORKER đếm (`InferenceWorker.cham_cong_n()`) nên cùng nguồn với `hieu_luc`:
-        # `0` ⇒ chưa bước nào được hỏi (đúng nghĩa 0, không thể mâu thuẫn với `hieu_luc`), `None` ⇒
-        # **chưa đo được** (cổng không bật, hoặc phiên ném trước khi gán) — mặc định `None` chứ không
-        # phải `0`, nếu không thì "cổng chết từ đầu" bị ghi thành "đo được 0 bước" (review 30-11, P3-3).
+        # `0` ⇒ chưa bước nào được hỏi; `None` ⇒ **chưa đo được** (cổng không bật, hoặc phiên ném trước
+        # khi gán) — mặc định `None` chứ không phải `0`, nếu không thì "cổng chết từ đầu" bị ghi thành
+        # "đo được 0 bước" (review 30-11, P3-3). Ngoại lệ: ô CHỌN phủ mặt ⇒ `hieu_luc = true` CẠNH
+        # `cham_n = 0` (cổng bị tắt, chưa bước nào được hỏi) ⇒ phải đọc kèm `cong_mat_tat_do_o_chon`.
         # Là số bước **ĐƯỢC HỎI**, KHÔNG phải số bước dò được mặt (mask rỗng ⇒ `kiem()` trả sớm).
         cong_mat_cham_n=(getattr(args, "_cong_mat_cham_n", None)
                          if (getattr(args, "_co_cong_nghi", True)

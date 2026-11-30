@@ -1614,20 +1614,20 @@ class TestChamCongNDemOWorker:
                 if cong.n >= so_buoc:
                     break
                 time.sleep(0.01)
-            cham_n = worker.cham_cong_n()
         finally:
             worker.stop()
             src.stop()
-        return cong, cham_n
+        # Đọc SAU `stop()` = số CHỐT: đọc lúc worker còn chạy thì bước đang bay chưa kịp cộng
+        # (review độc lập 30-11, P3). Accessor chỉ đọc state dưới lock nên gọi được sau `stop()`.
+        return cong, worker.cham_cong_n()
 
     def test_dem_du_khong_ai_tieu_thu(self):
         cong, cham_n = self._chay_worker(3)
         assert cong.n >= 3, "cổng phải được hỏi thật"
         # Đếm Ở WORKER ⇒ có số dù KHÔNG vòng hiển thị nào tiêu thụ bước (`processed` = 0). Đếm ở vòng
         # hiển thị thì con số này là 0 và `hieu_luc = true` + `cham_n = 0` đọc thành "thoát trước khi
-        # chọn ô". Sai số 1 = bước đang bay lúc `stop()`.
-        assert cham_n >= cong.n - 1
-        assert cham_n >= 2
+        # chọn ô".
+        assert cham_n == cong.n, "đếm bằng ĐÚNG số lần `kiem()` (đếm TRƯỚC lời gọi, đọc SAU stop)"
 
     def test_khong_co_cong_thi_tra_none(self):
         src = LatestFrameSource(FakeSource(delay=0.005))
@@ -1764,9 +1764,9 @@ class TestCongMatTuKhai:
         s = self._chay(tmp_path, write_video, cong)
         assert s.processed >= 2
         assert s.cong_mat_cham_n >= s.processed
-        # Bằng ĐÚNG số lần `kiem()` gọi được, sai số 1: bước cuối có thể đang bay (đã gọi `kiem()`,
-        # chưa kịp cộng — phép cộng nằm trong `with self._lock:` sau lời gọi) lúc vòng hiển thị dừng.
-        assert cong.n - 1 <= s.cong_mat_cham_n <= cong.n
+        # Đọc 3 khoá SAU `worker.stop()` (số chốt) + đếm TRƯỚC lời gọi `kiem()` ⇒ bằng ĐÚNG số lần gọi
+        # (review độc lập 30-11, P3 — trước đó phải nới `cong.n - 1 <= ...` vì đọc lúc worker còn chạy).
+        assert s.cong_mat_cham_n == cong.n
         assert s.cong_mat_tat_do_o_chon is False
         assert s.cong_mat_co_model is True
 
@@ -1776,6 +1776,10 @@ class TestCongMatTuKhai:
         assert s.bam_mat_n == 0
         assert s.cong_mat_tat_do_o_chon is True, "cổng đã bị tắt mà phiên im lặng"
         assert s.cong_mat_cham_n == 0, "cổng bị tắt ⇒ không bước nào được hỏi"
+        # Bộ ba phải đi CÙNG nhau: `co_model = true` (vì `chon()` đã `detect()`) CẠNH `cham_n = 0`
+        # ⇒ chính là ca `co_model = true` + `cham_n = 0` mà không có `tat_do_o_chon` thì đọc thành
+        # "phiên thoát trước khi chọn ô" (review độc lập 30-11, P3). Khoá cả ba để comment không lệch.
+        assert s.cong_mat_co_model is True
 
     def test_khong_bat_cong_thi_ca_ba_deu_none(self, tmp_path, write_video):
         """Không có cổng ⇒ CẢ BA `None` (không phải `0`/`False`): "chưa đo" ≠ "đo được 0"."""
@@ -1795,5 +1799,6 @@ class TestCongMatTuKhai:
         s = self._chay(tmp_path, write_video, cong, mask_rong=True)
         assert s.processed >= 2
         assert s.cong_mat_cham_n >= s.processed, "mask rỗng vẫn là bước cổng ĐƯỢC HỎI"
+        assert s.cong_mat_cham_n == cong.n
         assert None in cong.goi, "mask rỗng ⇒ `kiem(frame, None)` (không có ô để chấm mặt)"
         assert s.cong_mat_tat_do_o_chon is False

@@ -326,6 +326,9 @@ class InteractiveSummary:
     # **không** phải số bước dò được mặt: cấm làm mẫu số recall.
     # Nhờ nó `cong_mat_co_model = None` còn phân biệt được "phiên thoát trước khi chọn ô" (`0`) với
     # "cổng sống nhưng chưa lần nào dò tới model" (`> 0`) — ticket `hieu-luc-null-hai-nghia`.
+    # ⚠ Ngoại lệ của `cham_n = 0`: ô CHỌN phủ mặt ⇒ `chon()` đã `detect()` (`co_model = true`) mà cổng
+    # bị TẮT nên chưa bước nào được hỏi ⇒ `(co_model = true, cham_n = 0, tat_do_o_chon = true)`. Đọc
+    # `tat_do_o_chon` mới tách được ca đó (review độc lập 30-11, P3).
     cong_mat_cham_n: Optional[int] = None
     # 30-11: ô CHỌN (ít nhất một lần) phủ khuôn mặt ⇒ cổng bị TẮT. Sticky, cùng nghĩa với NHÁNH `chon()`
     # của đường web (`LiveStatus.cong_mat_tat_do_o_chon`); nhánh `confirm` của web cũng tắt cổng mà

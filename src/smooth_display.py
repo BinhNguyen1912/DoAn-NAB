@@ -117,9 +117,12 @@ class StampedResult:
     # hiển thị 250 ms/bước) lệch kiểu này. Chốt ở CÙNG khoá với `bam_mat`/`gan_day`.
     reid: dict = field(default_factory=dict)
     # Bước này cổng MẶT có được HỎI không (kể cả khi nó trả sớm vì mask rỗng / ô suy biến ⇒ KHÔNG dò
-    # tới YuNet). Cờ TỪNG BƯỚC để dòng CSV/ảnh HUD của bước N nói đúng chuyện của bước N. Số tổng
-    # (`run_info.cong_mat_cham_n`) KHÔNG cộng từ đây mà lấy từ `InferenceWorker.cham_cong_n()` — cùng
-    # nguồn với `hieu_luc()`; cộng ở vòng hiển thị thì hai khoá của cùng một câu hỏi có hai nguồn và
+    # tới YuNet). Cờ TỪNG BƯỚC — nhưng **hiện CHƯA vào CSV lẫn HUD** (nợ P3-8, ticket
+    # `.scratch/cong-mat/ticket-do-luong-cong-mat-ba-duong.md`): `metrics.log()` không nhận khoá này và
+    # `visualizer.render()` cũng không. Đừng trích nó như "số đã có trong artifact"; muốn tái lập
+    # `run_info.cong_mat_cham_n` offline thì phải thêm cột vào `metrics_logger` trước.
+    # Số tổng (`run_info.cong_mat_cham_n`) KHÔNG cộng từ đây mà lấy từ `InferenceWorker.cham_cong_n()` —
+    # cùng nguồn với `hieu_luc()`; cộng ở vòng hiển thị thì hai khoá của cùng một câu hỏi có hai nguồn và
     # `hieu_luc = true` + `cham_n = 0` vẫn xuất hiện (review độc lập 30-11, P2-1).
     cham_cong: bool = False
 
@@ -327,6 +330,8 @@ class InferenceWorker:
         (review độc lập 30-11, P2-1). Hệ quả phải đọc kèm: số này **không** bị chặn bởi tốc độ vẽ nên nó
         có thể LỚN HƠN `summary.processed`; và nó là "số bước được hỏi", KHÔNG phải số bước dò được mặt
         (`CongMat.kiem()` trả sớm trước `BoDoMat.detect()` khi mask rỗng) ⇒ cấm làm mẫu số recall.
+        Và **đừng** lấy `bam_mat_n / cham_n` làm "tỉ lệ cổng hoạt động": `bam_mat_n` vẫn đếm ở VÒNG HIỂN
+        THỊ (mỗi bước đã phát) còn `cham_n` đếm ở WORKER ⇒ hai mẫu số khác nhau, đúng lớp lỗi P2-1.
         """
         with self._lock:
             if self._cong_mat is None:
@@ -481,6 +486,12 @@ class InferenceWorker:
             cham_cong = False
             if self._cong_mat is not None and not self._cho_phep_bam_mat:
                 cham_cong = True
+                # Đếm NGAY CHỖ HỎI, trước khi gọi `kiem()`: bước này đã hỏi cổng kể cả khi `kiem()`
+                # ném (`float(v) for v in bbox[:4]` và `phan_bi_phu` không nuốt lỗi như `detect()`).
+                # Cộng SAU lời gọi thì bước ném bị đếm thiếu, trong khi `bam_mat`/`cham_cong` của bước
+                # đó vẫn được đặt ⇒ lệch không đối xứng (review độc lập 30-11, P3).
+                with self._lock:
+                    self._cham_cong_n += 1
                 mask_buoc = getattr(result, "mask", None)
                 if mask_buoc is not None and bool(mask_buoc.any()):
                     bam_mat = bool(self._cong_mat.kiem(frame, getattr(result, "bbox", None)))
@@ -491,7 +502,6 @@ class InferenceWorker:
                     bam_mat = bool(self._cong_mat.kiem(frame, None))
                 with self._lock:
                     self._bam_mat = bam_mat
-                    self._cham_cong_n += 1   # "cổng ĐƯỢC HỎI ở bước này" — cùng nguồn với `hieu_luc`
             # 2c) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
             # Đường KHÔNG re-ID trước đây bỏ trắng `track_cos` ⇒ không có số để chốt ngưỡng "bám
             # nhầm sang vật khác". Fail-open: lỗi đo không được giết phiên (cos = None = "chưa đo").
@@ -858,6 +868,12 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 break
             time.sleep(_DISPLAY_SLEEP)
     finally:
+        # DỪNG nhạc cụ TRƯỚC rồi mới đọc (review độc lập 30-11, P3): đọc lúc worker còn chạy thì
+        # `cham_n` hụt 1 (bước đang bay đã vào vòng lặp, chưa kịp cộng) ⇒ `cham_n == cong.n` không bao
+        # giờ đúng và mọi phép trừ `processed - cham_n` lệch theo nhịp máy. Accessor chỉ đọc state dưới
+        # lock, `stop()` đã `join(3.0)` và không xoá `CongMat` ⇒ sau `stop()` số là **số chốt**.
+        worker.stop()
+        frames.stop()
         # Ba câu trả lời KHÁC nhau, đừng gộp (30-11): `hieu_luc` = model mặt có chạy được không,
         # `tat_do_o_chon` = cổng có bị tắt vì ô CHỌN phủ mặt không, `cham_n` = cổng có được HỎI ở bước
         # nào không. Gộp lại thì `bam_mat_n = 0` đọc thành "chưa gặp mặt" ở cả ba ca (review 30-11).
@@ -870,6 +886,4 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 setattr(summary, _ten, _doc())
             except Exception:              # fail-open: số đo phụ không giết phiên
                 setattr(summary, _ten, None)
-        worker.stop()
-        frames.stop()
     return summary

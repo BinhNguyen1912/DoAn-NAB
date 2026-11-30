@@ -152,6 +152,9 @@
   `InteractiveSummary.cong_mat_cham_n` + `run_info.cong_mat_cham_n` = số bước **ĐÃ PHÁT** mà cổng MẶT
   được HỎI (⇒ **cận dưới** của số lần `CongMat.kiem()`; vòng hiển thị bỏ publish là cơ chế **đã biết
   nhưng CHƯA có số** — `buoc_seq_lech` vẫn ở mục Next steps).
+  → **ĐÍNH CHÍNH (xem "Bổ sung 13")**: nay đếm ở **WORKER** (`InferenceWorker.cham_cong_n()`), nên con số
+  này KHÔNG còn là "cận dưới" và **có thể lớn hơn `processed`**; `None` = chưa đo (không có cổng hoặc
+  phiên ném trước khi gán). Đọc câu ở bullet này theo nghĩa **cũ**, đừng trích nó làm định nghĩa hiện hành.
 - `InferenceWorker._tat_do_o_chon` (sticky, gán **dưới lock** như `_bam_mat`) + accessor
   `tat_do_o_chon()` + `InteractiveSummary.cong_mat_tat_do_o_chon` + `run_info.cong_mat_tat_do_o_chon`.
 - Cả hai khoá đi qua **cùng** guard `_co_cong_nghi` như 5 cờ cổng khác ⇒ đường headless ra `None`,
@@ -260,3 +263,40 @@ không ghi `cong_mat_cham_n`; và **không có test** khoá dây `summary → ar
 **Xác minh:** `ruff check .` = **All checks passed**; `pytest tests/test_smooth_display.py
 tests/test_run_live_helpers.py` = **94 passed**; làn nhanh đầy đủ (`pytest -m "not slow"`) chạy lại sau
 khi sửa hết ⇒ **exit 0** (100 %, 2 skipped).
+
+## ➕ Bổ sung 13b (review độc lập vòng 13 trên `19e746d` — 1 P2 + 5 P3, đã sửa hết)
+
+Review chạy bằng **subagent Vibe** (`tools.agents.spawn`, tên `rev13`) vì đường `pi -p` hỏng: provider
+`mistral-bridge` không được discover (`Unknown provider`, `--list-models` chỉ ra provider `mistral` =
+allowance API đã cạn 402), và tool `task`/`vibe` không có trong runtime này. Verdict: **MERGE ĐƯỢC,
+0 P0 / 0 P1 / 1 P2 / 5 P3**. Tất cả đã sửa:
+
+- **P2 (đúng, do chính tôi tạo ra)**: comment mới của `StampedResult.cham_cong` khai nó là "cờ TỪNG BƯỚC
+  để dòng CSV/ảnh HUD của bước N nói đúng chuyện của bước N" — **sai**: `metrics.log()` không nhận khoá
+  này, `visualizer.render()` cũng không, chỉ có test đọc. Đã viết lại: "hiện **CHƯA** vào CSV lẫn HUD (nợ
+  P3-8); đừng trích nó như số đã có trong artifact". (Không thêm test khoá `"cham_cong" not in
+  CSV_HEADER`: nó sẽ chặn chính bản sửa P3-8.)
+- **P3 (thứ tự đọc số)**: 3 khoá được đọc **trước** `worker.stop()` ⇒ `cham_n` hụt 1 (bước đang bay).
+  Nay `worker.stop(); frames.stop()` **trước**, rồi mới đọc ⇒ **số chốt**.
+- **P3 (đếm lệch khi `kiem()` ném)**: phép cộng nằm **sau** lời gọi `kiem()` ⇒ bước làm `kiem()` ném
+  được tính là "đã hỏi cổng" nhưng **không được đếm**. Nay cộng **ngay chỗ hỏi** (`cham_cong = True`,
+  dưới lock), trước khi gọi `kiem()`.
+  ⇒ Hai sửa trên làm **bỏ hẳn dung sai ±1**: test end-to-end và test worker giờ assert
+  `cham_n == cong.n` (trước là `cong.n - 1 <= cham_n <= cong.n`).
+- **P3**: comment "`0` ⇒ chưa bước nào được hỏi (… không thể mâu thuẫn với `hieu_luc`)" **sai ở ca ô CHỌN
+  phủ mặt**: `chon()` đã `detect()` ⇒ `hieu_luc = true` mà cổng bị tắt ⇒ `(true, 0, true)`. Đã sửa 2
+  comment + thêm **dòng thứ tư** vào bảng trạng thái của ticket A + test khoá cả bộ ba
+  (`test_o_chon_phu_mat_thi_cong_tat_va_khai_ro` nay assert `cong_mat_co_model is True`).
+- **P3**: `bam_mat_n` vẫn đếm ở **vòng hiển thị** còn `cham_n` đếm ở **worker** ⇒ đã thêm cảnh báo vào
+  docstring `cham_cong_n`: **cấm** lấy `bam_mat_n / cham_n` làm "tỉ lệ cổng hoạt động".
+- **P3**: cùng file log này còn 2 định nghĩa (bullet "ĐÃ PHÁT … cận dưới" ở mục Xử lý) ⇒ đã thêm dòng
+  **ĐÍNH CHÍNH** ngay tại chỗ trỏ xuống mục này.
+
+**Đã kiểm, không phải lỗi** (review tự xác nhận): không đếm trùng/âm; `CongMat.kiem()` **không** có lock
+bên trong nên không thêm lock lồng ⇒ không deadlock; headless/không bật cổng ra `None` cho **cả 3** khoá;
+không còn chỗ nào đọc `summary.cong_mat_cham_n` như `int`; test mới không flaky (lặp **3 lần** 7/7 xanh;
+`worker.stop()` có `join(3.0)`).
+
+**Xác minh sau khi sửa:** `ruff check .` All checks passed · 2 file test **94 passed** (với `== cong.n`) ·
+**diễn tập ĐỎ mới**: bỏ `self._cham_cong_n += 1` ⇒ **3** test đỏ (trước chỉ 1, vì đã siết đẳng thức), đã
+khôi phục · làn nhanh đầy đủ (`pytest -m "not slow"`) sau khi sửa ⇒ **exit 0**, 100 %, 2 skipped.
