@@ -568,6 +568,39 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   `git_rev_csv`/`git_dirty_code_csv` lấy từ `<stem>_run_info.json` cạnh CSV; thiếu `run_info` thì ghi
   `None`, **không** bịa rev.
 
+- **Chuỗi `nhan → xac_minh_truot` lặp N lần KHÔNG phải "cổng xác minh yếu" — hai cổng chấm hai LOẠI
+  mặt nạ khác nhau với CÙNG một ngưỡng.** Đo 02-12 trên `data/clip_be2.mp4` (vật vắng 253–337, GT
+  `docs/gt/vat_be_vaolai`): cổng NHẬN (`_match_object`) chấm descriptor **ô chữ nhật đặc**, cổng XÁC
+  MINH (`_verify_ok`) chấm descriptor **mask SAM**, cả hai với `obj_threshold 0.75` ⇒ vùng nền cho
+  `box_cos` **0,752–0,784** (qua cổng) và mask-cos **0,630–0,737** (trượt), ca ĐÚNG cho **0,908–0,939**;
+  vòng lặp **đúng 3 bước**, lặp 24 lần (f265,268,…,334). Nay `_reacquire` chấm `_mask_cos` NGAY frame
+  `engine.start()` (`accept_mask_check`, mặc định bật; **không** áp cho cue MẶT qua `kiem_mask=False`).
+  Đo lại 2 lần/nhánh, `git_dirty_code=false` (`data/cong_nhan_mask_2026-12-02_metrics.json`): frame
+  TRACKING có mask trong cửa sổ vắng **24 → 0**, `nhan` 26 → **2**, `xac_minh_truot` 24 → **0**,
+  `mask_thap` **36**, `reacquired` **giữ nguyên [338, 344]**, **mIoU 0,7793 y nguyên từng frame**
+  (7/11 frame GT). **Cái giá phải nói kèm:** `cho_xac_nhan` 27 → **38** và **36 lần `engine.start()`
+  bị vứt** (210–280 ms/lần) ⇒ cổng chặn **VẼ** mask sai, **KHÔNG** chặn chi phí suy luận;
+  `verify_frames` mất phần lớn sức phân biệt (cùng đại lượng, cùng ngưỡng, cách nhau 1 frame).
+  `mask_thap` là giá trị `ly_do` MỚI: đừng cộng nó với `xac_minh_truot` (hai thời điểm khác nhau).
+- **"Bộ nhớ âm theo vùng đã bị loại" là SAI trên clip này — ô nền có thể nằm TRỌN trong ô vật thật.**
+  Đo cùng clip: 24 ô bị loại rất ổn định (IoU giữa chúng med **0,785**, tâm lệch med **8 px**), nhưng ô
+  vật thật khi quay lại **f344** có IoU **0,5006** với một ô bị loại ⇒ ngưỡng chặn 0,5 sẽ chặn OAN vật
+  thật (biên **0,0006**). Đừng làm "chặn theo vùng" mà chưa đo IoU với ca đúng.
+- **`chai_vaolai` KHÔNG chứng minh recall của cổng nhận-chấm-mask**: `mask_thap = 0` (cổng bắn **0 lần**)
+  ở cả 2 nhánh, `reacquired=[294]` cả 4 lần, `tren_chai` 206/217 như nhau ⇒ chỉ là kiểm **không hồi quy**.
+  Bằng chứng recall-khi-cổng-bắt là `clip_be2` f338/f344 (cổng bắn 36 lần, vẫn nhận đúng cả hai).
+- **`_mask_cos` phải trả `None` khi cos KHÔNG HỮU HẠN**: mask 1 px làm `np.cov(ddof=0)` ra **NaN**, và
+  `nan < ngưỡng` = `False` ⇒ cổng sẽ **nhận bừa** (bản đầu tiên bị đúng lỗi này; đã khoá bằng
+  `test_mask_1px_nan_la_chua_do_duoc`). `verify_cos` ghi `"nan"` vào CSV cũng bị pandas đọc thành NA ⇒
+  lẫn với "chưa chấm".
+- **Dựng `git worktree` "trước" để A/B: 2 bẫy đã sập.** (a) chạy `python /mnt/d/DOAN-NAB/tools/run_live.py`
+  từ trong worktree vẫn import `src/` của **cây chính** (script thêm REPO_ROOT *của nó* vào `sys.path`)
+  ⇒ hai nhánh ra số **y hệt** và bạn tưởng "không khác gì"; phải `cd <worktree> && <venv>/bin/python
+  tools/run_live.py` (đường dẫn **tương đối**). (b) `data/` trong worktree là thư mục THẬT (có file
+  track) nên `ln -s` cả `data` bị bỏ qua ⇒ phải symlink từng mục (`data/tmp_testbinh`,
+  `data/clip_be2.mp4`). Kiểm bằng `git_rev` trong `<csv>_run_info.json` **của từng lần chạy**, đừng tin
+  nhãn thư mục.
+
 ---
 
 ## 7. Các repo/model tham khảo

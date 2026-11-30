@@ -1,0 +1,748 @@
+{
+  "schema": 1,
+  "tieu_de": "Cổng NHẬN chấm mask ngay frame engine.start() — clip_be2 + chai_vaolai, 2 lần/nhánh",
+  "do_luc": "2026-11-30T14:17:29+00:00",
+  "git_rev": "5d33f5f",
+  "git_dirty_code": false,
+  "lenh": "tools/run_live.py --source <clip> --bbox <box> --max-frames <n> --image-size 192 --mask-threshold -1.0 --reid --reid-cue object --reid-obj-ncc-min 0.40 --reid-obj-threshold 0.75 [--dump-mask-frames ...] --metrics-csv /tmp/<nhan>.csv",
+  "muc_dich": {
+    "clip_be2": "đo triệu chứng: frame TRACKING có mask trong cửa sổ vật vắng 253–337",
+    "chai_vaolai": "kiểm không hồi quy trên clip 'vật rời khung rồi vào lại'"
+  },
+  "canh_bao": [
+    "chai_vaolai: cổng BẮN 0 LẦN ở cả 2 nhánh ⇒ số này là KIỂM KHÔNG HỒI QUY, KHÔNG phải bằng chứng recall khi cổng bắt. Bằng chứng recall-khi-cổng-bắt là clip_be2 f338/f344.",
+    "clip_be2: `cho_xac_nhan` 27 → 38 và 36 lần `engine.start()` bị vứt ⇒ cổng chặn VẼ mask sai, KHÔNG chặn chi phí suy luận.",
+    "mIoU chỉ 7/11 frame GT (GT rỗng 3 frame, thiếu mask 1 frame ở f348) — CẤM nói 'mIoU trên cả clip'.",
+    "Nhánh OFF chạy trong `git worktree --detach /tmp/wt-24bc557` (symlink models/data/samurai) ⇒ git_rev từng dòng đọc từ `<csv>_run_info.json` của chính lần chạy đó."
+  ],
+  "tong_hop": {
+    "clip_be2": {
+      "off": {
+        "nhan": 26,
+        "xac_minh_truot": 24,
+        "mask_thap": 0,
+        "frame_mask_tren_vung_sai": 24,
+        "reacquired_frame": [
+          338,
+          344
+        ],
+        "reacquired_fp": 24,
+        "mIoU": 0.7793
+      },
+      "on": {
+        "nhan": 2,
+        "xac_minh_truot": 0,
+        "mask_thap": 36,
+        "frame_mask_tren_vung_sai": 0,
+        "reacquired_frame": [
+          338,
+          344
+        ],
+        "reacquired_fp": 0,
+        "mIoU": 0.7793
+      }
+    }
+  },
+  "chi_tiet": [
+    {
+      "clip": "data/clip_be2.mp4",
+      "duong": "cay-chinh",
+      "nhan": "on-lan1",
+      "git_rev": "5d33f5f",
+      "git_dirty_code": false,
+      "loadavg_1m": 3.19,
+      "do_luc": "2026-11-30T21:09:44",
+      "lenh": null,
+      "csv": "/tmp/be2_on-lan1.csv",
+      "mask_dir": "/tmp/masks_on-lan1",
+      "ly_do": {
+        "diem_thap": 10,
+        "cho_xac_nhan": 38,
+        "mask_thap": 36,
+        "hinh_hoc": 1,
+        "nhan": 2
+      },
+      "frame_tracking_co_mask_trong_cua_so_vang": 0,
+      "frame_do": [],
+      "reacquired_frame": [
+        338,
+        344
+      ],
+      "mIoU": 0.7793,
+      "mIoU_frame_da_cham": [
+        0,
+        100,
+        344,
+        352,
+        380,
+        400,
+        440
+      ],
+      "mIoU_chi_tiet": [
+        {
+          "frame_idx": 0,
+          "iou": 0.8593,
+          "dien_tich_gt": 28057,
+          "dien_tich_pred": 24306,
+          "mask_ngoai_gt": 0.0043,
+          "tran_recall": 0.8626,
+          "phu_thieu": 0.1374
+        },
+        {
+          "frame_idx": 100,
+          "iou": 0.9182,
+          "dien_tich_gt": 45662,
+          "dien_tich_pred": 45443,
+          "mask_ngoai_gt": 0.0403,
+          "tran_recall": 0.9551,
+          "phu_thieu": 0.0449
+        },
+        {
+          "frame_idx": 258,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 270,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 300,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 344,
+          "iou": 0.4814,
+          "dien_tich_gt": 82439,
+          "dien_tich_pred": 44469,
+          "mask_ngoai_gt": 0.0727,
+          "tran_recall": 0.5002,
+          "phu_thieu": 0.4998
+        },
+        {
+          "frame_idx": 348,
+          "iou": null,
+          "ly_do": "thiếu mask của model"
+        },
+        {
+          "frame_idx": 352,
+          "iou": 0.7844,
+          "dien_tich_gt": 61817,
+          "dien_tich_pred": 74315,
+          "mask_ngoai_gt": 0.1947,
+          "tran_recall": 0.9681,
+          "phu_thieu": 0.0319
+        },
+        {
+          "frame_idx": 380,
+          "iou": 0.8687,
+          "dien_tich_gt": 50628,
+          "dien_tich_pred": 47886,
+          "mask_ngoai_gt": 0.0436,
+          "tran_recall": 0.9046,
+          "phu_thieu": 0.0954
+        },
+        {
+          "frame_idx": 400,
+          "iou": 0.8808,
+          "dien_tich_gt": 32625,
+          "dien_tich_pred": 31505,
+          "mask_ngoai_gt": 0.0467,
+          "tran_recall": 0.9206,
+          "phu_thieu": 0.0794
+        },
+        {
+          "frame_idx": 440,
+          "iou": 0.6619,
+          "dien_tich_gt": 34969,
+          "dien_tich_pred": 50915,
+          "mask_ngoai_gt": 0.3282,
+          "tran_recall": 0.9782,
+          "phu_thieu": 0.0218
+        }
+      ],
+      "miou_artifact_git_rev": "5d33f5fcd7568abdd2b6aa50add951222754b2da"
+    },
+    {
+      "clip": "data/clip_be2.mp4",
+      "duong": "cay-chinh",
+      "nhan": "on-lan2",
+      "git_rev": "5d33f5f",
+      "git_dirty_code": false,
+      "loadavg_1m": 3.27,
+      "do_luc": "2026-11-30T21:12:18",
+      "lenh": null,
+      "csv": "/tmp/be2_on-lan2.csv",
+      "mask_dir": "/tmp/masks_on-lan2",
+      "ly_do": {
+        "diem_thap": 10,
+        "cho_xac_nhan": 38,
+        "mask_thap": 36,
+        "hinh_hoc": 1,
+        "nhan": 2
+      },
+      "frame_tracking_co_mask_trong_cua_so_vang": 0,
+      "frame_do": [],
+      "reacquired_frame": [
+        338,
+        344
+      ],
+      "mIoU": 0.7793,
+      "mIoU_frame_da_cham": [
+        0,
+        100,
+        344,
+        352,
+        380,
+        400,
+        440
+      ],
+      "mIoU_chi_tiet": [
+        {
+          "frame_idx": 0,
+          "iou": 0.8593,
+          "dien_tich_gt": 28057,
+          "dien_tich_pred": 24306,
+          "mask_ngoai_gt": 0.0043,
+          "tran_recall": 0.8626,
+          "phu_thieu": 0.1374
+        },
+        {
+          "frame_idx": 100,
+          "iou": 0.9182,
+          "dien_tich_gt": 45662,
+          "dien_tich_pred": 45443,
+          "mask_ngoai_gt": 0.0403,
+          "tran_recall": 0.9551,
+          "phu_thieu": 0.0449
+        },
+        {
+          "frame_idx": 258,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 270,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 300,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 344,
+          "iou": 0.4814,
+          "dien_tich_gt": 82439,
+          "dien_tich_pred": 44469,
+          "mask_ngoai_gt": 0.0727,
+          "tran_recall": 0.5002,
+          "phu_thieu": 0.4998
+        },
+        {
+          "frame_idx": 348,
+          "iou": null,
+          "ly_do": "thiếu mask của model"
+        },
+        {
+          "frame_idx": 352,
+          "iou": 0.7844,
+          "dien_tich_gt": 61817,
+          "dien_tich_pred": 74315,
+          "mask_ngoai_gt": 0.1947,
+          "tran_recall": 0.9681,
+          "phu_thieu": 0.0319
+        },
+        {
+          "frame_idx": 380,
+          "iou": 0.8687,
+          "dien_tich_gt": 50628,
+          "dien_tich_pred": 47886,
+          "mask_ngoai_gt": 0.0436,
+          "tran_recall": 0.9046,
+          "phu_thieu": 0.0954
+        },
+        {
+          "frame_idx": 400,
+          "iou": 0.8808,
+          "dien_tich_gt": 32625,
+          "dien_tich_pred": 31505,
+          "mask_ngoai_gt": 0.0467,
+          "tran_recall": 0.9206,
+          "phu_thieu": 0.0794
+        },
+        {
+          "frame_idx": 440,
+          "iou": 0.6619,
+          "dien_tich_gt": 34969,
+          "dien_tich_pred": 50915,
+          "mask_ngoai_gt": 0.3282,
+          "tran_recall": 0.9782,
+          "phu_thieu": 0.0218
+        }
+      ],
+      "miou_artifact_git_rev": "5d33f5fcd7568abdd2b6aa50add951222754b2da"
+    },
+    {
+      "clip": "data/clip_be2.mp4",
+      "duong": "worktree-24bc557",
+      "nhan": "off-lan1",
+      "git_rev": "24bc557",
+      "git_dirty_code": false,
+      "loadavg_1m": 3.11,
+      "do_luc": "2026-11-30T21:14:38",
+      "lenh": null,
+      "csv": "/tmp/be2_off-lan1.csv",
+      "mask_dir": "/tmp/masks_off-lan1",
+      "ly_do": {
+        "diem_thap": 10,
+        "cho_xac_nhan": 27,
+        "nhan": 26,
+        "xac_minh_truot": 24
+      },
+      "frame_tracking_co_mask_trong_cua_so_vang": 24,
+      "frame_do": [
+        265,
+        268,
+        271,
+        274,
+        277,
+        280,
+        283,
+        286,
+        289,
+        292,
+        295,
+        298,
+        301,
+        304,
+        307,
+        310,
+        313,
+        316,
+        319,
+        322,
+        325,
+        328,
+        331,
+        334
+      ],
+      "reacquired_frame": [
+        265,
+        268,
+        271,
+        274,
+        277,
+        280,
+        283,
+        286,
+        289,
+        292,
+        295,
+        298,
+        301,
+        304,
+        307,
+        310,
+        313,
+        316,
+        319,
+        322,
+        325,
+        328,
+        331,
+        334,
+        338,
+        344
+      ],
+      "mIoU": 0.7793,
+      "mIoU_frame_da_cham": [
+        0,
+        100,
+        344,
+        352,
+        380,
+        400,
+        440
+      ],
+      "mIoU_chi_tiet": [
+        {
+          "frame_idx": 0,
+          "iou": 0.8593,
+          "dien_tich_gt": 28057,
+          "dien_tich_pred": 24306,
+          "mask_ngoai_gt": 0.0043,
+          "tran_recall": 0.8626,
+          "phu_thieu": 0.1374
+        },
+        {
+          "frame_idx": 100,
+          "iou": 0.9182,
+          "dien_tich_gt": 45662,
+          "dien_tich_pred": 45443,
+          "mask_ngoai_gt": 0.0403,
+          "tran_recall": 0.9551,
+          "phu_thieu": 0.0449
+        },
+        {
+          "frame_idx": 258,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 270,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 300,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 344,
+          "iou": 0.4814,
+          "dien_tich_gt": 82439,
+          "dien_tich_pred": 44469,
+          "mask_ngoai_gt": 0.0727,
+          "tran_recall": 0.5002,
+          "phu_thieu": 0.4998
+        },
+        {
+          "frame_idx": 348,
+          "iou": null,
+          "ly_do": "thiếu mask của model"
+        },
+        {
+          "frame_idx": 352,
+          "iou": 0.7844,
+          "dien_tich_gt": 61817,
+          "dien_tich_pred": 74315,
+          "mask_ngoai_gt": 0.1947,
+          "tran_recall": 0.9681,
+          "phu_thieu": 0.0319
+        },
+        {
+          "frame_idx": 380,
+          "iou": 0.8687,
+          "dien_tich_gt": 50628,
+          "dien_tich_pred": 47886,
+          "mask_ngoai_gt": 0.0436,
+          "tran_recall": 0.9046,
+          "phu_thieu": 0.0954
+        },
+        {
+          "frame_idx": 400,
+          "iou": 0.8808,
+          "dien_tich_gt": 32625,
+          "dien_tich_pred": 31505,
+          "mask_ngoai_gt": 0.0467,
+          "tran_recall": 0.9206,
+          "phu_thieu": 0.0794
+        },
+        {
+          "frame_idx": 440,
+          "iou": 0.6619,
+          "dien_tich_gt": 34969,
+          "dien_tich_pred": 50915,
+          "mask_ngoai_gt": 0.3282,
+          "tran_recall": 0.9782,
+          "phu_thieu": 0.0218
+        }
+      ],
+      "miou_artifact_git_rev": "5d33f5fcd7568abdd2b6aa50add951222754b2da"
+    },
+    {
+      "clip": "data/clip_be2.mp4",
+      "duong": "worktree-24bc557",
+      "nhan": "off-lan2",
+      "git_rev": "24bc557",
+      "git_dirty_code": false,
+      "loadavg_1m": 4.27,
+      "do_luc": "2026-11-30T21:16:03",
+      "lenh": null,
+      "csv": "/tmp/be2_off-lan2.csv",
+      "mask_dir": "/tmp/masks_off-lan2",
+      "ly_do": {
+        "diem_thap": 10,
+        "cho_xac_nhan": 27,
+        "nhan": 26,
+        "xac_minh_truot": 24
+      },
+      "frame_tracking_co_mask_trong_cua_so_vang": 24,
+      "frame_do": [
+        265,
+        268,
+        271,
+        274,
+        277,
+        280,
+        283,
+        286,
+        289,
+        292,
+        295,
+        298,
+        301,
+        304,
+        307,
+        310,
+        313,
+        316,
+        319,
+        322,
+        325,
+        328,
+        331,
+        334
+      ],
+      "reacquired_frame": [
+        265,
+        268,
+        271,
+        274,
+        277,
+        280,
+        283,
+        286,
+        289,
+        292,
+        295,
+        298,
+        301,
+        304,
+        307,
+        310,
+        313,
+        316,
+        319,
+        322,
+        325,
+        328,
+        331,
+        334,
+        338,
+        344
+      ],
+      "mIoU": 0.7793,
+      "mIoU_frame_da_cham": [
+        0,
+        100,
+        344,
+        352,
+        380,
+        400,
+        440
+      ],
+      "mIoU_chi_tiet": [
+        {
+          "frame_idx": 0,
+          "iou": 0.8593,
+          "dien_tich_gt": 28057,
+          "dien_tich_pred": 24306,
+          "mask_ngoai_gt": 0.0043,
+          "tran_recall": 0.8626,
+          "phu_thieu": 0.1374
+        },
+        {
+          "frame_idx": 100,
+          "iou": 0.9182,
+          "dien_tich_gt": 45662,
+          "dien_tich_pred": 45443,
+          "mask_ngoai_gt": 0.0403,
+          "tran_recall": 0.9551,
+          "phu_thieu": 0.0449
+        },
+        {
+          "frame_idx": 258,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 270,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 300,
+          "iou": null,
+          "ly_do": "GT rỗng (không chấm)",
+          "dien_tich_pred": 0
+        },
+        {
+          "frame_idx": 344,
+          "iou": 0.4814,
+          "dien_tich_gt": 82439,
+          "dien_tich_pred": 44469,
+          "mask_ngoai_gt": 0.0727,
+          "tran_recall": 0.5002,
+          "phu_thieu": 0.4998
+        },
+        {
+          "frame_idx": 348,
+          "iou": null,
+          "ly_do": "thiếu mask của model"
+        },
+        {
+          "frame_idx": 352,
+          "iou": 0.7844,
+          "dien_tich_gt": 61817,
+          "dien_tich_pred": 74315,
+          "mask_ngoai_gt": 0.1947,
+          "tran_recall": 0.9681,
+          "phu_thieu": 0.0319
+        },
+        {
+          "frame_idx": 380,
+          "iou": 0.8687,
+          "dien_tich_gt": 50628,
+          "dien_tich_pred": 47886,
+          "mask_ngoai_gt": 0.0436,
+          "tran_recall": 0.9046,
+          "phu_thieu": 0.0954
+        },
+        {
+          "frame_idx": 400,
+          "iou": 0.8808,
+          "dien_tich_gt": 32625,
+          "dien_tich_pred": 31505,
+          "mask_ngoai_gt": 0.0467,
+          "tran_recall": 0.9206,
+          "phu_thieu": 0.0794
+        },
+        {
+          "frame_idx": 440,
+          "iou": 0.6619,
+          "dien_tich_gt": 34969,
+          "dien_tich_pred": 50915,
+          "mask_ngoai_gt": 0.3282,
+          "tran_recall": 0.9782,
+          "phu_thieu": 0.0218
+        }
+      ],
+      "miou_artifact_git_rev": "5d33f5fcd7568abdd2b6aa50add951222754b2da"
+    },
+    {
+      "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+      "duong": "cay-chinh",
+      "nhan": "on-lan1",
+      "git_rev": "5d33f5f",
+      "git_dirty_code": false,
+      "loadavg_1m": 2.8,
+      "do_luc": "2026-11-30T20:59:09",
+      "lenh": null,
+      "csv": "/tmp/chai_on-lan1.csv",
+      "ly_do": {
+        "diem_thap": 179,
+        "cho_xac_nhan": 1,
+        "nhan": 1
+      },
+      "reacquired_frame": [
+        294
+      ],
+      "tren_chai": 206,
+      "tren_chai_khi_co_mask": 206,
+      "co_mask": 217,
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 196,
+      "phu_mat_max": 0.2089482992887497,
+      "canh_bao_cham": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang). Day la PROXY, khong phai mIoU mask vs GT",
+      "cham_git_rev": "5d33f5f"
+    },
+    {
+      "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+      "duong": "cay-chinh",
+      "nhan": "on-lan2",
+      "git_rev": "5d33f5f",
+      "git_dirty_code": false,
+      "loadavg_1m": 2.98,
+      "do_luc": "2026-11-30T21:01:02",
+      "lenh": null,
+      "csv": "/tmp/chai_on-lan2.csv",
+      "ly_do": {
+        "diem_thap": 179,
+        "cho_xac_nhan": 1,
+        "nhan": 1
+      },
+      "reacquired_frame": [
+        294
+      ],
+      "tren_chai": 206,
+      "tren_chai_khi_co_mask": 206,
+      "co_mask": 217,
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 196,
+      "phu_mat_max": 0.2089482992887497,
+      "canh_bao_cham": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang). Day la PROXY, khong phai mIoU mask vs GT",
+      "cham_git_rev": "5d33f5f"
+    },
+    {
+      "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+      "duong": "worktree-24bc557",
+      "nhan": "off-lan1",
+      "git_rev": "24bc557",
+      "git_dirty_code": false,
+      "loadavg_1m": 2.03,
+      "do_luc": "2026-11-30T21:03:50",
+      "lenh": null,
+      "csv": "/tmp/chai_off-lan1.csv",
+      "ly_do": {
+        "diem_thap": 179,
+        "cho_xac_nhan": 1,
+        "nhan": 1
+      },
+      "reacquired_frame": [
+        294
+      ],
+      "tren_chai": 206,
+      "tren_chai_khi_co_mask": 206,
+      "co_mask": 217,
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 196,
+      "phu_mat_max": 0.2089482992887497,
+      "canh_bao_cham": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang). Day la PROXY, khong phai mIoU mask vs GT",
+      "cham_git_rev": "5d33f5f"
+    },
+    {
+      "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+      "duong": "worktree-24bc557",
+      "nhan": "off-lan2",
+      "git_rev": "24bc557",
+      "git_dirty_code": false,
+      "loadavg_1m": 2.59,
+      "do_luc": "2026-11-30T21:05:19",
+      "lenh": null,
+      "csv": "/tmp/chai_off-lan2.csv",
+      "ly_do": {
+        "diem_thap": 179,
+        "cho_xac_nhan": 1,
+        "nhan": 1
+      },
+      "reacquired_frame": [
+        294
+      ],
+      "tren_chai": 206,
+      "tren_chai_khi_co_mask": 206,
+      "co_mask": 217,
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 196,
+      "phu_mat_max": 0.2089482992887497,
+      "canh_bao_cham": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang). Day la PROXY, khong phai mIoU mask vs GT",
+      "cham_git_rev": "5d33f5f"
+    }
+  ]
+}
