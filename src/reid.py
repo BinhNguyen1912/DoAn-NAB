@@ -81,6 +81,12 @@ DEFAULT_RECOVER_COOLDOWN = 3       # số frame tối thiểu giữa 2 lần t�
 DEFAULT_LOST_SCORE_THRESHOLD = 0.0   # score ≤ 0 → coi như KHÔNG thấy vật (mask hay bị "tưởng tượng")
 DEFAULT_REACQUIRE_CONFIRM = 2         # số frame liên tiếp phải khớp cùng một chỗ mới nhận lại
 DEFAULT_VERIFY_FRAMES = 2             # số frame kiểm chứng sau khi bám lại (chống bám nhầm nền)
+# Cổng NHẬN chấm thêm descriptor của **MASK** ngay frame `engine.start()` (02-12-2026). Lý do đo được
+# trên `data/clip_be2.mp4`: 24 lần liền `nhan → xac_minh_truot` cách nhau **đúng 1 bước**, vì cổng
+# nhận chấm **ô chữ nhật đặc** (0,752–0,784 > ngưỡng 0,75) còn cổng xác minh chấm **mask SAM**
+# (0,630–0,737 < ngưỡng) trên CÙNG bộ nhớ; ca ĐÚNG cho 0,908–0,939 ⇒ biên tách của mask (0,17) rộng
+# gấp ~4 lần biên của `box_cos` (0,044). Tắt (`False`) = hành vi trước 02-12 (tái lập số cũ).
+DEFAULT_ACCEPT_MASK_CHECK = True
 
 # Cảnh báo khi KHÔNG lưu được mẫu đặc trưng nào cho vật. Trước 05-11 hệ thống im lặng nên người
 # dùng tưởng "re-ID dở" trong khi thật ra chưa hề có mẫu nào để so. Ca thật `demoip_1105-131222`:
@@ -299,6 +305,10 @@ LY_DO_XAC_MINH_TRUOT = "xac_minh_truot"  # `_verify_ok` loại chính lần nh�
 #   khi `object_signature(...) is None` ⇒ dòng CSV có `ly_do = xac_minh_truot` + `verify_cos` TRỐNG.
 #   TRỐNG ở đây là "chưa đo", KHÔNG phải "cos ≈ 0" (AGENTS §6: `0/None ≠ đã đo`).
 LY_DO_BO_SINH_RONG = "bo_sinh_rong"      # bộ sinh trả 0 ô (không template + không có cỡ vật)
+# 02-12-2026: ô ứng viên QUA cổng cosine (chấm trên ô chữ nhật) nhưng mask do `engine.start()` trả về
+# không giống vật ⇒ loại NGAY ở frame nhận, không vẽ mask của vùng sai. Đây là giá trị giải thích 24
+# lần `nhan → xac_minh_truot` của `clip_be2` (xem `DEFAULT_ACCEPT_MASK_CHECK`).
+LY_DO_MASK_THAP = "mask_thap"
 LY_DO_BAN_KINH = "ban_kinh"              # có ô, nhưng `_filter_by_radius` bỏ HẾT (vùng tìm còn hẹp)
 LY_DO_NCC = "ncc"
 LY_DO_TRUNG_MAT = "trung_mat"
@@ -466,6 +476,7 @@ class ReIdSession:
                  lost_score_threshold=DEFAULT_LOST_SCORE_THRESHOLD,
                  reacquire_confirm=DEFAULT_REACQUIRE_CONFIRM,
                  verify_frames=DEFAULT_VERIFY_FRAMES,
+                 accept_mask_check=DEFAULT_ACCEPT_MASK_CHECK,
                  search_grow_frames=DEFAULT_SEARCH_GROW_FRAMES,
                  search_grow_step=DEFAULT_SEARCH_GROW_STEP,
                  jump_ratio=DEFAULT_JUMP_RATIO,
@@ -495,6 +506,7 @@ class ReIdSession:
         self.lost_score_threshold = float(lost_score_threshold)
         self.reacquire_confirm = max(1, int(reacquire_confirm))
         self.verify_frames = max(0, int(verify_frames))
+        self.accept_mask_check = bool(accept_mask_check)
         self.search_grow_frames = max(1, int(search_grow_frames))
         self.search_grow_step = float(search_grow_step)
         self.jump_ratio = float(jump_ratio)
@@ -1009,6 +1021,20 @@ class ReIdSession:
             result = self.engine.start(frame, bbox)
         # engine.start reset bộ đếm frame của nó → giữ frame_idx liên tục cho CSV/biểu đồ
         self._stamp_frame_idx(result)
+        if self.accept_mask_check:
+            # Cổng NHẬN trước đây chỉ chấm descriptor của **ô chữ nhật đặc** (`_match_object`), còn
+            # cổng XÁC MINH chấm descriptor của **mask SAM** — hai đại lượng khác thang dùng chung
+            # một ngưỡng. Đo 02-12 trên `clip_be2` (vật vắng 253–337): 24 lần liền
+            # `nhan → xac_minh_truot` cách nhau ĐÚNG 1 bước, vì `box_cos` của vùng nền là
+            # 0,752–0,784 (> 0,75) trong khi cos của MASK trên chính vùng đó là 0,630–0,737
+            # (< 0,75); ca ĐÚNG cho 0,908–0,939. Chấm mask NGAY frame `start()` ⇒ frame vẽ mask
+            # trên vùng sai không còn tồn tại (đo được: 24 → 0 frame), mà không phải chỉnh ngưỡng
+            # nào (biên tách của mask 0,17 ≫ biên 0,044 của `box_cos`).
+            # `None` = chưa chấm được (mask rỗng) ⇒ KHÔNG dùng để loại (AGENTS §6: `0/None ≠ đã đo`).
+            cos_mask = self._mask_cos(frame, result)
+            if cos_mask is not None and cos_mask < self.obj_threshold:
+                self._last_verify_cos = cos_mask
+                return self._abandon_reacquire(LY_DO_MASK_THAP)
         self._state = STATE_TRACKING
         self._lost_streak = 0
         # Nhận lại THÀNH CÔNG ⇒ hết nghi (nếu giữ cờ, bước tracking kế tiếp sẽ bỏ track ngay và
@@ -1077,6 +1103,26 @@ class ReIdSession:
                 keep.append((box, ncc))
         return keep
 
+    def _mask_cos(self, frame, result) -> Optional[float]:
+        """`cos` giữa MASK của `result` và **bộ nhớ cuộn** `_obj_refs`; `None` = KHÔNG chấm được.
+
+        Dùng cho HAI chỗ với cùng một định nghĩa: cổng NHẬN (`_reacquire`, ngay frame `start()`) và
+        cổng XÁC MINH (`_verify_ok`, các frame sau). Trước 02-12 chỉ cổng xác minh chấm mask, còn
+        cổng nhận chấm **ô chữ nhật đặc** (`_match_object`) ⇒ hai đại lượng khác thang mà dùng chung
+        một ngưỡng, sinh đúng chuỗi `nhan → xac_minh_truot` lặp 24 lần trên `clip_be2`.
+
+        `None` KHÔNG phải 0 (AGENTS §6): mask rỗng hoặc không ra vector đặc trưng = **chưa đo được**.
+        """
+        if not self.object_on or not self._obj_refs:
+            return None
+        mask = getattr(result, "mask", None)
+        if mask is None or not mask.any():
+            return None
+        sig = object_signature(frame, mask)
+        if sig is None:
+            return None
+        return float(best_match(self._obj_refs, sig))
+
     def _verify_ok(self, frame, result) -> bool:
         """Kiểm chứng sau khi bám lại: mask mới phải còn giống vật (cue vật thể).
 
@@ -1086,15 +1132,14 @@ class ReIdSession:
             return True
         if result.mask is None or not result.mask.any():
             return False
-        sig = object_signature(frame, result.mask)
-        if sig is None:
+        cos = self._mask_cos(frame, result)
+        if cos is None:
             return False
-        cos = best_match(self._obj_refs, sig)
         # GHI LẠI để CSV/HUD có số thật của cổng xác minh (xem `Step.verify_cos`).
-        self._last_verify_cos = float(cos)
+        self._last_verify_cos = cos
         return cos >= self.obj_threshold
 
-    def _abandon_reacquire(self) -> Step:
+    def _abandon_reacquire(self, ly_do: str = LY_DO_XAC_MINH_TRUOT) -> Step:
         """Bỏ lần nhận lại sai: reset engine + về LOST để tìm tiếp (không kẹt trên vùng nhầm)."""
         try:
             self.engine.reset()
@@ -1110,7 +1155,7 @@ class ReIdSession:
         cos = self._last_verify_cos
         self._last_verify_cos = None
         return Step(result=self._lost_result(), state=self._state, reid_score=-1.0,
-                    verify_cos=cos, ly_do=LY_DO_XAC_MINH_TRUOT)
+                    verify_cos=cos, ly_do=ly_do)
 
     def _match_object(self, frame):
         """Tìm lại vật: lọc rẻ bằng NCC (top-K) rồi chấm `object_signature` cho từng ô.

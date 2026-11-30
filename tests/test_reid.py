@@ -14,6 +14,8 @@ from src.reid import (
     quyet_dinh_nhan_lai,
     STATE_REACQUIRING,
     STATE_TRACKING,
+    LY_DO_MASK_THAP,
+    LY_DO_NHAN,
     FaceHit,
     LostResult,
     ReIdSession,
@@ -76,10 +78,14 @@ class FakeEngineMasks:
 
     Không đụng `FakeEngine` cũ để không làm đổi hành vi các test khuôn mặt.
     `scores`: hàng đợi điểm object_score (mặc định 1.0) — cần để test ca SAM 2 "tưởng tượng" mask.
+    `start_masks`: hàng đợi mask cho `start()` — cần để mô phỏng đúng ca thật "ô ứng viên giống vật
+    nhưng `start()` phân đoạn ra MỘT VÙNG KHÁC trong ô đó" (khác hẳn `_box_mask` = ô đặc).
     """
 
-    def __init__(self, masks, shape=(96, 96), scores=None, start_score=1.0, bboxes=None):
+    def __init__(self, masks, shape=(96, 96), scores=None, start_score=1.0, bboxes=None,
+                 start_masks=None):
         self._masks = list(masks)
+        self._start_masks = list(start_masks) if start_masks is not None else None
         self._scores = list(scores) if scores is not None else None
         self._bboxes = list(bboxes) if bboxes is not None else None
         self._start_score = float(start_score)
@@ -100,7 +106,8 @@ class FakeEngineMasks:
 
     def start(self, frame, bbox):
         self.start_calls.append(tuple(bbox))
-        return self._result(self._box_mask(bbox), bbox, self._start_score)
+        mask = self._start_masks.pop(0) if self._start_masks else self._box_mask(bbox)
+        return self._result(mask, bbox, self._start_score)
 
     def process(self, frame):
         self.process_calls += 1
@@ -1880,3 +1887,99 @@ class TestPhase4QuyetDinhNhanLai:
         monkeypatch.setattr("src.reid.quyet_dinh_nhan_lai", cu)
         step = s.step(frame)
         assert not step.reacquired, "cách cũ lại nhận được ⇒ bug không tái hiện, test vô nghĩa"
+
+
+class TestCongNhanChamCaMask:
+    """Cổng NHẬN phải chấm descriptor của MASK, không chỉ của Ô CHỮ NHẬT (đo 02-12-2026).
+
+    Chuỗi `nhan → xac_minh_truot` lặp **24 lần, cách nhau đúng 1 bước** trên `data/clip_be2.mp4`
+    (cửa sổ vật vắng 253–337): `box_cos` của vùng nền là **0,752–0,784** (qua ngưỡng 0,75) nhưng
+    cos của **MASK** trên chính vùng đó chỉ **0,630–0,737** (trượt ngưỡng), còn ca ĐÚNG cho
+    **0,908–0,939**. Tức hai cổng chấm hai LOẠI mặt nạ khác nhau (ô đặc vs mask SAM) với CÙNG một
+    ngưỡng ⇒ cùng một ứng viên "đúng thang" ở cổng nhận và "sai thang" ở cổng xác minh.
+
+    Chấm mask NGAY frame `start()` ⇒ không frame nào vẽ mask trên vùng sai; biên tách của mask
+    (0,17) rộng gấp ~4 lần biên của `box_cos` (0,044) nên đây là chỗ đặt cổng, không phải chỉnh số.
+    """
+
+    SHAPE = (96, 96)
+    VAT = (20, 20, 60, 60)          # vật cam có sọc (đủ cấu trúc để covariance bắt)
+    NEN = (70, 70, 94, 94)          # mảng nền trơn ở góc dưới-phải — KHÔNG phải vật
+
+    def _phien_toi_lost(self, start_masks, **kw):
+        """Phiên cue VẬT THỂ đã có mẫu và đang ở LOST, sẵn sàng cho 1 bước tìm lại.
+
+        `start_masks[0]` là mask của lần `start()` ĐẦU (phải là vật, để có mẫu); các phần tử sau là
+        mask của các lần `start()` khi NHẬN LẠI — đúng thứ tự engine giả nhả ra.
+        """
+        assert start_masks, "cần ít nhất 1 mask cho lần nhận lại"
+        empty = np.zeros(self.SHAPE, bool)
+        hang_doi = [_obj_mask(self.VAT, shape=self.SHAPE)] + list(start_masks)
+        engine = FakeEngineMasks([empty], shape=self.SHAPE, start_masks=hang_doi)
+        session = ReIdSession(engine=engine, embedder=None, cue="object",
+                              lost_after_frames=1, obj_threshold=0.5,
+                              reacquire_confirm=1, verify_frames=2, **kw)
+        session.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        assert session.object_ref_count > 0
+        s = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert s.state == STATE_LOST
+        return session, engine
+
+    def _oracle(self, session, bbox=None):
+        """Bỏ qua bộ sinh ứng viên: trả thẳng 1 ứng viên QUA cổng cosine (0,78 > 0,5)."""
+        box = tuple(bbox or self.NEN)
+        session._match_object = lambda frame: (0.78, box, 0.45)
+
+    def test_mask_khong_giong_thi_khong_duoc_nhan(self):
+        """Ứng viên qua cổng cosine nhưng mask `start()` là VÙNG KHÁC ⇒ loại, không vẽ mask sai."""
+        start_mask = _obj_mask(self.NEN, shape=self.SHAPE)
+        session, engine = self._phien_toi_lost([start_mask])
+        self._oracle(session)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.reacquired is False
+        assert step.state == STATE_LOST
+        assert step.ly_do == LY_DO_MASK_THAP
+        assert step.verify_cos is not None and step.verify_cos < 0.5
+        assert step.result.mask is None or not step.result.mask.any(), \
+            "mask của vùng sai KHÔNG được trả về (đây chính là frame vẽ mask sai)"
+        assert engine.start_calls[-1] == self.NEN       # đã `start()` rồi mới loại
+        assert engine.reset_calls >= 1                  # bỏ track vùng sai
+
+    def test_mask_giong_thi_van_nhan(self):
+        """Đối chứng: mask `start()` ĐÚNG là vật ⇒ vẫn nhận lại (cổng không chặn oan)."""
+        start_mask = _obj_mask(self.VAT, shape=self.SHAPE)
+        session, _ = self._phien_toi_lost([start_mask])
+        self._oracle(session, bbox=self.VAT)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.reacquired is True
+        assert step.state == STATE_TRACKING
+        assert step.ly_do == LY_DO_NHAN
+
+    def test_mask_rong_la_chua_do_duoc_khong_phai_cos_0(self):
+        """`None` ≠ 0 (AGENTS §6): mask rỗng = CHƯA chấm được ⇒ không được dùng để loại."""
+        session, _ = self._phien_toi_lost([np.zeros(self.SHAPE, bool)])
+        self._oracle(session)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.reacquired is True
+        assert step.verify_cos is None
+
+    def test_tat_co_thi_tra_ve_hanh_vi_cu(self):
+        """ĐỐI CHỨNG (diễn tập ĐỎ): `accept_mask_check=False` ⇒ quay lại hành vi trước 02-12."""
+        start_mask = _obj_mask(self.NEN, shape=self.SHAPE)
+        session, _ = self._phien_toi_lost([start_mask], accept_mask_check=False)
+        self._oracle(session)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.reacquired is True          # HÀNH VI CŨ: ô qua cổng cosine là nhận luôn
+
+    def test_cue_mat_khong_bi_anh_huong(self):
+        """Cue MẶT không có descriptor vật ⇒ cổng mới phải im lặng (hành vi cũ giữ nguyên)."""
+        ref_emb = _vec(1)
+        embedder = FakeEmbedder([_hit((10, 10, 60, 60), ref_emb)])
+        engine = FakeEngine(masks=[True])
+        session = ReIdSession(engine=engine, embedder=embedder, threshold=0.5,
+                              lost_after_frames=1, reacquire_confirm=1, verify_frames=0)
+        session.start(np.zeros((8, 8, 3), np.uint8), (0, 0, 100, 100))
+        session.step(np.zeros((8, 8, 3), np.uint8))
+        embedder.hits = [_hit((300, 300, 360, 360), ref_emb)]
+        step = session.step(np.zeros((8, 8, 3), np.uint8))
+        assert step.reacquired is True and step.state == STATE_TRACKING
