@@ -515,6 +515,55 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   bộ frame + mask của **cả hai** cấu hình đã dump sẵn, lệnh cụ thể ở log
   `docs/task/29-11-2026-do-o-bam-phu-mat.md`.
 
+- **Hai agent dùng CHUNG một working tree thì gate test đỏ GIẢ — muốn kết luận phải chạy trong
+  `git worktree` riêng.** Đo 30-11: làn nhanh trong cây chính báo **9 test đỏ** (`test_smooth_display`,
+  `test_live_pipeline`) với traceback `inspect.getsource(...)` trả về source của **hàm khác**
+  (`assert "_bao_nghi(watch.nghi)" in src` nhận được thân `stop`) — vì phiên khác đang sửa chính các
+  file đó trong lúc pytest chạy (linecache đọc lại file đã đổi). Cùng code, chạy
+  `git worktree add --detach /tmp/wt <HEAD>` + copy 9 file của mình vào ⇒ **RC=0, 100 %**. Quy tắc:
+  khi `git log` nhảy rev giữa phiên hoặc `git status` có file mình không sửa, **đừng** kết luận từ
+  làn chạy trong cây chính — dựng worktree rồi chạy lại; và **`git add` theo TÊN file**, không `-A`.
+
+- **Re-ID dài hạn: cắt `boxes[:top_k]` chỉ phủ HÀNG TRÊN của khung — đo được, và đã sửa 30-11.**
+  `candidate_boxes()` sinh ô **tỉ lệ trước, hàng sau**; đo trên frame 640×480, `stride_frac 0,5`,
+  `top_k = 20`: vật **100×100** cho 348 ô nhưng `boxes[:20]` là **20/20 ô** cỡ 75×75 với `y2 ≤ 113`
+  ⇒ phủ **3/9** ô lưới 3×3; vật **150×300** cho 78 ô và `boxes[:20]` **6/9** ô, **không** ô nào của
+  tỉ lệ 1,0/1,5. Nay `appearance.spread_select()` bốc **3 lượt** (phủ Ô LƯỚI → phủ CỠ Ô → luân phiên
+  theo VÙNG) và khử trùng theo ô; `k = obj_top_k = 20` ra **9/9 ô + đủ 3 cỡ** (13/4/3). Hệ quả khi
+  đọc số: `cand_sinh_n`/`cand_n`/`cand_ncc_loai` **không so được** với artifact trước 30-11 vì tập ô
+  được chấm đã khác. `git_rev ee1fd0a` là mốc "trước", `5c2cccf` (worktree, chưa push) là "sau".
+
+- **`ncc = -1` có BA nghĩa — cấm dùng cột `ncc` để suy "đường nào đang chạy".** `Step.ncc` là
+  `best_ncc`, = −1 khi **không ứng viên nào qua cổng** (xảy ra ở CẢ nhánh prefilter và nhánh lưới);
+  `-1` còn là sentinel "bộ sinh lưới không có điểm NCC" (`candidate_boxes()` gán cho mọi ô). Muốn biết
+  nhánh nào đang chạy phải đọc **`cand_n` + `cand_ncc_loai`**: 274 dòng LOST của
+  `data/tmp_testbinh/lt_base_metrics.csv` có `cand_n = 20` ở **260** dòng và `cand_ncc_loai = 0` ở
+  **toàn bộ** ⇒ nhánh **prefilter**; nếu là nhánh lưới thì phải ra `cand_n = 0` + `cand_ncc_loai = 20`.
+  Vì sentinel này, `accept_candidate` **bỏ qua** cổng NCC khi `ncc < 0` (bản cũ áp `-1.0 >= ncc_min`
+  ⇒ cả nhánh dự phòng là code chết, đo 30-11 bằng test: `cand_sinh_n = 20` mà `cand_n = 0`), và
+  `scripts/calibrate_reid.py` **bỏ** dòng `reacquired=1, ncc < 0` (nếu không, trục NCC của phép quét
+  ngưỡng bị vô hiệu hoá đúng ở lớp sự kiện đó).
+
+- **"Cos với bộ nhớ cuốn" KHÔNG phải "khớp danh tính" — muốn nói danh tính phải chấm với `NeoDanhTinh`.**
+  `_obj_refs` là cửa sổ **8 frame** bị thay liên tục ⇒ cos cao chỉ nghĩa "giống frame gần nhất"; còn
+  `NeoDanhTinh.thu()` **ngừng nạp khi đủ `max_anchors`** (khoá bằng `test_neo_khong_bi_ghi_de`) nên
+  neo là 3–5 mẫu ĐẦU của phiên và không trôi theo vật. 30-11 đổi `ReIdSession._tin_cay_duoc` sang
+  chấm `cos_voi_neo ≥ obj_threshold` (fallback bộ nhớ cuốn chỉ khi neo chưa đủ `MIN_ANCHORS`).
+  **Giới hạn phải nói kèm:** neo bất biến ⇒ đổi sáng/đổi góc lớn làm cos tụt dưới ngưỡng và mốc
+  tin cậy **đứng yên**; `trusted_center`/`vi_tri_tin_cay` hiện **chưa có người tiêu thụ** trong `src/`.
+  Cái bẫy đã đo: `object_signature` chuẩn hoá theo ô nên **tịnh tiến cứng** của cùng vật gần như
+  không đổi cos ⇒ test tổng hợp dịch chuyển ô KHÔNG tái lập được "trôi dần"; muốn tái lập phải có nền
+  texture (review đo 5/10/20/40 px → 0,951/0,846/0,667/0,500 trên cảnh nền đổi).
+
+- **Harness `scripts/benchmark_reid_longterm.py` (thuần CSV, không nạp model) — 3 luật đọc số.**
+  (a) `--vang A:B` là **số FRAME**, được dịch sang chỉ số DÒNG bằng `frame_idx` (dòng bị bỏ publish
+  trên đường `--smooth` là chuyện đã đo) và artifact tự khai `cua_so_theo`;
+  (b) `cand_sinh_n_tb`/`cand_n_tb` tính **chỉ trên dòng CÓ số** (`cand_sinh_n_n`/`cand_n_n` đi kèm) —
+  tính cả dòng trống là 0 cho ra `4,57` thay vì `20,00`;
+  (c) `git_rev` trong artifact là của **cây chạy harness**, nên bảng before/after phải đọc
+  `git_rev_csv`/`git_dirty_code_csv` lấy từ `<stem>_run_info.json` cạnh CSV; thiếu `run_info` thì ghi
+  `None`, **không** bịa rev.
+
 ---
 
 ## 7. Các repo/model tham khảo
@@ -1142,12 +1191,15 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   worker thành `raise`), **đã diễn tập ĐỎ**: bỏ snapshot ⇒ **3** test đỏ; bỏ nhánh "không chấm ⇒ `{}`" ⇒ 1 đỏ;
   ghi `mat_n` thẳng ⇒ 1 đỏ.
   Kèm: `run_info` đường CLI nay có `cong_mat_hieu_luc` (`True` có model · `False` cổng **CÂM** · `None` =
-  chưa dò tới YuNet lần nào), `cong_mat_cham_n` = **số bước cổng ĐƯỢC HỎI** (`StampedResult.cham_cong`) và
+  chưa dò tới YuNet lần nào), `cong_mat_cham_n` = **số bước ĐÃ PHÁT mà cổng được HỎI** (`StampedResult.cham_cong`; cận dưới của
+  số lần `CongMat.kiem()`) và
   `cong_mat_tat_do_o_chon` = ô CHỌN **đã từng** phủ mặt ⇒ cổng bị tắt. Đọc đúng ba khoá đó:
   `cong_mat: false/null` ⇒ cổng không bật; `true` + `cham_n = 0` ⇒ phiên thoát **trước khi chọn ô**;
   `true` + `cham_n > 0` + `hieu_luc = null` ⇒ cổng **sống nhưng chưa bước nào dò tới YuNet** (mask rỗng /
-  ô suy biến — đúng ca mà ticket cũ ghi nhầm là "không thể"); `true` + `hieu_luc = true` + `bam_mat_n = 0`
+  ô suy biến — đúng ca mà ticket cũ ghi nhầm là "không thể"; chỉ xảy ra khi `chon()` **chưa chạy**, tức
+  `_can_chon_cong = False` — `chon()` gọi `detect()` nên phiên chọn ô bình thường có `hieu_luc` ngay); `true` + `hieu_luc = true` + `bam_mat_n = 0`
   ⇒ **chưa gặp mặt** *hoặc* **cổng đã bị tắt vì ô chọn phủ mặt** ⇒ phải đọc `cong_mat_tat_do_o_chon` mới
-  tách được. `cham_n` là số bước cổng được HỎI, **không** phải số bước dò được mặt (cấm làm mẫu số recall).
+  tách được. `cham_n` là số bước **ĐÃ PHÁT** mà cổng được hỏi, **không** phải số bước dò được mặt (cấm
+  dùng làm mẫu số recall).
   Đường **headless** cho cả ba khoá `None`, không phải `0`/`False` (review 30-11, P2-C + P3 vòng 4/5).
   Log: `docs/task/30-11-2026-chot-so-cong-mat-theo-dung-buoc.md`.
