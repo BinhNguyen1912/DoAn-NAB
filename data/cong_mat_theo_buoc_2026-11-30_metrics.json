@@ -111,11 +111,11 @@
      ]
     }
    ],
-   "cong_ms_trung_binh": 11.396,
+   "cong_ms_trung_binh": 12.084,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi2_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 2",
-   "do_luc_rieng": "2026-11-30T04:18:29+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:43:41+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -222,11 +222,11 @@
      ]
     }
    ],
-   "cong_ms_trung_binh": 22.313,
+   "cong_ms_trung_binh": 23.934,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:18:45+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:43:58+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -285,11 +285,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 6.433,
+   "cong_ms_trung_binh": 7.334,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-co-reid_moi2_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan10_demoip-co-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 2",
-   "do_luc_rieng": "2026-11-30T04:18:53+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:44:07+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -348,11 +348,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 13.255,
+   "cong_ms_trung_binh": 14.869,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-co-reid_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan10_demoip-co-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:19:04+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:44:18+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -439,11 +439,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 20.876,
+   "cong_ms_trung_binh": 23.698,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan1_khong-reid_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan1_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:19:23+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:44:31+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -502,11 +502,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 13.198,
+   "cong_ms_trung_binh": 15.453,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan2_reid-object_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan2_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:19:33+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:44:43+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -593,11 +593,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 23.812,
+   "cong_ms_trung_binh": 24.212,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan3_khong-reid_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan3_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:19:47+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:44:57+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -684,11 +684,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 29.251,
+   "cong_ms_trung_binh": 23.802,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan4_khong-reid_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan4_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:20:03+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:45:11+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -747,11 +747,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 15.595,
+   "cong_ms_trung_binh": 15.544,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan5_reid-object_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan5_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:20:15+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:45:23+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -810,11 +810,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 15.188,
+   "cong_ms_trung_binh": 14.129,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan6_reid-object_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan6_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:20:26+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:45:33+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -901,11 +901,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 23.392,
+   "cong_ms_trung_binh": 21.917,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan7_khong-reid_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan7_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:20:55+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:46:01+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   },
   {
@@ -964,11 +964,11 @@
      "buoc": []
     }
    ],
-   "cong_ms_trung_binh": 16.95,
+   "cong_ms_trung_binh": 15.475,
    "nguon_tep": "data/cong_mat_moi_2026-11-30_lan8_reid-object_moi1_metrics.json",
    "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan8_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
-   "do_luc_rieng": "2026-11-30T04:21:20+00:00",
-   "git_rev_rieng": "6d185b5",
+   "do_luc_rieng": "2026-11-30T04:46:24+00:00",
+   "git_rev_rieng": "9a01719",
    "git_dirty_code_rieng": false
   }
  ],
@@ -1015,7 +1015,7 @@
   "`clip_trong_git = false` nghĩa là clone sạch KHÔNG tái lập được dù `git_dirty_code = false`.",
   "`chua` (phần MẶT trong ô) KHÁC `buoc_o_phu_mat_50` của `cham_o_tren_chai.py` (∩/diện tích MẶT)."
  ],
- "git_rev": "6d185b5",
+ "git_rev": "9a01719",
  "git_dirty": true,
  "git_dirty_code": false,
  "git_dirty_bo_qua": [
@@ -1023,6 +1023,6 @@
   ".scratch"
  ],
  "lenh": "python scripts/gop_cong_mat_theo_buoc.py --tep data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi2_metrics.json --tep data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_demoip-co-reid_moi2_metrics.json --tep data/cong_mat_moi_2026-11-30_demoip-co-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan1_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan2_reid-object_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan3_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan4_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan5_reid-object_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan6_reid-object_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan7_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan8_reid-object_moi1_metrics.json --doi-chieu-tep data/clip_test_binh_chai_tim_2026-11-29_metrics.json --doi-chieu-cau-hinh demoip-khong-reid --doi-chieu-chi-tiet data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi1_metrics.json --ghi-de --out data/cong_mat_theo_buoc_2026-11-30_metrics.json",
- "do_luc": "2026-11-30T04:21:28+00:00",
- "loadavg_1m": 3.84521484375
+ "do_luc": "2026-11-30T04:46:31+00:00",
+ "loadavg_1m": 3.6767578125
 }

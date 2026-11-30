@@ -87,7 +87,7 @@ triệu chứng vẫn là **32/215 bước ô phủ mặt mà cổng không ẩn
 **14/32** bước; muốn bắt phần lớn 32 bước thì `chua` phải xuống dưới 0,55 — đúng ca ngược mà lần hiệu chuẩn
 28-11 dùng `chua` để loại (ô to hơn vật, chỉ chạm cằm). ⇒ giữ nguyên ngưỡng, **cấm** hạ theo một clip.
 
-**Kết luận 5 — đường `--reid` không có gì để bắt:** 3 lượt `reid-object` (141–329 bước chấm) cho **0** bước
+**Kết luận 5 — đường `--reid` không có gì để bắt:** 4 lượt `reid-object` (141–329 bước chấm) cho **0** bước
 đạt luật và 0 bước ẩn; `demoip-co-reid` cũng 0. Củng cố kết luận 29-11: kịch bản "vật rời khung rồi vào lại"
 phải dùng `--reid`, cổng MẶT không thay được.
 
@@ -191,3 +191,43 @@ cho **cùng** 7 bước ẩn. Nghĩa là hai kết luận chính của phiên kh
   và chưa có phiên nào đếm được số dòng lệch thật ⇒ sửa bây giờ là sửa mù).
 - Đo lại toàn bộ **12 lượt** trên **cây sạch** sau khi commit bản sửa (`git_dirty_code = false` trong
   từng file; `git_rev` đọc **trong** file, không chép ra đây), số **không đổi**.
+
+### Vòng 2 — **3 P1** (đều đã sửa, `c222c25`)
+
+| Mức | Chỗ | Phát hiện | Xử lý |
+|---|---|---|---|
+| **P1** | `scripts/do_hieu_qua_cong_mat.py` | Nhánh `bat` chỉ có **hai** nhánh ⇒ bước `khong_cham` bị gộp vào `*_dan_lai`; tổ hợp `[mat_moi=None + bam_mat=1 + phu=0,9]` cho **`recall_gop = 2,0`**. Tổ hợp này **có thật** vì race `smooth_display` (ticket riêng). | Nhánh thứ ba `cong_bat_khong_cham` (không vào tử/mẫu số nào) + test khoá `recall_gop <= 1`. |
+| **P1** | log/docs | Log mục 4 còn mô tả **code trước khi sửa** (`tuoi = mat_moi is not False`, `mat_moi_csv`). | Viết lại theo trạng thái cuối (3 nhánh, `_buoc_chi_tiet()`, cổng CÂM). |
+| **P1** | 13 artifact | Artifact được AGENTS §6 trích **chưa commit** ⇒ clone sạch không đọc được `118/236`, `7/10`… | `git add` + commit (`3c6f416`), `./run provcheck` = 172 / 0 lệch / 0 CHẾT-MỚI. |
+| P2 | `scripts/do_hieu_qua_cong_mat.py` | Cổng **CÂM cả phiên** (thiếu `models/face/*.onnx`) trước đó ra `recall = 0,0` + "bỏ sót N". | `_ap_cong_cam()` ⇒ `recall`/`chinh_xac`/`*_gop = None` + cảnh báo riêng. |
+| P2 | `src/face_guard.py` | Cổng câm vẫn ghi `mat_phu = 0.0000` (header khai `0.0` = "đã chấm, không có mặt"). | Câm ⇒ xoá **toàn bộ** `_gan_day` (chỉ còn cột trống). |
+| P2 | artifact | 8 lượt `lan1..lan8` ghi vào `/tmp` ⇒ `nguon_tep` không còn. | Ghi vào `data/` (commit được) rồi gộp lại. |
+
+### Vòng 3 — **P0 = 0; 1 P1 mới** (đã sửa, `9a01719`)
+
+Reviewer tự chạy: `ruff` xanh, `pytest -m "not slow"` **exit 0**, `provcheck` 172/0 lệch/0 CHẾT-MỚI, và
+**duyệt cạn 314 928 tổ hợp** bước qua chính `_tong_hop` ⇒ **0 lần** `recall`/`chinh_xac`/`*_gop` ra
+ngoài `[0, 1]` (đóng P1-1 của vòng 2 bằng máy, không bằng niềm tin). Cũng tái lập được một artifact:
+chạy lại `lenh` của `..._demoip-khong-reid_moi1` ⇒ 18/20 khoá `tom_tat` **giống hệt**.
+
+| Mức | Chỗ | Phát hiện | Xử lý |
+|---|---|---|---|
+| **P1** | `scripts/cham_cong_mat.py` | `gioi_han` ghi **cứng** "`moi_buoc = 2` ⇒ nửa số bước là dán lại" cho **mọi** lượt ⇒ **10/12** artifact tự mâu thuẫn với `tom_tat.so_buoc_mat_dan_lai = 0` của chính nó. | Chuỗi **động** theo `a.moi_buoc`; thêm `moi_buoc` ở cấp payload; chạy lại 12 lượt. |
+| P2 | `scripts/cham_cong_mat.py` | Không có khái niệm cổng **câm** ⇒ trên clone sạch in "0 đã chấm / 0 ẩn" như số đo. | Payload có `cong_mat_hieu_luc` + CẢNH BÁO khi `False`. |
+| P3 | `scripts/do_hieu_qua_cong_mat.py` | `--ghi-de` kiểm **sau** khi đã chạy cả lượt SAM 2. | Chuyển lên trước `_do()`. |
+
+### Còn nợ sau 3 vòng (KHÔNG im lặng bỏ qua)
+
+- `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md` — dòng CSV có thể mang số của bước
+  VOS kế tiếp (~1 % dòng, có từ 28/29-11). Sửa đúng phải đụng `StampedResult` + worker + CSV + test.
+- **`InferenceWorker` không có `hieu_luc()`** ⇒ đường CLI `--smooth`/`run_info` **không** ghi
+  `cong_mat_hieu_luc` (chỉ đường web có). Nghĩa là phiên `./run demoip` trên máy thiếu model mặt **trông
+  y hệt "cổng tắt"** ở tầng `run_info`. Sửa rẻ (2 dòng accessor + 2 dòng `run_live`) nhưng **chưa làm**
+  trong phiên này vì phải đo lại một phiên live để chứng minh.
+- `src/face_guard.py::BoDoMat.hieu_luc` trả `True` khi model đã nạp ⇒ ca "nạp được rồi hỏng GIỮA phiên"
+  vẫn ghi `moi = 1, n_mat = 0` (= "frame không có mặt"). Có từ 28-11, chưa có ca đo.
+- Bản ghi review thô nằm ở `.scratch/rev{6,7,8}_out.md` — vùng nháp theo AGENTS §8, **không commit**;
+  phần kết luận đã chép vào log này.
+- Chưa push/PR: nhánh `feat/nghi-tu-ve-do` mới có commit cục bộ; CI GitHub chỉ xanh sau khi push. **Nếu
+  merge bằng squash thì 13 artifact ghi `git_rev` sẽ thành `chet`** (`docs/quy-trinh-git.md`) — phải
+  merge commit.
