@@ -90,7 +90,8 @@ Nhánh **OFF** = `git worktree --detach /tmp/wt-24bc557` @ `24bc557` (symlink `m
   - `tests/test_reid_ly_do.py` — `mask_thap` vào parametrize.
   - `AGENTS.md` §6 — 5 bullet kinh nghiệm mới.
   - `data/cong_nhan_mask_2026-12-02_metrics.json` — artifact 8 dòng.
-- Commit: `30c4ee2` (cổng + test) · `5d33f5f` (3 P1 + 2 P2 của review vòng 14).
+- Commit: `30c4ee2` (cổng + test) · `5d33f5f` (3 P1 + 2 P2 của review vòng 1) · `404dcb3` (log +
+  AGENTS §6 + artifact) · `597c034` (vá 2 test theo review vòng 2 + 3 P2/P3).
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
@@ -100,12 +101,23 @@ Nhánh **OFF** = `git worktree --detach /tmp/wt-24bc557` @ `24bc557` (symlink `m
    sửa bằng `cd <worktree> && <venv>/bin/python tools/run_live.py` (đường dẫn tương đối).
 2. **`data/` trong worktree là thư mục thật** (có file track) nên `ln -s` cả `data` bị bỏ qua ⇒ phải
    symlink từng mục; lần đầu `run_live` báo "Không mở được video file".
-3. **Review độc lập vòng 14** (agent `reviewer-cong-mask`, đọc-only): 0 P0, **3 P1** + 5 P2/P3. Đã sửa:
-   (a) `kiem_mask=False` cho cue MẶT (`cue=both` từng bị chấm mask **vật thể**); (b) `mask_thap` giữ
+3. **Review độc lập vòng 1** (agent `reviewer-cong-mask`, đọc-only, `git diff` thật): 0 P0, **3 P1**
+   + 5 P2/P3. Đã sửa: (a) `kiem_mask=False` cho cue MẶT (`cue=both` từng bị chấm mask **vật thể** —
+   probe của reviewer: `reacquired=False`, `mask_thap`, `verify_cos 0,1996`); (b) `mask_thap` giữ
    `reid_score`/`cos_truoc_cong` (bản đầu trả cứng `-1.0` ⇒ mất chính con số chứng minh "hai thang");
-   (c) NaN lọt cổng (`nan < ngưỡng` = False ⇒ nhận bừa). Còn nợ (ghi ở Next steps): 36 `engine.start()`
-   vứt, `verify_frames` giảm sức phân biệt, `mask_thap` chỉ nhìn thấy trên CSV chứ chưa có bộ đếm trong
-   `run_info`.
+   (c) NaN lọt cổng (`nan < ngưỡng` = False ⇒ nhận bừa).
+4. **Review vòng 2** (cùng agent): verdict **MERGE**, 0 P0, nhưng bắt được lỗi **test của chính tôi**:
+   hai test mới (cue=both, NaN) **không giết được đột biến** của chúng — test cue=both dùng mask VẬT
+   cho cả lần `start()` nhận lại nên cổng pass dù có bị chấm; test NaN chỉ kiểm qua đường nhận (NaN và
+   `None` cùng dẫn tới "nhận"). Đã vá: `start_masks[1]` = **vùng nền** + `assert ly_do == LY_DO_NHAN`;
+   assert thêm `_mask_cos(...) is None`, `_verify_ok(...) is False`, `_last_verify_cos is None`.
+   **Tự diễn tập lại 2 đột biến sau khi vá (đều ĐỎ, rồi phục hồi, `md5` khớp):**
+   bỏ `kiem_mask=False` ⇒ `test_cue_both_ung_vien_mat_khong_bi_cham_bang_mau_vat` FAILED;
+   bỏ `math.isfinite` ⇒ `test_mask_1px_nan_la_chua_do_duoc` FAILED.
+   Reviewer cũng sửa lời tôi viết sai: **chi phí TĂNG** (`engine.start` **26 → 38, +46 %**) chứ không
+   phải "không chặn chi phí", và `verify_frames` là **tuyến 2 cho drift** (đừng bỏ vì `xac_minh_truot=0`
+   trên 1 clip). Còn nợ: `mask_thap_n` trong `run_info`, `_verify_ok` vẫn chấm chéo mask MẶT khi
+   `cue="both"`.
 4. `pytest -m "not slow"` toàn repo mất **~15–19 phút** trên `/mnt/d` ⇒ phải chia 4 lô
    (`.scratch/lan_nhanh_chunk.sh`) và chạy nền; chạy trực tiếp trong một lệnh bị cắt ở 300 s.
 
