@@ -1,0 +1,124 @@
+# Ngày 30-11-2026 — Chốt số của cổng MẶT theo ĐÚNG bước (đóng ticket `lech-buoc-smooth-display`)
+
+## 🎯 Mục tiêu
+- Đóng ticket `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md`: trên đường `--smooth`, dòng
+  CSV của bước N đang mang nguyên liệu cổng MẶT của bước **N+1** (vòng hiển thị đọc `worker.bam_mat()` /
+  `worker.do_gan_day()` **sau** publish, mà publish xong worker chạy `kiem()` cho kết quả kế tiếp).
+- Trả nợ P2-C của review 30-11 vòng 3: đường CLI không tự khai được "cổng MẶT **CÂM**" (thiếu
+  `models/face/*.onnx`) ⇒ `cong_mat: true` + `bam_mat_n: 0` đọc y như "cổng bật, chưa gặp mặt".
+
+## 📥 Input
+- Ticket nêu trên + review độc lập 30-11 (3 vòng, xem log `30-11-2026-mat-moi-va-cham-lai-cong-theo-buoc.md`).
+- Code liên quan: `src/smooth_display.py` (`InferenceWorker`, `StampedResult`, vòng hiển thị),
+  `src/metrics_logger.py` (`CSV_HEADER`, `FrameRecord`), `src/live_pipeline.py` (`_record_from`,
+  `InteractiveSummary`), `tools/run_live.py` (`_write_run_info`), `src/face_guard.py` (`CongMat`).
+- `AGENTS.md` §6 (kết luận đã đo) + §9.1 (review độc lập bắt buộc).
+
+## 🔨 Công việc đã thực hiện
+
+1. **Chốt số lúc publish (gốc của race)** — `src/smooth_display.py`
+   - `StampedResult` thêm 2 field: `bam_mat: bool` và `gan_day: dict` (mặc định `False` / `{}`).
+   - `InferenceWorker._loop`: cờ `cham_cong` = "bước này CÓ chấm cổng" (khác với "cổng bị tắt vì ô CHỌN
+     phủ mặt"); tại chỗ publish, chốt `self._stamped = StampedResult(..., bam_mat=bam_mat,
+     gan_day=_gd_buoc)` với `_gd_buoc = cong.do_gan_day()` **nếu** `cham_cong`, ngược lại `{}`.
+     Một khoá, một chỗ ⇒ không còn cửa sổ giữa "publish" và "đọc số".
+   - Vòng hiển thị: HUD dùng `bool(stamped.bam_mat)` (bỏ `worker.bam_mat()` ở `:548` cũ), CSV dùng
+     `bam_buoc = bool(stamped.bam_mat)` + `_gd = stamped.gan_day or {}` (bỏ 2 lần lấy khoá ở `:597-600` cũ).
+   - `InferenceWorker.hieu_luc()` (mới) trả `None` (cổng tắt) / `True` / `False` (cổng CÂM), đọc
+     `CongMat.hieu_luc` dưới khoá. Docstring của `bam_mat()`/`do_gan_day()` ghi rõ: chỉ có nghĩa
+     "**mới nhất**", không phải của kết quả đang hiển thị.
+   - `run_smooth_display` ghi `summary.cong_mat_co_model = worker.hieu_luc()` trong `finally` (fail-open).
+
+2. **Cột `buoc_seq` (kiểm chéo dòng ↔ bước)** — `src/metrics_logger.py` + `src/live_pipeline.py`
+   - `CSV_HEADER` thêm `buoc_seq` ở **CUỐI** (CSV cũ vẫn đọc được); `FrameRecord.buoc_seq: Optional[int]`;
+     writer ghi TRỐNG khi `None` ("chưa khai"), không phải `0`.
+   - `_record_from(..., buoc_seq=None)`; vòng hiển thị truyền `buoc_seq=stamped.seq`.
+
+3. **`run_info` tự khai cổng CÂM** — `src/live_pipeline.py` + `tools/run_live.py`
+   - `InteractiveSummary.cong_mat_co_model: Optional[bool]`; `tools/run_live.py` ghi
+     `args._cong_mat_hieu_luc` rồi `cong_mat_hieu_luc=` vào `run_info`, đi qua `_co_cong_nghi` như 4 cờ cổng
+     khác (`None` khi cổng không bật / đường headless không dựng `CongMat`).
+
+4. **Đo được cái vừa sửa** — `scripts/do_hieu_qua_cong_mat.py`
+   - `_buoc_chi_tiet` mang `buoc_seq` (cùng nguồn khoá với `_tong_hop`/`_kiem_seq` — bài học P0 30-11).
+   - Hàm thuần mới `_kiem_seq(buoc)` → `{buoc_seq_co_cot, buoc_seq_n, buoc_seq_lech, buoc_seq_chua_ket_luan}`;
+     `_do` gắn vào `tong`. **Đọc kèm cho đúng**: `buoc_seq_lech` đo *vòng hiển thị BỎ một lần publish*
+     (bình thường khi vẽ chậm hơn suy luận), **không** phải "race quay lại" — `buoc_seq` sinh từ cùng stamp
+     với `bam_mat`/`mat_*` nên dòng lệch vẫn mang đúng số của nó (review vòng 4, P1). `n < 2` ⇒ chưa kết luận.
+
+5. **Test mới (đều đã diễn tập ĐỎ)**
+   - `tests/test_smooth_display.py::TestCongMatChotTheoBuoc` (4 test): kết quả `seq N` mang số của bước N;
+     snapshot không bị bước sau ghi đè; bước không chấm cổng ⇒ `gan_day == {}`; `hieu_luc()` ra ngoài.
+   - `tests/test_smooth_display.py::TestDongCsvKhopBuoc` (1 test, đầu-cuối): mã hoá số bước vào `mat_phu`
+     (`phu = n/100`) rồi đọc lại CSV ⇒ `round(mat_phu*100) == buoc_seq` cho **từng** dòng; **monkeypatch 8
+     accessor của worker thành `raise`** nên ai quay lại đọc `worker.*()` là đỏ ngay (review vòng 4, P3#4).
+   - `tests/test_smooth_display.py::TestMatNKhiCongKhongCham` (1 test): cổng không chấm (`moi = None`,
+     `n_mat = 0`) ⇒ `mat_n`/`mat_phu`/`mat_moi` phải TRỐNG trong CSV (review vòng 4, P2#3).
+   - `tests/test_run_live_helpers.py::test_run_info_tu_khai_cong_mat_cam` (3 trạng thái + đường headless).
+   - `tests/test_hieu_qua_cong_mat.py::TestKiemSeq` (6 test, gồm ca "vòng hiển thị bỏ lần publish" và `n = 1`).
+   - `tests/test_metrics_logger.py`: cập nhật header 25 cột cuối + `buoc_seq` TRỐNG khi không khai.
+
+## 📤 Output / Kết quả
+- Race đã bị đóng ở **một chỗ duy nhất**: `InferenceWorker._loop` chốt `(bam_mat, gan_day, reid)` vào
+  `StampedResult`; HUD và CSV đọc **cùng** một giá trị. Phạm vi là **cả dòng CSV**, không riêng cổng MẶT:
+  review vòng 4 **đo** 3/13 dòng của một phiên khoẻ lệch ở 9 cột re-ID ⇒ đã gom nốt vào stamp.
+- CSV/`run_info` từ nay tự khai được hai thứ trước đây phải suy: dòng thuộc bước nào (`buoc_seq`), và cổng
+  có model hay **CÂM** (`cong_mat_hieu_luc`).
+- Diễn tập ĐỎ (gỡ tính năng ⇒ test đỏ, khôi phục ⇒ xanh):
+  - bỏ snapshot (`StampedResult` không kèm `bam_mat`/`gan_day`) ⇒ **3 test đỏ**;
+  - bỏ nhánh "không chấm cổng ⇒ `{}`" ⇒ **1 test đỏ**;
+  - ghi thẳng `mat_n = _gd["n_mat"]` (bỏ lọc `moi is None`) ⇒ **1 test đỏ**;
+  - trả `_gd` về `worker.do_gan_day()` ⇒ **1 test đỏ** (nhờ monkeypatch 8 accessor thành `raise`);
+  - đổi khoá `_buoc_chi_tiet` về `mat_moi_csv` ⇒ **3 test đỏ** (bài học P0 của phiên trước).
+- Cổng kiểm: `./run lint` xanh; làn nhanh `pytest -m "not slow"` **2535 test / 6 deselected, thoát mã 0** (chạy lại sau khi xoá `__pycache__`); `./run provcheck` 172 artifact · 0 lệch · 0 CHẾT-MỚI · 0 lỗi schema.
+- File thay đổi:
+  - `src/smooth_display.py` — snapshot `(bam_mat, gan_day, reid)` lúc publish; `hieu_luc()`; HUD/CSV đọc
+    `stamped.*`; `mat_n` TRỐNG khi cổng không chấm; truyền `buoc_seq`
+  - `src/metrics_logger.py` — cột `buoc_seq` (cuối) + field `FrameRecord.buoc_seq`
+  - `src/live_pipeline.py` — `_record_from(buoc_seq=)`; `InteractiveSummary.cong_mat_co_model`
+  - `tools/run_live.py` — `run_info: cong_mat_hieu_luc`
+  - `scripts/do_hieu_qua_cong_mat.py` — `_kiem_seq` + `buoc_seq` từng bước
+  - `tests/test_smooth_display.py`, `tests/test_metrics_logger.py`, `tests/test_hieu_qua_cong_mat.py`,
+    `tests/test_run_live_helpers.py` — test mới/cập nhật
+  - `AGENTS.md` (§6: một bullet mới) — quy ước "mọi cột của MỘT bước phải lấy từ `StampedResult`"
+  - `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md` — đóng ticket (nháp, không commit)
+
+### Review độc lập (AGENTS §9.1)
+- **Vòng 4** (agent riêng, chỉ đọc, `.scratch/rev9_brief.md` → `.scratch/rev9_out.md`): **CHƯA merge**, 1 P1 +
+  3 P2 + 4 P3. P1 đúng và đáng giá: `buoc_seq` **không** chứng minh được race (cùng stamp) — đã sửa lại câu
+  chữ ở `AGENTS` + docstring `_kiem_seq` (đại lượng đúng là "vòng hiển thị bỏ một lần publish"). P2#2 (9 cột
+  re-ID lệch 3/13 dòng) đã sửa bằng cùng mẫu; P2#3 (`mat_n = 0` khi cổng không chấm) đã sửa; P3#4 (test
+  đầu-cuối không tất định) đã thành khoá cứng bằng monkeypatch. P3#6 (`hieu_luc = None` chưa tách "chưa dò"
+  với "cổng không bật") để lại ticket.
+
+## 🐞 Vấn đề gặp phải & cách xử lý
+- **`__pycache__` CŨ trên `/mnt/d` làm 9 test đỏ GIẢ** (và nguy hiểm hơn: `inspect.getsource` trả về thân
+  hàm khác ⇒ test "khoá thứ tự" đọc nhầm nguồn). Lần chạy đủ làn nhanh đầu tiên báo 9 FAILED trong
+  `tests/test_smooth_display.py`; `find . -name __pycache__ -prune -exec rm -rf {} +` rồi chạy lại ⇒ **xanh
+  toàn bộ**. Bài học: sửa file từ phía Windows trong lúc chạy pytest trong WSL thì phải xoá `__pycache__`
+  trước khi tin kết quả.
+- **Test đầu-cuối lần đầu đỏ vì API sai, không phải vì bug**: `MetricsLogger(<path>)` — constructor chỉ
+  nhận `sampler`, đường dẫn thuộc `write_csv()`. Sửa test, không sửa code.
+- **Worker cần `LatestFrameSource` chứ không phải `FakeSource` thô** (`self._frames.latest()`); test mới
+  phải bọc `LatestFrameSource(FakeSource(...))` rồi `src.start()`/`worker.start()`.
+- **Diễn tập ĐỎ ở tầng vòng hiển thị KHÔNG tất định nếu chỉ đổi dòng `_gd`** (cửa sổ race vài ms trên bước
+  ~120 ms). Cách làm đúng: monkeypatch 8 accessor của `InferenceWorker` thành `raise` ⇒ đỏ 100 %.
+- **Chưa đo được "bao nhiêu % dòng lệch" trên phiên thật**: cần một phiên `--smooth` (SAM 2 + nguồn) rồi
+  đọc `buoc_seq_lech`; con số "~1 %" trong ticket vẫn là **ước lượng từ code**. Đã ghi vào ticket.
+
+## 📌 Việc cần làm tiếp (Next steps)
+- [ ] Chạy MỘT phiên `./run demoip` (hoặc `--smooth` trên clip) sau thay đổi này rồi đọc
+      `buoc_seq_lech` trong artifact `scripts/do_hieu_qua_cong_mat.py` ⇒ có số thật thay cho ước lượng 1 %.
+- [ ] `cong_mat_hieu_luc = None` vẫn có HAI nghĩa ("cổng không bật" và "cổng bật mà chưa dò lần nào") ⇒ thêm
+      `cong_mat_cham_n` (số bước cổng đã chấm) để tách (P3 review vòng 4).
+- [ ] `scripts/cham_cong_mat.py` (replay) chưa đọc `buoc_seq` — CSV trước 30-11 không có cột nên chưa cần,
+      nhưng phiên mới thì có thể kiểm chéo thêm một lớp.
+- [ ] Đường WEB (`src/live_tracking.py`) vẫn **không** ghi `mat_*` (chỉ có `bam_mat`/`bam_mat_n`) ⇒ muốn
+      chấm offline phiên web phải replay; cân nhắc ghi `mat_*` + `buoc_seq` ở đó (việc riêng, > 1 giờ).
+- [ ] Chưa push/PR: nếu merge thì **merge commit** (squash làm artifact ghi `git_rev` thành `chet`).
+
+## 📚 Tài liệu tham khảo
+- `AGENTS.md` §6 (bullet cuối: số của cổng MẶT phải lấy từ `StampedResult`), §9.1 (review độc lập).
+- Ticket: `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md` (đã đóng, ghi rõ phần còn hở).
+- Log phiên trước: `docs/task/30-11-2026-mat-moi-va-cham-lai-cong-theo-buoc.md`.
+- `docs/thuoc-do-bam-dung.md` (vì sao `drift_iou`/`stability` không phải thước đo độ chính xác).

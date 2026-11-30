@@ -22,7 +22,7 @@ Output : InteractiveSummary(processed = số lần suy luận đã chạy).
 import dataclasses
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 
@@ -106,6 +106,16 @@ class StampedResult:
     seq: int
     result: object
     computed_at: float
+    # Cổng MẶT của ĐÚNG bước này, CHỐT lúc publish (30-11). Trước đó vòng hiển thị gọi
+    # `worker.bam_mat()` / `worker.do_gan_day()` SAU khi publish, mà publish xong worker chạy
+    # `kiem()` cho kết quả KẾ TIẾP ⇒ dòng CSV của `seq N` mang nguyên liệu của bước `N+1`
+    # (ticket `.scratch/cong-mat/ticket-cong-mat-lech-buoc-smooth-display.md`).
+    bam_mat: bool = False
+    gan_day: dict = field(default_factory=dict)
+    # Cùng lý do (30-11, P2 review vòng 4): 9 cột re-ID/nội bộ khác cũng từng được đọc từ `worker.*()`
+    # SAU publish ⇒ dòng của bước N mang số của bước N+1. Đã ĐO: 3/13 dòng của một phiên khoẻ (vòng
+    # hiển thị 250 ms/bước) lệch kiểu này. Chốt ở CÙNG khoá với `bam_mat`/`gan_day`.
+    reid: dict = field(default_factory=dict)
 
     @property
     def age_ms(self) -> float:
@@ -248,15 +258,34 @@ class InferenceWorker:
             return self._reid_vetoed
 
     def bam_mat(self) -> bool:
-        """Bước gần nhất: vùng đang bám LÀ khuôn mặt (dù ô chọn không phải mặt) ⇒ đừng chiếu lên ảnh."""
+        """Bước gần nhất: vùng đang bám LÀ khuôn mặt (dù ô chọn không phải mặt) ⇒ đừng chiếu lên ảnh.
+
+        ⚠ Từ 30-11, số của MỘT bước phải lấy từ `StampedResult.bam_mat` (`latest_result()`), không
+        từ đây: sau khi publish, worker chạy `kiem()` cho bước KẾ TIẾP nên hàm này trả trạng thái
+        *mới nhất*, không phải của kết quả đang hiển thị.
+        """
         with self._lock:
             return self._bam_mat
+
+    def hieu_luc(self):
+        """Cổng MẶT có model chạy được không (`None` = cổng tắt/chưa dò, `False` = cổng CÂM).
+
+        Đường CLI từng không tự khai được trạng thái này ⇒ `run_info` in như "cổng bật, chưa gặp
+        mặt" trong khi YuNet không nạp được (review độc lập 30-11, P2-C).
+        """
+        with self._lock:
+            cong = self._cong_mat
+        if cong is None:
+            return None
+        return getattr(cong, "hieu_luc", None)
 
     def do_gan_day(self) -> dict:
         """Nguyên liệu chấm của cổng MẶT ở bước gần nhất (`{}` khi cổng tắt).
 
         Dùng để ghi `mat_phu/mat_chua/mat_tam/mat_n/mat_moi` ra CSV: nhờ đó ngưỡng của cổng chấm lại
         được **offline** trên artifact đã commit, không phải dò lại mặt trên video HUD (29-11).
+
+        ⚠ Từ 30-11 dùng `StampedResult.gan_day` cho một bước cụ thể — xem `bam_mat()`.
         """
         with self._lock:
             cong = self._cong_mat
@@ -390,7 +419,9 @@ class InferenceWorker:
             # mask rỗng thì không có gì để chiếu, và mọi luật trên ô đều vô nghĩa. Không set cổng
             # nào ở đây — `IdentityWatch` giữ nguyên trách nhiệm của nó, hai cổng độc lập.
             bam_mat = False
+            cham_cong = False
             if self._cong_mat is not None and not self._cho_phep_bam_mat:
+                cham_cong = True
                 mask_buoc = getattr(result, "mask", None)
                 if mask_buoc is not None and bool(mask_buoc.any()):
                     bam_mat = bool(self._cong_mat.kiem(frame, getattr(result, "bbox", None)))
@@ -420,7 +451,22 @@ class InferenceWorker:
                 self._loi_lien_tiep = 0      # có kết quả ⇒ chuỗi lỗi đã đứt
                 self._seq += 1
                 self.inference_count += 1
-                self._stamped = StampedResult(self._seq, result, time.monotonic())
+                # Nguyên liệu cổng của ĐÚNG bước này, chốt ngay tại đây (một khoá, một chỗ): đọc
+                # sau khi publish là đọc trạng thái của bước KẾ TIẾP. Bước không chấm cổng ⇒ `{}`
+                # ("chưa chấm"), KHÔNG phải nguyên liệu còn nhớ từ bước trước.
+                _gd_buoc = (self._cong_mat.do_gan_day()
+                            if (self._cong_mat is not None and cham_cong) else {})
+                # Số hiệu/đặc trưng của ĐÚNG bước này — cùng khoá với `bam_mat`, cùng lý do.
+                _reid_buoc = {
+                    "state": self._reid_state, "score": self._reid_score,
+                    "reacquired": self._reacquired, "ncc": self._reid_ncc,
+                    "vetoed": self._reid_vetoed, "track_cos": self._track_cos,
+                    "verify_cos": self._verify_cos, "cos_truoc_cong": self._cos_truoc_cong,
+                    "cand_n": self._cand_n,
+                }
+                self._stamped = StampedResult(self._seq, result, time.monotonic(),
+                                              bam_mat=bam_mat, gan_day=_gd_buoc,
+                                              reid=_reid_buoc)
                 frozen = self._reid is not None and self._reid.state != "tracking"
 
             # 3) Đang đóng băng (chỉ detect mặt, KHÔNG chạy model) → không quay vòng hết tốc CPU.
@@ -545,13 +591,21 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
             stamped = worker.latest_result() if worker.is_tracking() else None
             # Cổng MẶT (28-11) đọc MỖI frame hiển thị: cùng một phán quyết được dán lên mọi frame
             # vẽ cho tới khi có kết quả suy luận mới (§ADR-0002: overlay là của lần suy luận gần nhất).
-            dang_bam_mat = worker.bam_mat() if stamped is not None else False
+            # 30-11: lấy từ `stamped` (chốt lúc publish) — `worker.bam_mat()` là trạng thái của bước
+            # KẾ TIẾP, nên HUD và CSV có thể lệch nhau nếu đọc lại từ worker.
+            dang_bam_mat = bool(stamped.bam_mat) if stamped is not None else False
             img = None
             if stamped is not None and stamped.seq != consumed_seq:  # mỗi kết quả 1 lần
                 consumed_seq = stamped.seq
                 summary.processed += 1
-                reid_state, reid_score, reacquired, reid_ncc = worker.reid_status()
-                reid_vetoed = worker.reid_vetoed()
+                # 30-11 (P2 review vòng 4): re-ID/nội bộ cũng đọc từ `stamped` — 9 cột
+                # (`state/reid_score/reacquired/ncc/vetoed/track_cos/verify_cos/cos_truoc_cong/cand_n`)
+                # trước đây lấy từ `worker.*()` SAU publish nên dòng bước N mang số của bước N+1
+                # (đo: 3/13 dòng của một phiên khoẻ).
+                _r = stamped.reid or {}
+                reid_state, reid_score = _r.get("state"), _r.get("score")
+                reacquired, reid_ncc = _r.get("reacquired"), _r.get("ncc")
+                reid_vetoed = bool(_r.get("vetoed"))
                 if reacquired:
                     # Re-ID đã tìm lại được đối tượng và xác nhận danh tính ⇒ xoá nghi, đặt lại mốc
                     watch.reset()
@@ -594,10 +648,10 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 # = đã hết nghi (nhận lại được / người dùng bấm `r`/`c`) ⇒ được học mẫu lại.
                 if watch.nghi != last_nghi:
                     _bao_nghi(watch.nghi)
-                bam_buoc = worker.bam_mat()
-                # Nguyên liệu của CÙNG bước cổng vừa chấm (`do_gan_day()` đọc bản ghi của lần `kiem()`
-                # gần nhất, nên không lệch bước với `bam_mat` ở trên).
-                _gd = worker.do_gan_day()
+                bam_buoc = bool(stamped.bam_mat)
+                # Nguyên liệu của CÙNG bước cổng vừa chấm — đọc từ `stamped`, KHÔNG gọi lại
+                # `worker.do_gan_day()` (bản ghi đó đã là của bước kế tiếp; ticket 30-11).
+                _gd = stamped.gan_day or {}
                 if visualizer is not None:
                     visualizer.consume(stamped.result)
                     # 24-11: quỹ đạo KHÔNG được nối qua cú nhảy. `consume()` gắn điểm vô điều kiện,
@@ -617,16 +671,22 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,
                                              reacquired, reid_ncc,
-                                             vetoed=worker.reid_vetoed(),
-                                             track_cos=worker.track_cos(),
+                                             vetoed=_r.get("vetoed"),
+                                             track_cos=_r.get("track_cos"),
                                              nghi_doi_tuong=True if watch.nghi else None,
-                                             verify_cos=worker.verify_cos(),
-                                             cos_truoc_cong=worker.cos_truoc_cong(),
-                                             cand_n=worker.cand_n(),
+                                             verify_cos=_r.get("verify_cos"),
+                                             cos_truoc_cong=_r.get("cos_truoc_cong"),
+                                             cand_n=_r.get("cand_n"),
                                              bam_mat=True if bam_buoc else None,
                                              mat_phu=_gd.get("phu"), mat_chua=_gd.get("chua"),
-                                             mat_tam=_gd.get("tam"), mat_n=_gd.get("n_mat"),
-                                             mat_moi=_gd.get("moi")))
+                                             mat_tam=_gd.get("tam"),
+                                             # `moi is None` = cổng KHÔNG chấm bước này (cổng câm / mask
+                                             # rỗng / ô chọn phủ mặt). `n_mat = 0` ở ca đó là "không có
+                                             # mặt trong danh sách RỖNG", không phải phép đo — ghi 0
+                                             # là rơi đúng bẫy `0/None ≠ đã đo` (review vòng 4, P2#3).
+                                             mat_n=(None if _gd.get("moi") is None
+                                                    else _gd.get("n_mat")),
+                                             mat_moi=_gd.get("moi"), buoc_seq=stamped.seq))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:
@@ -738,6 +798,13 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 break
             time.sleep(_DISPLAY_SLEEP)
     finally:
+        # Cổng MẶT có model chạy được không (`None` = cổng tắt / chưa dò). Đường CLI từng không tự
+        # khai được trạng thái này ⇒ `run_info` in như "cổng bật, chưa gặp mặt" trong khi YuNet không
+        # nạp được (review độc lập 30-11, P2-C).
+        try:
+            summary.cong_mat_co_model = worker.hieu_luc()
+        except Exception:                  # fail-open: số đo phụ không giết phiên
+            summary.cong_mat_co_model = None
         worker.stop()
         frames.stop()
     return summary

@@ -275,3 +275,68 @@ class TestBaNhanhVaCongCam:
         t = _tong_hop([_b(co_mat=True, phu_mat=0.9, bam_mat=True, mat_moi=True)])
         _ap_cong_cam(t, co_cong=True, hieu_luc=True)
         assert t["cong_cam"] is False and t["recall"] == 1.0
+
+
+class TestKiemSeq:
+    """Cột `buoc_seq` (30-11): kiểm chéo "dòng CSV ↔ bước VOS" — ticket `lech-buoc-smooth-display`."""
+
+    def _b(self, i, seq):
+        return {"buoc": i, "buoc_seq": seq}
+
+    def test_tang_dung_1_thi_khong_lech(self):
+        from scripts.do_hieu_qua_cong_mat import _kiem_seq
+
+        t = _kiem_seq([self._b(0, 1), self._b(1, 2), self._b(2, 3)])
+        assert t == {"buoc_seq_co_cot": True, "buoc_seq_n": 3, "buoc_seq_lech": 0,
+                     "buoc_seq_chua_ket_luan": False}
+
+    def test_nhay_cach_hoac_lap_deu_la_lech(self):
+        from scripts.do_hieu_qua_cong_mat import _kiem_seq
+
+        # nhảy cách (bước 2 bị bỏ) và lặp (cùng bước 2 lần) — hai kiểu lệch khác nhau.
+        assert _kiem_seq([self._b(0, 1), self._b(1, 3)])["buoc_seq_lech"] == 1
+        assert _kiem_seq([self._b(0, 1), self._b(1, 1)])["buoc_seq_lech"] == 1
+
+    def test_vong_hien_thi_bo_lan_publish_thi_lech_that(self):
+        """P1 review vòng 4: `buoc_seq = stamped.seq` ⇒ cổng này đo "BỎ lần publish", không phải race.
+
+        Vòng hiển thị chậm (250 ms/bước) vẫn nhảy `seq` 44588 → 83185 → … ⇒ `lech = n-1`. Đó là chuyện
+        bình thường; đừng đọc `lech > 0` thành "race quay lại", và đừng đọc `lech = 0` thành "cả dòng
+        khớp bước" (9 cột re-ID mới được chốt vào `StampedResult` từ 30-11).
+        """
+        from scripts.do_hieu_qua_cong_mat import _kiem_seq
+
+        t = _kiem_seq([self._b(0, 44588), self._b(1, 83185), self._b(2, 124524)])
+        assert t["buoc_seq_lech"] == 2 and t["buoc_seq_chua_ket_luan"] is False
+
+    def test_mot_mau_thi_chua_ket_luan(self):
+        from scripts.do_hieu_qua_cong_mat import _kiem_seq
+
+        t = _kiem_seq([self._b(0, 7)])
+        assert t["buoc_seq_chua_ket_luan"] is True
+        assert t["buoc_seq_lech"] == 0, "n = 1 ⇒ 0 lệch KHÔNG phải bằng chứng 'đã kiểm, khớp'"
+
+    def test_khong_co_cot_thi_la_chua_khai(self):
+        from scripts.do_hieu_qua_cong_mat import _kiem_seq
+
+        t = _kiem_seq([{"buoc": 0}, {"buoc": 1}])
+        assert t == {"buoc_seq_co_cot": False, "buoc_seq_n": 0, "buoc_seq_lech": 0,
+                     "buoc_seq_chua_ket_luan": True}, \
+            "CSV trước 30-11 không có cột ⇒ 'chưa khai', không phải 'đã khai và không lệch'"
+
+    def test_buoc_chi_tiet_mang_seq(self):
+        from scripts.do_hieu_qua_cong_mat import _buoc_chi_tiet
+
+        class R:
+            frame_idx = 7
+            bam_mat = None
+            mask_area = 100
+            nghi_doi_tuong = False
+            latency_ms = 110.0
+            mat_phu = 0.4
+            mat_moi = False
+            buoc_seq = 12
+
+        b = _buoc_chi_tiet(3, R(), (0, 0, 10, 10), 0.5, True)
+        assert b["buoc_seq"] == 12, "khoá phải khớp `_kiem_seq`/`_tong_hop` (bài học P0 30-11)"
+        assert "mat_moi" in b and "mat_phu_csv" in b

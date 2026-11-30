@@ -145,7 +145,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
                  vetoed=None, track_cos=None, nghi_doi_tuong=None, verify_cos=None,
                  cos_truoc_cong=None, cand_n=None, cand_sinh_n=None,
                  cand_ncc_loai=None, bam_mat=None, mat_phu=None, mat_chua=None,
-                 mat_tam=None, mat_n=None, mat_moi=None) -> FrameRecord:
+                 mat_tam=None, mat_n=None, mat_moi=None, buoc_seq=None) -> FrameRecord:
     """TrackingResult → FrameRecord cho MetricsLogger: tâm từ bbox, mất dấu khi mask rỗng."""
     x1, y1, x2, y2 = [int(v) for v in result.bbox]
     mask = getattr(result, "mask", None)
@@ -178,6 +178,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
         mat_tam=mat_tam,
         mat_n=mat_n,
         mat_moi=mat_moi,
+        buoc_seq=buoc_seq,
     )
 
 
@@ -314,6 +315,10 @@ class InteractiveSummary:
     # Có số này mới kiểm được "cổng có bắt đúng ca bám mặt không" bằng artifact của chính phiên,
     # không phải suy từ video. `0` = chưa từng ẩn.
     bam_mat_n: int = 0
+    # 30-11: cổng MẶT có model chạy được không (`None` = cổng tắt / chưa dò, `False` = cổng CÂM vì
+    # thiếu/hỏng model YuNet). `cau_hinh.cong_mat = true` + `bam_mat_n = 0` đọc y như "cổng bật, chưa
+    # gặp mặt" khi cổng câm ⇒ đường CLI phải tự khai (`run_info: cong_mat_hieu_luc`).
+    cong_mat_co_model: Optional[bool] = None
 
 
 def _canh_bao_neu_chon_mat(frame, bbox, visualizer=None) -> None:

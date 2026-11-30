@@ -430,6 +430,31 @@ class TestCanhBaoCoBiNuot:
         assert d["bam_mat_n"] is None
         assert d["box_smooth_tau_ms"] is None
 
+    def test_run_info_tu_khai_cong_mat_cam(self, tmp_path):
+        """P2-C review 30-11: `cong_mat: true` + `bam_mat_n: 0` KHÔNG nói được "YuNet không nạp".
+
+        Ba trạng thái phải phân biệt được trong artifact: `True` có model · `False` cổng CÂM (bật mà
+        không chấm được bước nào) · `None` cổng không bật / đường không khai. Đường headless không
+        dựng `CongMat` nên cũng phải ra `None`, không phải `False`.
+        """
+        import json
+        from types import SimpleNamespace
+
+        from tools.run_live import _write_run_info
+
+        csv = str(tmp_path / "p_metrics.csv")
+        for co_model in (True, False, None):
+            _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                            _bam_mat_n=0, _cong_mat_hieu_luc=co_model))
+            d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+            assert d["cong_mat_hieu_luc"] is co_model
+            assert d["cong_mat"] is True, "cổng vẫn BẬT — chỉ model mặt là có/không"
+        _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                        _bam_mat_n=None, _cong_mat_hieu_luc=False,
+                                        _co_cong_nghi=False))
+        d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+        assert d["cong_mat_hieu_luc"] is None
+
     def test_khong_truyen_co_thi_im_lang(self, capsys):
         from tools.run_live import _canh_bao_co_bi_nuot, build_parser
 

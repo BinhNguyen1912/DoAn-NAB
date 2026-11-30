@@ -59,7 +59,10 @@ class TestCsv:
                            "mat_phu", "mat_chua", "mat_tam", "mat_n",
                            # 30-11: 1 = YuNet dò THẬT ở bước này / 0 = dùng lại danh sách mặt của
                            # bước trước / trống = cổng không chấm bước đó.
-                           "mat_moi"]
+                           "mat_moi",
+                           # 30-11: số thứ tự lần SUY LUẬN mà dòng này lấy số liệu (kiểm chéo
+                           # dòng CSV ↔ bước VOS; trống = đường không khai).
+                           "buoc_seq"]
         assert len(rows) == 6  # header + 5 dòng
         # So 6 cột đầu + "mọi cột sau đều TRỐNG" thay vì liệt kê 29 ô: mỗi lần thêm cột chẩn đoán ở
         # CUỐI (21-11, 24-11, 28-11, 29-11) không phải sửa 2 dòng dài này nữa — mà vẫn bắt được lỗi
@@ -315,7 +318,8 @@ class TestTrangThaiTaiNhanDien:
         # 28-11 (cổng MẶT): thêm `bam_mat` ⇒ 19 cột cuối.
         # 29-11: thêm 4 cột NGUYÊN LIỆU cổng MẶT ⇒ 23 cột cuối.
         # 30-11: thêm `mat_moi` (bước đó DÒ mặt thật hay dán lại) ⇒ 24 cột cuối.
-        assert header[-24:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
+        # 30-11 (tiếp): thêm `buoc_seq` (số thứ tự lần suy luận) ⇒ 25 cột cuối.
+        assert header[-25:] == ["state", "reid_score", "reacquired", "ncc", "vetoed",
                                 "bbox_w", "bbox_h", "mask_area", "track_cos", "nghi_doi_tuong",
                                 "verify_cos", "cos_truoc_cong", "cand_n", "cand_sinh_n",
                                 "cand_ncc_loai",
@@ -326,7 +330,9 @@ class TestTrangThaiTaiNhanDien:
                                 # 29-11: nguyên liệu cổng MẶT để chấm lại ngưỡng OFFLINE
                                 "mat_phu", "mat_chua", "mat_tam", "mat_n",
                                 # 30-11: 1 = YuNet dò thật / 0 = số dán lại của bước trước
-                                "mat_moi"]
+                                "mat_moi",
+                                # 30-11: bước VOS mà dòng này thuộc về
+                                "buoc_seq"]
         assert rows[3][header.index("state")] == "reacquiring"
         assert float(rows[3][header.index("reid_score")]) == pytest.approx(0.21)
         assert rows[4][header.index("reacquired")] == "1"
@@ -505,8 +511,9 @@ class TestCotChanDoanTran:
         from src.metrics_logger import CSV_HEADER, FrameRecord
 
         # 4 cột NGUYÊN LIỆU cổng MẶT (29-11) nằm sau `bam_mat` — vẫn ở CUỐI để CSV cũ đọc được;
-        # `mat_moi` (30-11) phải là cột CUỐI CÙNG, đứng SAU `mat_n` (xem test ngay dưới).
-        assert CSV_HEADER[-6:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi"]
+        # `mat_moi` (30-11) và `buoc_seq` (30-11) phải là hai cột CUỐI CÙNG.
+        assert CSV_HEADER[-7:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n",
+                                   "mat_moi", "buoc_seq"]
         m = self._m()
         m.log(FrameRecord(frame_idx=0, latency_ms=100.0, score=1.0, center=(10, 10),
                           lost=False, bbox_w=76, bbox_h=76))
@@ -617,10 +624,10 @@ def test_cot_nguyen_lieu_cong_mat_o_CUOI_va_trong_khac_khong(tmp_path):
 
     with path.open(encoding="utf-8", newline="") as fh:
         rows = list(csv.reader(fh))
-    assert rows[0][-5:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi"]
+    assert rows[0][-6:] == ["mat_phu", "mat_chua", "mat_tam", "mat_n", "mat_moi", "buoc_seq"]
     assert all(len(r) == len(rows[0]) for r in rows), "header và mọi dòng phải cùng số cột"
-    assert rows[1][-5:] == ["", "", "", "", ""], "không chấm ⇒ TRỐNG"
-    assert rows[2][-5:] == ["0.0000", "0.0000", "0", "0", ""], \
+    assert rows[1][-6:] == ["", "", "", "", "", ""], "không chấm ⇒ TRỐNG"
+    assert rows[2][-6:] == ["0.0000", "0.0000", "0", "0", "", ""], \
         "chấm và bằng 0 ⇒ ghi 0; `mat_moi` không khai ⇒ TRỐNG (không phải 0 = dán lại)"
 
 

@@ -1254,3 +1254,306 @@ class TestDemChuaXacMinhDuongDemoip:
                                         visualizer=Visualizer())
         assert summary.chua_xac_minh_n > 0
         assert summary.chua_xac_minh_n < summary.processed
+
+
+class TestCongMatChotTheoBuoc:
+    """Số của cổng MẶT phải thuộc ĐÚNG bước của kết quả (ticket `lech-buoc-smooth-display`).
+
+    Trước 30-11 vòng hiển thị gọi `worker.bam_mat()` / `worker.do_gan_day()` **sau** khi publish,
+    mà publish xong worker chạy `kiem()` cho kết quả KẾ TIẾP ⇒ dòng CSV của `seq N` mang nguyên
+    liệu của bước `N+1` (ước ~1 % số dòng). Test dưới đây đỏ ngay khi bỏ phần chốt trong
+    `StampedResult` (đã diễn tập: trả `bam_mat/gan_day` về đọc từ worker ⇒ 2 test đỏ).
+    """
+
+    class _CongDay:
+        """Cổng giả: mỗi `kiem()` là một bước, nguyên liệu mang đúng số bước đó."""
+
+        hieu_luc = True
+
+        def __init__(self):
+            self.n = 0
+            self._gd = {}
+
+        def chon(self, frame, bbox):
+            return False
+
+        def kiem(self, frame, bbox):
+            self.n += 1
+            self._gd = {"phu": 1.0, "chua": 1.0, "tam": True, "n_mat": 1, "moi": True,
+                        "buoc": self.n}
+            return self.n % 2 == 0
+
+        def do_gan_day(self):
+            return dict(self._gd)
+
+        def bo_qua(self):
+            self._gd = {}
+
+        def reset(self):
+            self.n = 0
+            self._gd = {}
+
+    def _thu(self, so_buoc=3):
+        cong = self._CongDay()
+        src = LatestFrameSource(FakeSource(delay=0.002, limit=500))
+        src.start()
+        worker = InferenceWorker(FakeEngine(delay=0.0), src, cong_mat=cong)
+        worker.start()
+        worker.set_bbox((10, 10, 50, 50))
+        snaps, t0 = [], time.monotonic()
+        try:
+            while len(snaps) < so_buoc and time.monotonic() - t0 < 5.0:
+                s = worker.latest_result()
+                if s is not None and (not snaps or s.seq != snaps[-1].seq):
+                    snaps.append(s)
+                time.sleep(0.002)
+        finally:
+            worker.stop()
+            src.stop()
+        return cong, snaps
+
+    def test_dong_cua_buoc_N_khong_mang_so_cua_buoc_N_1(self):
+        cong, snaps = self._thu(3)
+        assert len(snaps) >= 2, "worker phải publish được ít nhất 2 kết quả"
+        # Worker đã chạy tiếp các bước sau ⇒ đây đúng là ca race của ticket.
+        assert cong.n >= snaps[-1].seq
+        for s in snaps:
+            assert s.gan_day.get("buoc") == s.seq, (
+                f"kết quả seq {s.seq} mang nguyên liệu của bước {s.gan_day.get('buoc')}")
+
+    def test_snapshot_khong_bi_buoc_sau_ghi_de(self):
+        cong, snaps = self._thu(2)
+        assert snaps
+        chot = dict(snaps[0].gan_day)
+        bam_chot = snaps[0].bam_mat
+        # Ép cổng chấm thêm 1 bước nữa rồi đọc lại ảnh chụp cũ.
+        cong.kiem(np.zeros((120, 160, 3), np.uint8), (10, 10, 50, 50))
+        assert snaps[0].gan_day == chot
+        assert snaps[0].bam_mat == bam_chot
+        assert cong.do_gan_day()["buoc"] != chot["buoc"]
+
+    def test_buoc_khong_cham_cong_thi_nguyen_lieu_rong(self):
+
+        class CongTat:
+            hieu_luc = None
+
+            def chon(self, frame, bbox):
+                return True          # ô CHỌN phủ mặt ⇒ cổng thôi áp cho cả phiên
+
+            def kiem(self, frame, bbox):  # pragma: no cover — không được gọi
+                raise AssertionError("cổng bị tắt mà vẫn chấm")
+
+            def do_gan_day(self):
+                return {"phu": 0.9, "chua": 0.9, "tam": True, "n_mat": 1, "moi": True}
+
+            def reset(self):
+                pass
+
+            def bo_qua(self):
+                pass
+
+        src = LatestFrameSource(FakeSource(delay=0.002, limit=200))
+        src.start()
+        worker = InferenceWorker(FakeEngine(delay=0.0), src, cong_mat=CongTat())
+        worker.start()
+        worker.set_bbox((10, 10, 50, 50))
+        try:
+            s = None
+            t0 = time.monotonic()
+            while s is None and time.monotonic() - t0 < 5.0:
+                s = worker.latest_result()
+                time.sleep(0.002)
+        finally:
+            worker.stop()
+            src.stop()
+        assert s is not None
+        # Bước không chấm cổng ⇒ `{}` ("chưa chấm"), KHÔNG phải nguyên liệu nhớ từ bước trước.
+        assert s.gan_day == {}
+        assert s.bam_mat is False
+
+    def test_hieu_luc_ra_ngoai_de_run_info_tu_khai_cong_cam(self):
+        worker = InferenceWorker(FakeEngine(), FakeSource(), cong_mat=self._CongDay())
+        assert worker.hieu_luc() is True
+        assert InferenceWorker(FakeEngine(), FakeSource()).hieu_luc() is None
+
+class TestDongCsvKhopBuoc:
+    """Đầu-cuối: dòng CSV phải mang số của ĐÚNG bước (worker → vòng hiển thị → `MetricsLogger`).
+
+    Ticket `lech-buoc-smooth-display`: trước 30-11 vòng hiển thị đọc `worker.bam_mat()` và
+    `worker.do_gan_day()` SAU publish ⇒ dòng của bước N mang nguyên liệu của bước N+1. Test này mã hoá
+    số bước vào chính `mat_phu` (`phu = n/100`) nên đọc CSV là biết dòng đó thuộc bước nào.
+    """
+
+    class _Cong:
+        hieu_luc = True
+
+        def __init__(self):
+            self.n = 0
+
+        def chon(self, frame, bbox):
+            return False
+
+        def kiem(self, frame, bbox):
+            self.n += 1
+            self._gd = {"phu": self.n / 100.0, "chua": 0.9, "tam": True, "n_mat": 1, "moi": True}
+            return False
+
+        def do_gan_day(self):
+            return dict(self._gd)
+
+        def bo_qua(self):
+            self._gd = {}
+
+        def reset(self):
+            self.n = 0
+            self._gd = {}
+
+    def test_mat_phu_trong_csv_khop_buoc_seq(self, tmp_path, write_video, monkeypatch):
+        import csv
+
+        from src.live_pipeline import QUIT_KEYS
+        from src.metrics_logger import MetricsLogger
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import InferenceWorker, run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        # P3 review vòng 4: đổi cửa sổ race thành CỨNG — ai quay lại đọc trạng thái "mới nhất" của
+        # worker để ghi số của MỘT bước thì nổ ngay, không phụ thuộc nhịp (bản cũ chỉ đỏ khi may rủi).
+        def _no(**kw):
+            def _boom(self, *a, **k):
+                raise AssertionError(f"vòng hiển thị đọc `worker.{kw['ten']}()` cho một bước cụ thể "
+                                     "— phải đọc `StampedResult`")
+            return _boom
+
+        for ten in ("bam_mat", "do_gan_day", "reid_status", "reid_vetoed", "track_cos",
+                    "verify_cos", "cos_truoc_cong", "cand_n"):
+            monkeypatch.setattr(InferenceWorker, ten, _no(ten=ten))
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                time.sleep(0.12)
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[10:50, 10:50] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(10, 10, 50, 50),
+                                      score=1.0, elapsed_ms=20.0)
+
+        fx = generate_tracking_sequence(num_frames=30, frame_size=(120, 200),
+                                        square_size=40, start=(10, 10))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        metrics = MetricsLogger()
+        state = {"n": 0}
+
+        def display(img, mode):
+            state["n"] += 1
+            return list(QUIT_KEYS)[0] if state["n"] >= 40 else -1
+
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(10, 10, 50, 50),
+                           metrics=metrics, cong_mat=self._Cong(), max_frames=3)
+        metrics.write_csv(str(tmp_path / "p_metrics.csv"))
+
+        with (tmp_path / "p_metrics.csv").open(encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        co = [r for r in rows if r["buoc_seq"] != ""]
+        assert len(co) >= 2, "phải ghi được ít nhất 2 bước có `buoc_seq`"
+        seq = [int(r["buoc_seq"]) for r in co]
+        assert seq == sorted(seq), "buoc_seq phải tăng dần"
+        for r in co:
+            # `phu` mã hoá số bước ⇒ dòng phải mang phép đo của CHÍNH bước đó.
+            assert round(float(r["mat_phu"]) * 100) == int(r["buoc_seq"]), (
+                f"dòng buoc_seq={r['buoc_seq']} mang mat_phu của bước {r['mat_phu']}")
+
+
+class TestMatNKhiCongKhongCham:
+    """P2#3 review vòng 4: `_gan_day_rong()` của `face_guard` = `n_mat: 0` + `moi: None`.
+
+    Ca mask RỖNG (và ca cổng CÂM) đi qua đúng dict đó ⇒ ghi thẳng `mat_n = 0` là nói "đã chấm và
+    không có mặt trong danh sách RỖNG", đúng bẫy `0/None ≠ đã đo`. Phải ghi TRỐNG.
+    """
+
+    def test_mask_rong_thi_mat_n_trong(self, tmp_path, write_video):
+        import csv
+        import time as _t
+
+        from src.live_pipeline import QUIT_KEYS
+        from src.metrics_logger import MetricsLogger
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        class CongRong:
+            """Đúng dict `_gan_day_rong()`: `n_mat = 0` nhưng `moi = None` = "không chấm"."""
+
+            hieu_luc = None
+
+            def __init__(self):
+                self._gd = {}
+
+            def chon(self, frame, bbox):
+                return False
+
+            def kiem(self, frame, bbox):
+                self._gd = {"phu": None, "chua": None, "tam": None, "n_mat": 0, "moi": None}
+                return False
+
+            def do_gan_day(self):
+                return dict(self._gd)
+
+            def bo_qua(self):
+                self._gd = {}
+
+            def reset(self):
+                pass
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                _t.sleep(0.05)
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[10:50, 10:50] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(10, 10, 50, 50),
+                                      score=1.0, elapsed_ms=20.0)
+
+        fx = generate_tracking_sequence(num_frames=20, frame_size=(120, 200),
+                                        square_size=40, start=(10, 10))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        metrics = MetricsLogger()
+        state = {"n": 0}
+
+        def display(img, mode):
+            state["n"] += 1
+            return list(QUIT_KEYS)[0] if state["n"] >= 30 else -1
+
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(10, 10, 50, 50),
+                           metrics=metrics, cong_mat=CongRong(), max_frames=2)
+        metrics.write_csv(str(tmp_path / "m.csv"))
+
+        with (tmp_path / "m.csv").open(encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        co = [r for r in rows if r["buoc_seq"] != ""]
+        assert co
+        for r in co:
+            assert r["mat_n"] == "", f"cổng không chấm mà `mat_n = {r['mat_n']!r}` (bẫy 0 ≠ chưa đo)"
+            assert r["mat_phu"] == "" and r["mat_moi"] == ""

@@ -1126,3 +1126,23 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   ⇒ cổng nhả là HUD tô đặc lại đúng trên mặt ở bước kế. Đường `--reid`/`reid-object`: **0** bước đạt luật,
   **0** ẩn trên cả 5 lượt (141–329 bước chấm) ⇒ cổng MẶT không thay được `--reid`. Log:
   `docs/task/30-11-2026-mat-moi-va-cham-lai-cong-theo-buoc.md`.
+
+- **Mọi cột của MỘT bước phải lấy từ `StampedResult`, KHÔNG từ `worker.bam_mat()`/`do_gan_day()`/`track_cos()`…**
+  Đường `--smooth` từng đọc khoá **sau** khi publish, mà publish xong worker chạy `kiem()`/re-ID cho kết quả KẾ
+  TIẾP ⇒ dòng CSV của bước N mang số của bước **N+1** (có từ 28-11 cho `bam_mat`; **đo** 30-11: 3/13 dòng của
+  một phiên khoẻ lệch ở 9 cột re-ID), và HUD (`:548` cũ) với CSV (`:597` cũ) có thể lệch nhau. Nay
+  `StampedResult` chốt `bam_mat` + `gan_day` + `reid` (9 khoá) **một khoá, một chỗ** lúc publish; bước KHÔNG
+  chấm cổng ghi `{}` = "chưa chấm" (không phải số nhớ từ bước trước), và `moi is None` ⇒ `mat_n` ghi **TRỐNG**
+  (`n_mat = 0` của `_gan_day_rong()` là "danh sách mặt RỖNG", không phải phép đo).
+  CSV có cột **CUỐI** `buoc_seq` (= `StampedResult.seq`) ⇒ 4 cột cổng MẶT của dòng đến từ CÙNG một lần suy
+  luận. **`buoc_seq_lech > 0` KHÔNG phải "race quay lại"**: `buoc_seq` sinh từ cùng stamp nên dòng lệch cũng
+  mang đúng số của nó — đại lượng đó chỉ đo "vòng hiển thị BỎ một lần publish" (chuyện bình thường khi vẽ
+  chậm hơn suy luận, vd 250 ms/bước), `n < 2` ⇒ chưa kết luận. Khoá hồi quy của race là test tầng worker
+  (`tests/test_smooth_display.py::TestCongMatChotTheoBuoc` + `TestDongCsvKhopBuoc` monkeypatch 8 accessor của
+  worker thành `raise`), **đã diễn tập ĐỎ**: bỏ snapshot ⇒ **3** test đỏ; bỏ nhánh "không chấm ⇒ `{}`" ⇒ 1 đỏ;
+  ghi `mat_n` thẳng ⇒ 1 đỏ.
+  Kèm: `run_info` đường CLI nay có `cong_mat_hieu_luc` (`True` có model · `False` cổng **CÂM** · `None` cổng
+  không bật **hoặc** cổng bật mà chưa dò lần nào — hai nghĩa này CHƯA tách được, ticket đang mở) ⇒
+  `cong_mat: true` + `bam_mat_n: 0` không còn đọc nhầm thành "cổng bật, chưa gặp mặt" khi thiếu
+  `models/face/*.onnx` (review 30-11, P2-C).
+  Log: `docs/task/30-11-2026-chot-so-cong-mat-theo-dung-buoc.md`.

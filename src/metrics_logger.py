@@ -84,7 +84,13 @@ CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost"
               # một bước và `phu_mat = 0,0` đo lại trên chính frame đó là hai số "không thể cùng đúng"
               # (ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`) — người đọc CSV không có cách
               # nào phân biệt. Ba cột cũ GIỮ NGUYÊN nghĩa (artifact cũ vẫn đọc được).
-              "mat_moi"]
+              "mat_moi",
+              # 30-11-2026: số thứ tự lần SUY LUẬN (`StampedResult.seq`) mà dòng này lấy số liệu.
+              # Dùng để kiểm chéo "dòng CSV ↔ bước VOS": trước 30-11 vòng hiển thị đọc `bam_mat` và
+              # `do_gan_day()` ở hai thời điểm SAU publish, nên dòng của bước N có thể mang nguyên
+              # liệu cổng của bước N+1 (ticket `lech-buoc-smooth-display`). TRỐNG = đường không đi
+              # qua `InferenceWorker` (headless/web) ⇒ chưa khai.
+              "buoc_seq"]
 
 
 @dataclass
@@ -142,6 +148,8 @@ class FrameRecord:
     # 30-11: bước đó có DÒ mặt thật không (`False` = `mat_*` là số dán lại của bước trước).
     # `None` = cổng không chấm bước đó / CSV sinh trước khi có cột này (chưa biết).
     mat_moi: Optional[bool] = None
+    # 30-11: số thứ tự lần suy luận (`StampedResult.seq`) — `None` = đường không khai (headless/web).
+    buoc_seq: Optional[int] = None
 
 
 def is_lost(record: FrameRecord, threshold: float = LOST_SCORE_THRESHOLD) -> bool:
@@ -350,6 +358,8 @@ class MetricsLogger:
                     # (`moi_buoc = 2`) ⇒ `mat_*` là số DÁN LẠI, không phải phép đo của frame này.
                     # TRỐNG = bước đó cổng không chấm. Chấm offline phải lọc theo cột này.
                     "" if r.mat_moi is None else (1 if r.mat_moi else 0),
+                    # Bước VOS mà dòng này thuộc về (kiểm chéo với `bam_mat`/`mat_*`).
+                    "" if r.buoc_seq is None else str(int(r.buoc_seq)),
                 ])
         return str(path)
 

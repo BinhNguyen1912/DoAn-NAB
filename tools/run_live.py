@@ -861,6 +861,13 @@ def _write_run_info(args, metrics=None):
                    if (getattr(args, "_co_cong_nghi", True)
                        and getattr(args, "smooth", False)
                        and getattr(args, "cong_mat", False)) else None),
+        # 30-11: cổng BẬT mà model mặt không nạp được thì cổng CÂM — khi đó `bam_mat_n: 0` không có
+        # nghĩa "chưa gặp mặt". Ba trạng thái: `True` có model · `False` CÂM · `None` cổng không bật
+        # / đường không khai (headless không dựng `CongMat`).
+        cong_mat_hieu_luc=(getattr(args, "_cong_mat_hieu_luc", None)
+                           if (getattr(args, "_co_cong_nghi", True)
+                               and getattr(args, "smooth", False)
+                               and getattr(args, "cong_mat", False)) else None),
         # `settle_steps` của cổng nghi — số frame ẩn phụ thuộc TRỰC TIẾP vào nó, và nó đổi theo nhịp
         # VOS (8 bước = 1,3 s ở 6,3 bước/s nhưng 1,94 s ở 4,12 bước/s). Thiếu trường này thì phiên
         # sau không so được với phiên trước (ticket #47).
@@ -1040,6 +1047,10 @@ def _run_display(engine, args):
             # ticket #47: đếm được "chưa xác minh" trên đường CLI ⇒ phiên live tự sinh số, không phải
             # suy từ replay. `0` = cổng không hạ mức lần nào (đúng nghĩa 0, không phải "chưa đo").
             args._chua_xac_minh_n = getattr(summary, "chua_xac_minh_n", 0)
+            # 30-11: cổng MẶT có model chạy được không (`None` = cổng tắt/chưa dò, `False` = CÂM).
+            # Trước đó `run_info` khai `cong_mat: true` + `bam_mat_n: 0` mà không có cách nào phân biệt
+            # "cổng bật, chưa gặp mặt" với "YuNet không nạp được" (review độc lập 30-11, P2-C).
+            args._cong_mat_hieu_luc = getattr(summary, "cong_mat_co_model", None)
         else:
             summary = run_interactive(
                 source=args.source,

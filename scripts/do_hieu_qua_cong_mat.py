@@ -81,6 +81,33 @@ def _buoc_chi_tiet(i, r, o, phu, co_mat):
         # 30-11: `False` = bước đó cổng dùng lại danh sách mặt của lần dò TRƯỚC (cách 1…`moi_buoc-1`
         # bước) ⇒ `mat_phu_csv`/`bam_mat` không phải phép đo của frame này (xem `_tong_hop`).
         "mat_moi": None if mat_moi is None else bool(mat_moi),
+        # 30-11: số thứ tự lần SUY LUẬN mà dòng này mang số liệu (cột `buoc_seq`, ở CUỐI CSV). Dùng
+        # để kiểm chéo "dòng ↔ bước": dòng của bước N từng mang nguyên liệu cổng của bước N+1
+        # (ticket `lech-buoc-smooth-display`). TRỐNG = CSV sinh trước cột này / đường không khai.
+        "buoc_seq": getattr(r, "buoc_seq", None),
+    }
+
+
+def _kiem_seq(buoc: list) -> dict:
+    """Đếm xem cột `buoc_seq` có **NHẢY BƯỚC** không — HÀM THUẦN.
+
+    `buoc_seq` là `StampedResult.seq`, chốt **cùng khoá** với `bam_mat`/`mat_*` lúc publish ⇒ nó chứng
+    minh "4 cột cổng MẶT của dòng này đến từ CÙNG một lần suy luận", nhưng nó **KHÔNG** tự phát hiện
+    được race `lech-buoc-smooth-display`: nếu dòng mang số của bước N+1 thì `buoc_seq` cũng là N+1
+    (cùng một stamp) ⇒ `lech = 0`. Vì thế khoá hồi quy của race là test ở tầng worker
+    (`tests/test_smooth_display.py::TestCongMatChotTheoBuoc`), **không** phải hàm này.
+
+    Cái hàm này đo được: vòng hiển thị có BỎ lần publish nào không (`lech > 0` = một dòng không liền
+    kề dòng trước — chuyện bình thường khi vẽ chậm hơn suy luận, vd 250 ms/bước). `n < 2` ⇒ **chưa kết
+    luận** (cùng bẫy `n < 2` của §6).
+    """
+    co = [b.get("buoc_seq") for b in buoc if b.get("buoc_seq") is not None]
+    return {
+        "buoc_seq_co_cot": bool(co),
+        "buoc_seq_n": len(co),
+        "buoc_seq_lech": sum(1 for a, b in zip(co, co[1:]) if b != a + 1),
+        # `True` = chưa đủ mẫu để nói gì (n < 2) — đừng đọc `buoc_seq_lech = 0` thành "đã kiểm, khớp".
+        "buoc_seq_chua_ket_luan": len(co) < 2,
     }
 
 
@@ -301,6 +328,9 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
     nguyen_lieu = [b for b in co_mask if b["mat_phu_csv"] is not None]
     tong["nguyen_lieu_co"] = len(nguyen_lieu)
     tong["nguyen_lieu_tong"] = len(co_mask)
+    # Kiểm chéo "dòng CSV ↔ bước VOS" (30-11): `buoc_seq` phải TĂNG ĐÚNG 1 mỗi dòng. Lệch = dòng
+    # mang số của bước khác (race `lech-buoc-smooth-display` cũ) hoặc nguồn file lặp `frame_idx`.
+    tong.update(_kiem_seq(buoc))
     # `.scratch/` là VÙNG NHÁP do AGENTS §8 quy định (ticket/plan/log tạm) — không phải source. Tính nó
     # vào `git_dirty_code` là báo bẩn GIẢ: đo trên cây sạch vẫn ra `dirty_code=True` (đã gặp 29-11, 2
     # lần) ⇒ artifact không bao giờ tái lập được. Dùng **một** định nghĩa duy nhất của repo
