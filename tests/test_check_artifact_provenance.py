@@ -214,3 +214,50 @@ class TestMainMaThoat:
         # (diễn tập: trả lại `return` sớm thì ra 0). Đúng phải là 1 vì có `lech` và cờ lech đã bật.
         assert cap.main(["--thu-muc", str(tmp_path), "--nghiem-lech"]) == 1
         assert cap.main(["--thu-muc", str(tmp_path)]) == 0                   # không cờ ⇒ chỉ cảnh báo
+
+
+class TestKieuGitDirtyCode:
+    """Lớp lỗi 29-11 (review độc lập): `git_dirty_code` là CHUỖI `"false"` (truthy trong Python!) và
+    có dòng THIẾU hẳn khoá ⇒ cổng cũ chỉ so `git_rev` nên cả hai lọt qua CI. Đây là phép kiểm bắt
+    hồi quy cho đúng lớp lỗi đó."""
+
+    def _ghi(self, thu_muc, rows):
+        (thu_muc / "x_metrics.json").write_text(
+            json.dumps({"git_rev": None, "lan_chay": rows}, ensure_ascii=False), encoding="utf-8")
+        return json.loads((thu_muc / "x_metrics.json").read_text(encoding="utf-8"))
+
+    def test_chuoi_false_bi_bat(self, tmp_path):
+        d = self._ghi(tmp_path, [{"git_dirty_code": "false", "lenh": "a"}])
+        loi = cap.kiem_kieu_provenance(d)
+        assert loi and "str" in loi[0], loi
+
+    def test_nghiem_tra_1_khi_sai_kieu(self, tmp_path):
+        self._ghi(tmp_path, [{"git_dirty_code": "true (chi vi .scratch)", "lenh": "a"}])
+        assert cap.main(["--thu-muc", str(tmp_path), "--nghiem"]) == 1
+
+    def test_thieu_khoa_khi_dong_khac_co_khai(self, tmp_path):
+        d = self._ghi(tmp_path, [{"git_dirty_code": False, "lenh": "a"}, {"lenh": "b"}])
+        loi = cap.kiem_kieu_provenance(d)
+        assert loi and "thiếu" in loi[0], loi
+
+    def test_dong_thieu_khoa_MOT_MINH_khong_bi_bat(self):
+        """Luật phải HẸP: 113 dòng artifact schema cũ có `lenh` mà không khai `git_dirty_code` — bắt
+        hết sẽ đỏ CI và cổng mất tác dụng (phải allowlist cả file)."""
+        assert cap.kiem_kieu_provenance({"lan_chay": [{"lenh": "a"}, {"lenh": "b"}]}) == []
+
+    def test_bool_va_null_hop_le(self):
+        d = {"lan_chay": [{"git_dirty_code": False}, {"git_dirty_code": True},
+                          {"git_dirty_code": None}]}
+        assert cap.kiem_kieu_provenance(d) == []
+
+    def test_artifact_that_trong_repo_da_sach(self):
+        """Ghim chính file đã hỏng: sinh lại artefact bằng helper cũ là test này đỏ."""
+        from pathlib import Path
+
+        p = (Path(__file__).resolve().parents[1] / "data"
+             / "clip_test_binh_chai_tim_2026-11-29_metrics.json")
+        assert p.exists(), p
+        d = json.loads(p.read_text(encoding="utf-8"))
+        assert cap.kiem_kieu_provenance(d) == []
+        for r in d["lan_chay"]:
+            assert isinstance(r["git_dirty_code"], bool), r.get("git_rev")

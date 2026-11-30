@@ -126,6 +126,7 @@ def cham(clip: Path, csv_path: Path, cau_hinh: str, lenh: str, model_mat: Path |
 
     co_mask = sum(1 for k in kiem if k[1])
     phu = [k[4] for k in kiem if k[4] is not None]
+    buoc_phu = [int(k[0]) for k in kiem if (k[4] or 0) >= NGUONG_PHU_MAT]
     doan = []
     for k in kiem:
         trang_thai = ("chai+mask" if k[3] and k[1] and k[2] else
@@ -150,7 +151,8 @@ def cham(clip: Path, csv_path: Path, cau_hinh: str, lenh: str, model_mat: Path |
         "chai_trong_khung": sum(1 for k in kiem if k[3]),
         "tren_chai": sum(1 for k in kiem if k[2]),
         "tren_chai_khi_co_mask": sum(1 for k in kiem if k[1] and k[2]),
-        "buoc_o_phu_mat_50": [int(k[0]) for k in kiem if (k[4] or 0) >= NGUONG_PHU_MAT],
+        "buoc_o_phu_mat_50": buoc_phu,
+        "buoc_o_phu_mat_n": len(buoc_phu),
         # BẮT BUỘC có mẫu số: `buoc_o_phu_mat_50` chỉ đếm được trên các bước CÓ ô (bước không có
         # `center_x` thì không chấm). Thiếu `phu_mat_n` thì "33/215" và "33/320" là hai tỉ lệ khác
         # nhau mà cùng một con số (AGENTS §6: 0/None ≠ đã đo).

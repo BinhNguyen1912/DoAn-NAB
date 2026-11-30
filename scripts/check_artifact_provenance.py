@@ -123,6 +123,36 @@ CHO_PHEP_KHONG_REV = {
 }
 
 
+def kiem_kieu_provenance(d) -> list[str]:
+    """Lỗi KIỂU của `git_dirty_code`, và dòng THIẾU khoá khi cùng list đã có dòng khai.
+
+    Vì sao (lớp lỗi 29-11, review độc lập bắt): artifact `clip_test_binh_...` khai
+    `git_dirty_code: "false"` — **chuỗi**, mà chuỗi khác rỗng là truthy trong Python ⇒
+    `if rec["git_dirty_code"]` đọc ra "bẩn" ngược hẳn nghĩa; và 2/10 dòng **thiếu hẳn** khoá nên
+    `rec["git_dirty_code"]` ném `KeyError`. Cổng cũ chỉ so `git_rev` ⇒ cả hai lọt qua CI.
+
+    Luật "thiếu khoá" cố ý HẸP: chỉ bắt khi trong CÙNG một list đã có dòng khai trường đó. Bắt mọi
+    dict có `lenh` sẽ đỏ 113 dòng của artifact schema cũ ⇒ cổng mất tác dụng (phải allowlist cả file).
+    """
+    loi: list[str] = []
+
+    def di(o, duong: str = "") -> None:
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "git_dirty_code" and not isinstance(v, (bool, type(None))):
+                    loi.append(f"{duong}/git_dirty_code = {type(v).__name__} (phải bool/null)")
+                di(v, f"{duong}/{k}")
+        elif isinstance(o, list):
+            co_khai = any(isinstance(x, dict) and "git_dirty_code" in x for x in o)
+            for i, v in enumerate(o):
+                if co_khai and isinstance(v, dict) and "git_dirty_code" not in v:
+                    loi.append(f"{duong}[{i}] thiếu `git_dirty_code` (dòng khác trong list CÓ khai)")
+                di(v, f"{duong}[{i}]")
+
+    di(d)
+    return loi
+
+
 def quet(thu_muc: Path, cho_phep=None) -> list[dict]:
     """Mỗi artifact `*_metrics.json` → `{file, git_rev, trang_thai, goc, ghi_chu}`.
 
@@ -139,7 +169,7 @@ def quet(thu_muc: Path, cho_phep=None) -> list[dict]:
         except (OSError, ValueError):
             # `goc` cho ĐỒNG SCHEMA: mọi record đều có, nơi đọc không phải `KeyError`-theo-nhánh.
             ra.append({"file": f.name, "git_rev": None, "trang_thai": "chet", "goc": "chet",
-                       "ghi_chu": "artifact không đọc được"})
+                       "ghi_chu": "artifact không đọc được", "loi_schema": []})
             continue
         rev = d.get("git_rev") if isinstance(d, dict) else None
         trang_thai = phan_loai(rev)
@@ -153,7 +183,7 @@ def quet(thu_muc: Path, cho_phep=None) -> list[dict]:
         if trang_thai in ("chet", "lech") and (f.name, rev) in cho_phep:
             trang_thai, ghi_chu = "ok-da-biet", cho_phep[(f.name, rev)]
         ra.append({"file": f.name, "git_rev": rev, "trang_thai": trang_thai, "goc": goc,
-                   "ghi_chu": ghi_chu})
+                   "ghi_chu": ghi_chu, "loi_schema": kiem_kieu_provenance(d)})
     return ra
 
 
@@ -182,6 +212,7 @@ def main(argv=None) -> int:
     chet = [r for r in ket_qua if r["trang_thai"] == "chet"]
     lech = [r for r in ket_qua if r["trang_thai"] == "lech"]
     da_biet = [r for r in ket_qua if r["trang_thai"] == "ok-da-biet"]
+    loi_schema = [r for r in ket_qua if r["loi_schema"]]
     for r in ket_qua:
         if r["trang_thai"] == "ok":
             continue                                   # im lặng cho 44 artifact bình thường
@@ -191,9 +222,13 @@ def main(argv=None) -> int:
         print(f"{nhan:18} {r['file']:52} {rev}")
         if r["ghi_chu"]:
             print(f"            └ {r['ghi_chu']}")
+    for r in loi_schema:
+        print(f"{'schema':18} {r['file']:52} {len(r['loi_schema'])} lỗi")
+        for x in r["loi_schema"][:5]:
+            print(f"            └ {x}")
     print(f"\n[provenance] {len(ket_qua)} artifact: "
           f"{len(ket_qua) - len(chet) - len(lech) - len(da_biet)} ok · {len(lech)} lệch · "
-          f"{len(da_biet)} đã-biết · {len(chet)} CHẾT-MỚI")
+          f"{len(da_biet)} đã-biết · {len(chet)} CHẾT-MỚI · {len(loi_schema)} lỗi schema")
     ten_file = {r["file"] for r in ket_qua}
     treo = [k for k in CHO_PHEP if k[0] not in ten_file]
     for ten, _rev in treo:
@@ -213,7 +248,12 @@ def main(argv=None) -> int:
               "trên cây sạch", file=sys.stderr)
     if lech and args.nghiem_lech:
         print(f"[provenance] --nghiem-lech: {len(lech)} rev `lech` ⇒ thoát 1", file=sys.stderr)
-    return 1 if (chet and args.nghiem) or (lech and args.nghiem_lech) else 0
+    if loi_schema and args.nghiem:
+        print(f"[provenance] --nghiem: {len(loi_schema)} artifact khai `git_dirty_code` sai kiểu/thiếu "
+              "khoá ⇒ thoát 1 (chuỗi 'false' là truthy: đọc artifact sẽ ra ngược nghĩa)",
+              file=sys.stderr)
+    return 1 if ((chet and args.nghiem) or (lech and args.nghiem_lech)
+                 or (loi_schema and args.nghiem)) else 0
 
 
 if __name__ == "__main__":

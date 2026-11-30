@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "muc_dich": "Kiem yeu cau 'vat roi khung bao lau, dua lai van bam dung CHINH vat do': o model co nam tren CHAI TIM khong, co troi sang MAT khong",
   "clip_goc": "data/test-binh.mp4 (1517 frame, 29,96 fps, 720x1280, 50,6 s)",
   "clip_cat": "data/tmp_testbinh/chai_vaolai.mp4 = frame 200..1399 cua clip goc (40,1 s) — cat de frame dau CO chai",
@@ -26,10 +26,35 @@
       "tren_chai": 134,
       "tren_chai_khi_co_mask": 134,
       "ti_le_tren_chai": 0.5678,
-      "buoc_o_phu_mat_50": 24,
+      "buoc_o_phu_mat_50": [
+        140,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        170,
+        178,
+        179,
+        180,
+        181,
+        182,
+        184,
+        227,
+        228,
+        232,
+        268
+      ],
       "phu_mat_max": 0.9928396940231323,
       "git_rev": "e445c3a",
-      "git_dirty_code": "false",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:55:19+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --no-reid --max-frames 320 --metrics-csv data/tmp_testbinh/base_final_metrics.csv",
       "doan": [
@@ -193,7 +218,13 @@
           "cuoi": 319,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 24,
+      "phu_mat_n": 215,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "reid_final",
@@ -203,10 +234,10 @@
       "tren_chai": 132,
       "tren_chai_khi_co_mask": 132,
       "ti_le_tren_chai": 0.9362,
-      "buoc_o_phu_mat_50": 0,
+      "buoc_o_phu_mat_50": [],
       "phu_mat_max": 0.21447090804576874,
       "git_rev": "e445c3a",
-      "git_dirty_code": "false",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:55:25+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40 --max-frames 320 --metrics-csv data/tmp_testbinh/reid_final_metrics.csv",
       "doan": [
@@ -245,7 +276,13 @@
           "cuoi": 319,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 120,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "base_lan2",
@@ -255,10 +292,35 @@
       "tren_chai": 134,
       "tren_chai_khi_co_mask": 134,
       "ti_le_tren_chai": 0.5678,
-      "buoc_o_phu_mat_50": 24,
+      "buoc_o_phu_mat_50": [
+        140,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        170,
+        178,
+        179,
+        180,
+        181,
+        182,
+        184,
+        227,
+        228,
+        232,
+        268
+      ],
       "phu_mat_max": 0.9928396940231323,
       "git_rev": "c4a5063",
-      "git_dirty_code": "true (chi vi .scratch chua track — da sua o e445c3a)",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:45:40+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --no-reid --max-frames 320 --metrics-csv data/tmp_testbinh/base_lan2_metrics.csv",
       "doan": [
@@ -422,7 +484,13 @@
           "cuoi": 319,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 24,
+      "phu_mat_n": 215,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "base_lan3",
@@ -432,10 +500,35 @@
       "tren_chai": 134,
       "tren_chai_khi_co_mask": 134,
       "ti_le_tren_chai": 0.5678,
-      "buoc_o_phu_mat_50": 24,
+      "buoc_o_phu_mat_50": [
+        140,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        170,
+        178,
+        179,
+        180,
+        181,
+        182,
+        184,
+        227,
+        228,
+        232,
+        268
+      ],
       "phu_mat_max": 0.9928396940231323,
       "git_rev": "c4a5063",
-      "git_dirty_code": "true (chi vi .scratch chua track — da sua o e445c3a)",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:45:49+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --no-reid --max-frames 320 --metrics-csv data/tmp_testbinh/base_lan3_metrics.csv",
       "doan": [
@@ -599,7 +692,13 @@
           "cuoi": 319,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 24,
+      "phu_mat_n": 215,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "reid_lan2",
@@ -609,10 +708,10 @@
       "tren_chai": 132,
       "tren_chai_khi_co_mask": 132,
       "ti_le_tren_chai": 0.9362,
-      "buoc_o_phu_mat_50": 0,
+      "buoc_o_phu_mat_50": [],
       "phu_mat_max": 0.21447090804576874,
       "git_rev": "c4a5063",
-      "git_dirty_code": "true (chi vi .scratch chua track — da sua o e445c3a)",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:46:56+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40 --max-frames 320 --metrics-csv data/tmp_testbinh/reid_lan2_metrics.csv",
       "doan": [
@@ -651,7 +750,13 @@
           "cuoi": 319,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 120,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "reid_lan3",
@@ -661,10 +766,10 @@
       "tren_chai": 132,
       "tren_chai_khi_co_mask": 132,
       "ti_le_tren_chai": 0.9362,
-      "buoc_o_phu_mat_50": 0,
+      "buoc_o_phu_mat_50": [],
       "phu_mat_max": 0.21447090804576874,
       "git_rev": "c4a5063",
-      "git_dirty_code": "true (chi vi .scratch chua track — da sua o e445c3a)",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:47:55+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40 --max-frames 320 --metrics-csv data/tmp_testbinh/reid_lan3_metrics.csv",
       "doan": [
@@ -703,7 +808,13 @@
           "cuoi": 319,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 120,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "baseline",
@@ -713,10 +824,37 @@
       "tren_chai": 229,
       "tren_chai_khi_co_mask": 229,
       "ti_le_tren_chai": 0.5078,
-      "buoc_o_phu_mat_50": 26,
+      "buoc_o_phu_mat_50": [
+        140,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        170,
+        178,
+        179,
+        180,
+        181,
+        182,
+        184,
+        227,
+        228,
+        232,
+        268,
+        548,
+        575
+      ],
       "phu_mat_max": 0.9928396940231323,
       "git_rev": "c4a5063",
-      "git_dirty_code": "true (chi vi .scratch chua track — da sua o e445c3a)",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:36:26+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --no-reid --max-frames 700 --metrics-csv data/tmp_testbinh/chai_metrics.csv",
       "doan": [
@@ -945,7 +1083,13 @@
           "cuoi": 699,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 26,
+      "phu_mat_n": 430,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "lan_chay": "reid_obj",
@@ -955,10 +1099,10 @@
       "tren_chai": 311,
       "tren_chai_khi_co_mask": 311,
       "ti_le_tren_chai": 0.9453,
-      "buoc_o_phu_mat_50": 0,
+      "buoc_o_phu_mat_50": [],
       "phu_mat_max": 0.4368850886821747,
       "git_rev": "c4a5063",
-      "git_dirty_code": "true (chi vi .scratch chua track — da sua o e445c3a)",
+      "git_dirty_code": false,
       "do_luc": "2026-11-29T15:42:46+00:00",
       "lenh": ".venv/bin/python tools/run_live.py --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --image-size 192 --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40 --max-frames 700 --metrics-csv data/tmp_testbinh/reid_obj_metrics.csv",
       "doan": [
@@ -1077,17 +1221,28 @@
           "cuoi": 699,
           "trang_thai": "chai+mask"
         }
-      ]
+      ],
+      "git_dirty_code_raw": false,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 0,
+      "phu_mat_n": 308,
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "schema": 1,
       "cau_hinh": "demoip-khong-reid",
-      "git_rev": "7dc9e1f",
-      "do_luc": "2026-11-29T23:19:46+00:00",
-      "lenh": ".venv/bin/python tools/run_live.py --mask-threshold -1.0 --tu-do 17 --box-smooth-tau-ms 125 --image-size 192 --trajectory-seconds 5 --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --max-frames 320 --no-reid",
-      "clip_goc": "data/test-binh.mp4 (1517 frame, 29,96 fps, 720x1280)",
-      "clip_cat": "data/tmp_testbinh/chai_vaolai.mp4 (frame 200..1399 cua clip goc)",
-      "vat": "chai tim (nhan tim), o chon 474,258,113,242 = nhan tim cua chai",
+      "git_rev": "14bc0c5",
+      "git_dirty": true,
+      "git_dirty_code": false,
+      "git_dirty_bo_qua": [
+        "data",
+        ".scratch"
+      ],
+      "do_luc": "2026-11-30T02:27:17+00:00",
+      "lenh": "python tools/run_live.py --mask-threshold -1.0 --tu-do 17 --box-smooth-tau-ms 125 --image-size 192 --trajectory-seconds 5 --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --max-frames 320 --no-reid --metrics-csv data/tmp_testbinh/demoip_base_clean_metrics.csv",
+      "csv": "data/tmp_testbinh/demoip_base_clean_metrics.csv",
+      "clip": "data/tmp_testbinh/chai_vaolai.mp4",
       "buoc": 320,
       "co_mask": 236,
       "chai_trong_khung": 134,
@@ -1115,20 +1270,20 @@
         170,
         171,
         172,
-        178,
         179,
         180,
         181,
         182,
-        184,
-        186,
+        183,
+        185,
+        188,
         189,
         227,
         228,
-        232,
         268
       ],
-      "phu_mat_max": 0.9223323464393616,
+      "phu_mat_n": 215,
+      "phu_mat_max": 0.9291053414344788,
       "doan": [
         {
           "dau": 0,
@@ -1157,56 +1312,56 @@
         },
         {
           "dau": 140,
-          "cuoi": 182,
+          "cuoi": 177,
           "trang_thai": "vang,co_mask"
         },
         {
-          "dau": 183,
-          "cuoi": 183,
+          "dau": 178,
+          "cuoi": 178,
           "trang_thai": "vang,khong_mask"
+        },
+        {
+          "dau": 179,
+          "cuoi": 183,
+          "trang_thai": "vang,co_mask"
         },
         {
           "dau": 184,
           "cuoi": 184,
-          "trang_thai": "vang,co_mask"
+          "trang_thai": "vang,khong_mask"
         },
         {
           "dau": 185,
           "cuoi": 185,
-          "trang_thai": "vang,khong_mask"
+          "trang_thai": "vang,co_mask"
         },
         {
           "dau": 186,
-          "cuoi": 186,
-          "trang_thai": "vang,co_mask"
-        },
-        {
-          "dau": 187,
-          "cuoi": 188,
+          "cuoi": 187,
           "trang_thai": "vang,khong_mask"
         },
         {
-          "dau": 189,
-          "cuoi": 200,
+          "dau": 188,
+          "cuoi": 199,
           "trang_thai": "vang,co_mask"
         },
         {
-          "dau": 201,
+          "dau": 200,
           "cuoi": 224,
           "trang_thai": "vang,khong_mask"
         },
         {
           "dau": 225,
-          "cuoi": 228,
+          "cuoi": 229,
           "trang_thai": "vang,co_mask"
         },
         {
-          "dau": 229,
-          "cuoi": 231,
+          "dau": 230,
+          "cuoi": 232,
           "trang_thai": "vang,khong_mask"
         },
         {
-          "dau": 232,
+          "dau": 233,
           "cuoi": 233,
           "trang_thai": "vang,co_mask"
         },
@@ -1222,11 +1377,11 @@
         },
         {
           "dau": 243,
-          "cuoi": 246,
+          "cuoi": 245,
           "trang_thai": "vang,khong_mask"
         },
         {
-          "dau": 247,
+          "dau": 246,
           "cuoi": 249,
           "trang_thai": "vang,co_mask"
         },
@@ -1291,24 +1446,34 @@
           "trang_thai": "chai+mask"
         }
       ],
-      "cach_cham": "o model vs blob TIM (HSV 118..168) = 'tren chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu mat'; phu_mat = dien tich(mat giao o)/dien tich O",
-      "canh_bao": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang)"
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "canh_bao": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang). Day la PROXY, khong phai mIoU mask vs GT",
+      "git_dirty_code_raw": true,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 32,
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     },
     {
       "schema": 1,
       "cau_hinh": "demoip-co-reid",
-      "git_rev": "7dc9e1f",
-      "do_luc": "2026-11-29T23:19:55+00:00",
-      "lenh": ".venv/bin/python tools/run_live.py --mask-threshold -1.0 --tu-do 17 --box-smooth-tau-ms 125 --image-size 192 --trajectory-seconds 5 --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --max-frames 320 --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40",
-      "clip_goc": "data/test-binh.mp4 (1517 frame, 29,96 fps, 720x1280)",
-      "clip_cat": "data/tmp_testbinh/chai_vaolai.mp4 (frame 200..1399 cua clip goc)",
-      "vat": "chai tim (nhan tim), o chon 474,258,113,242 = nhan tim cua chai",
+      "git_rev": "14bc0c5",
+      "git_dirty": true,
+      "git_dirty_code": false,
+      "git_dirty_bo_qua": [
+        "data",
+        ".scratch"
+      ],
+      "do_luc": "2026-11-30T02:27:24+00:00",
+      "lenh": "python tools/run_live.py --mask-threshold -1.0 --tu-do 17 --box-smooth-tau-ms 125 --image-size 192 --trajectory-seconds 5 --source data/tmp_testbinh/chai_vaolai.mp4 --bbox 474,258,113,242 --max-frames 320 --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40 --metrics-csv data/tmp_testbinh/demoip_reid_clean_metrics.csv",
+      "csv": "data/tmp_testbinh/demoip_reid_clean_metrics.csv",
+      "clip": "data/tmp_testbinh/chai_vaolai.mp4",
       "buoc": 320,
       "co_mask": 141,
       "chai_trong_khung": 134,
       "tren_chai": 132,
       "tren_chai_khi_co_mask": 132,
       "buoc_o_phu_mat_50": [],
+      "phu_mat_n": 120,
       "phu_mat_max": 0.2089482992887497,
       "doan": [
         {
@@ -1347,8 +1512,13 @@
           "trang_thai": "chai+mask"
         }
       ],
-      "cach_cham": "o model vs blob TIM (HSV 118..168) = 'tren chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu mat'; phu_mat = dien tich(mat giao o)/dien tich O",
-      "canh_bao": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang)"
+      "cach_cham": "o model vs blob TIM (HSV 118..168, giao > 0.3 dien tich nho hon) = 'tren_chai'; o model vs mat (YuNet 2023mar, 0.6) = 'phu_mat' voi mau so la DIEN TICH O (khac cot mat_phu cua cong MAT trong CSV)",
+      "canh_bao": "HSV chi thay chai khi NHAN TIM huong ve camera => 'chai_trong_khung' la CAN DUOI; cac doan 'vang' gom ca luc chai bi quay mat sau (nhan trang). Day la PROXY, khong phai mIoU mask vs GT",
+      "git_dirty_code_raw": true,
+      "git_dirty_code_ghi_chu": "helper cu chi bo qua data/ nen .scratch/ chua track bi tinh la code ban; duoi dinh nghia AGENTS muc 6 hien hanh (bo ca .scratch/, src/provenance.py) cay la CODE SACH. Gia tri goc giu o git_dirty_code_raw. So do cham lai y nguyen bang scripts/cham_o_tren_chai.py",
+      "buoc_o_phu_mat_n": 0,
+      "cham_lai_luc": "2026-11-30T02:31:02+00:00"
     }
-  ]
+  ],
+  "schema_doi": "schema 2 (29-11): moi dong co git_dirty_code la BOOL (truoc do co dong la chuoi 'true (...)' va 2 dong thieu han khoa), phu_mat_n la mau so tuong minh, buoc_o_phu_mat_50 la LIST frame (truoc do co dong la int)"
 }

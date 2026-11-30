@@ -404,9 +404,13 @@ thành "294–295 / trễ 2–3 bước".
 
 ```bash
 ./run gt --clip data/tmp_testbinh/chai_vaolai.mp4 --ten chai_tim \
-  --nguoi-gan "<tên người tô>" --phuong-phap-gt "tô tay trên gợi ý HSV" \
+  --nguoi-gan "<tên người tô>" \
   --frames 30,140,150,200,260,292,294,300,350,400,500
-# tô silhouette chai; frame chai vắng để TRỐNG (= GT rỗng, hợp lệ)
+# tô silhouette chai; frame chai vắng thì bấm nút "không có vật" của UI (ghi `gt_rong` vào
+# index.json) — đừng để trống rồi hiểu ngầm, `score_miou` chỉ bỏ chấm khi index khai `gt_rong`.
+# Đính chính 29-11: `--phuong-phap-gt` là cờ của `score_miou lbl`, KHÔNG phải của `gt_gan_nhanh`
+# (bản log trước ghi sai ⇒ lệnh sẽ chết với "unrecognized arguments"); `gt_gan_nhanh` tự ghi
+# `phuong_phap_gt` vào index.json.
 ./run miou score --gt docs/gt/chai_tim --pred-dir data/tmp_testbinh/masks_khong_reid \
   --out data/miou_chai_tim_khong_reid.json
 ./run miou score --gt docs/gt/chai_tim --pred-dir data/tmp_testbinh/masks_reid \
@@ -432,3 +436,34 @@ Ba điều phải nói kèm khi trích số:
 `gt_noise._dirty_code() = (True, False)`, `measure_hud_jitter._git_dirty_code() = False` — trước bản
 sửa cả ba đều `True` (đúng lỗi ticket mô tả). `./run lint` xanh · `./run test` **2 493 passed**,
 6 deselected (345 s) · `tests/test_provenance_git.py` 19 ca phân loại + 5 đường, lật cờ cả hai chiều.
+
+## Bổ sung 29-11 (khuya) — review độc lập: 3 P1, đã sửa cả 3
+
+**Ai review:** Mistral Vibe CLI (`pi__vibe`; model khác, ngữ cảnh mới, chế độ **chỉ đọc**). Tool `task`
+(HerdR) hỏng **3 lần** ở `reviewer`/`general`/`explore` ("Failed to create herdr execution pane") ⇒
+theo §9.3 phải đổi đường; ghi lại đây vì lỗi lặp lại nhiều lần.
+
+**Phạm vi:** `git diff 5596a18..HEAD` (6 commit).
+
+| # | mức | phát hiện | đã sửa |
+|---|---|---|---|
+| 1 | P1 | Artefact khai `git_dirty_code` là **chuỗi** `"false"` (truthy trong Python!) và **2/10 dòng thiếu hẳn khoá**; cổng `check_artifact_provenance` chỉ so `git_rev` nên cả hai lọt CI | `schema 2`: mọi dòng **bool**, giá trị gốc giữ ở `git_dirty_code_raw` + lý do ở `git_dirty_code_ghi_chu`; `buoc_o_phu_mat_50` thành **list** (trước có dòng là int) + `phu_mat_n`/`buoc_o_phu_mat_n` là mẫu số tường minh. Cổng thêm `kiem_kieu_provenance()` (bắt chuỗi + dòng thiếu khoá **khi dòng khác trong cùng list có khai**) + **6 test**; luật cố ý HẸP vì bắt mọi dict có `lenh` sẽ đỏ **113 dòng** artifact schema cũ ⇒ cổng mất tác dụng |
+| 2 | P1 | Câu trong AGENTS §6 ("các dòng 320 bước đo trên cây sạch `e445c3a`, `git_dirty_code=false`") **sai theo từng dòng** | viết lại theo từng dòng: 2 dòng `e445c3a`, 6 dòng `c4a5063`, 2 dòng `demoip` đo lại tại `14bc0c5` |
+| 3 | P1 | Script chấm nằm ở `.scratch/cham_chai.py` (**chưa track**) ⇒ số "ô phủ mặt" không tái lập trên clone sạch, và chính nó sinh ra dòng thiếu khoá | thành `scripts/cham_o_tren_chai.py` (`14bc0c5`), CLI thật, provenance lấy từ `src/provenance`; thêm `phu_mat_n` |
+
+**Đo lại để chứng minh, không chỉ sửa chữ** (cùng clip/ô/cờ, cây sạch `14bc0c5`):
+
+- Chấm lại **cả 8 dòng cũ** bằng script mới: `buoc / co_mask / tren_chai / tren_chai_khi_co_mask /
+  số bước phủ mặt / phu_mat_max` **trùng khít** ⇒ số cũ không phải "đoán"; khác biệt duy nhất là tôi
+  làm tròn khi so.
+- Chạy lại **2 dòng `demoip`** (bộ cờ đang ship, re-ID tắt): `320 bước · co_mask 236 · trên chai
+  134/236 = 56,8 % · ô phủ mặt 32/215 (max 0,93)`; thêm `--reid-cue object`: `141 · 132/141 = 93,6 %
+  · 0/120 (max 0,21)`.
+- **33 → 32/215**: chênh **1 bước** giữa hai lần chấm cùng cấu hình. Mẫu số là **215**, không phải
+  320, vì bước không có ô thì không chấm được — đúng lý do phải có `phu_mat_n`.
+- Cổng provenance trên toàn `data/`: **157 artifact · 0 lỗi schema**;
+  `tests/test_check_artifact_provenance.py` + `tests/test_provenance_git.py` = **53 passed**.
+
+**Còn nợ:** (a) mIoU mask vs GT — cần **người** tô 11 frame (lệnh ở mục trên); (b) review **vòng 2**
+trên chính phần vừa sửa (P1 của lượt này **chưa** được review lại); (c) ticket
+`.scratch/provenance-scratch/ticket-4-cho-con-sot.md` chưa được track nên nằm ngoài git.
