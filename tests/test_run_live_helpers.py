@@ -590,6 +590,43 @@ class TestGitDirtyBoQuaScratch:
     def test_cay_sach(self, monkeypatch):
         assert self._status(monkeypatch, []) == (False, False)
 
+    def test_tran_thoi_gian_git_status_rong_hon_so_do(self, monkeypatch):
+        """02-12: trần `timeout=10` sát số đo 9,7 s ⇒ `git_dirty` ra `null` NGẪU NHIÊN.
+
+        Hai lần chạy liền nhau trên CÙNG một cây cho `git_dirty_code: null` rồi `false` — provenance
+        "khi có khi không" đúng lớp lỗi `run_info` sinh ra để chống. Trần phải rộng hơn số đo nhiều.
+        """
+        import subprocess
+
+        from tools import run_live
+
+        da_dung = {}
+
+        class X:
+            stdout = ""
+
+        def gia(*a, **k):
+            da_dung.update(k)
+            return X()
+
+        monkeypatch.setattr(subprocess, "run", gia)
+        run_live._git_dirty()
+        assert da_dung.get("timeout") is not None, "phải có trần (không được chờ vô hạn)"
+        assert da_dung["timeout"] >= 30, f"trần {da_dung['timeout']} s quá sát số đo 9,7 s"
+
+    def test_git_status_het_gio_van_tra_none_chu_khong_nem(self, monkeypatch):
+        """Hết giờ ⇒ `(None, None)` (CHƯA BIẾT), KHÔNG được ném: provenance không làm chết phiên đo."""
+        import subprocess
+
+        from tools import run_live
+
+        def het_gio(*a, **k):
+            raise subprocess.TimeoutExpired(cmd="git", timeout=1)
+
+        monkeypatch.setattr(subprocess, "run", het_gio)
+        assert run_live._git_dirty() == (None, None)
+
+
 
 class TestGoiLaiNghiBuoc:
     """02-12: cổng nghỉ dò lại phải có CỜ (`0` = tái lập số trước 02-12) và phải tự khai trong
@@ -641,11 +678,24 @@ class TestGoiLaiNghiBuoc:
         assert _make_reid_session(None, self._args("--reid-goi-lai-nghi-buoc", "0")
                                   ).goi_lai_nghi_buoc == 0
 
-    def test_reid_tat_thi_run_info_ghi_none(self, tmp_path):
+    @staticmethod
+    def _khong_goi_git(monkeypatch):
+        """ + `git status` mất ~18 s trên `/mnt/d` của WSL ⇒ test phải GIẢ.
+
+        Không giả thì hai test này chiếm 37 s của làn nhanh và phụ thuộc tải đĩa (đo 02-12).
+        """
+        from tools import run_live
+
+        monkeypatch.setattr(run_live, "_git_rev", lambda: "deadbee")
+        monkeypatch.setattr(run_live, "_git_dirty", lambda: (False, False))
+
+    def test_reid_tat_thi_run_info_ghi_none(self, tmp_path, monkeypatch):
         """Re-ID tắt ⇒ `None` (CHƯA ĐO), không phải `0`/`{}` — bẫy "0/None ≠ đã đo"."""
         import json
 
         from tools.run_live import build_parser, _write_run_info
+
+        self._khong_goi_git(monkeypatch)
 
         a = build_parser().parse_args(["--source", "0",
                                        "--metrics-csv", str(tmp_path / "n_metrics.csv")])
@@ -654,11 +704,12 @@ class TestGoiLaiNghiBuoc:
         assert d["reid_goi_lai_nghi_buoc"] is None
         assert d["reid_ly_do_dem"] is None
 
-    def test_reid_bat_thi_khai_gia_tri_va_dem(self, tmp_path):
+    def test_reid_bat_thi_khai_gia_tri_va_dem(self, tmp_path, monkeypatch):
         import json
 
         from tools.run_live import _make_reid_session, _write_run_info
 
+        self._khong_goi_git(monkeypatch)
         a = self._args("--metrics-csv", str(tmp_path / "c_metrics.csv"))
         session = _make_reid_session(None, a)
         _write_run_info(a, metrics=None)

@@ -243,6 +243,14 @@ def _git_rev() -> str:
         return "unknown"
 
 
+# Trần thời gian cho `git status --porcelain` (đo 02-12: **9,7 s** trên `/mnt/d` của WSL khi `.scratch/`
+# có nhiều frame mask chưa track). Trần cũ **10 s** sát đúng số đo ⇒ `_git_dirty()` trả `(None, None)`
+# NGẪU NHIÊN: cùng một cây, lần chạy 1 ra `git_dirty_code: null`, lần chạy 2 ra `false` — đúng loại
+# provenance "khi có khi không" mà `run_info` sinh ra để chống. `(None, None)` vẫn là giá trị hợp lệ
+# (không phải repo), nhưng KHÔNG được xảy ra vì hết giờ một cách tình cờ.
+_GIT_STATUS_TIMEOUT_S = 60
+
+
 def _git_dirty() -> tuple:
     """`(git_dirty, git_dirty_code)`; `(None, None)` = không hỏi được (không phải repo/hỏng git).
 
@@ -256,7 +264,7 @@ def _git_dirty() -> tuple:
     """
     try:
         out = subprocess.run(["git", "status", "--porcelain"], capture_output=True,
-                             text=True, check=True, timeout=10).stdout
+                             text=True, check=True, timeout=_GIT_STATUS_TIMEOUT_S).stdout
     # BUG THẬT 21-11 (phiên `demoip_1121-103854`): hàm này chạy trong `finally` sau Ctrl+C ⇒
     # `subprocess.run` ném **KeyboardInterrupt** ⇒ mất `run_info` VÀ bản H.264 hỏng (moov atom
     # not found). Cleanup KHÔNG được ném: bắt cả KeyboardInterrupt ở đây (Ctrl+C lần hai vẫn thoát
