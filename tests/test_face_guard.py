@@ -326,3 +326,18 @@ class TestCoMoiDanLai:
         assert cong.do_gan_day()["moi"] is False
         assert bo.n_goi == 2, "không được dò lại ở bước ngay sau `chon()`"
         assert cong.do_gan_day()["n_mat"] == 1, "mặt của lúc chọn, không phải danh sách rỗng"
+
+
+class TestCongCam:
+    """30-11 (P3 review): cổng CÂM (thiếu model YuNet) không được ghi `moi = 1`.
+
+    `BoDoMat.detect` nuốt lỗi và trả `[]` ⇒ nếu vẫn khai "dò thật" thì CSV đọc thành "frame này không
+    có mặt" thay vì "không dò được" — đúng bẫy `0/None ≠ đã đo`.
+    """
+
+    def test_thieu_model_thi_moi_la_None(self):
+        cong = CongMat(bo_do=BoDoMat(model="/khong/co/mat.onnx"))
+        assert cong.kiem(np.zeros((64, 64, 3), np.uint8), (10, 10, 40, 40)) is False
+        gd = cong.do_gan_day()
+        assert gd["moi"] is None, "cổng CÂM ⇒ chưa dò được, không phải 'dò thật mà 0 mặt'"
+        assert gd["n_mat"] == 0

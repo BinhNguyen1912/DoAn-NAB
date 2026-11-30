@@ -50,3 +50,12 @@ class TestDoanDai:
 
     def test_khong_an_buoc_nao(self):
         assert _doan([]) == [] and _doan_dai([]) == []
+
+
+class TestNguongRuntime:
+    def test_nguong_runtime_duoc_chen_vao_luoi_va_danh_dau(self):
+        chi_tiet = [_c(0, phu=0.9, chua=0.55, tam=True)]
+        dc = duong_cong(chi_tiet, nguong_phu=0.5, nguong_chua=(0.5, 0.6), nguong_runtime=0.55)
+        assert [d["nguong_chua"] for d in dc] == [0.5, 0.55, 0.6]
+        assert [d["la_runtime"] for d in dc] == [False, True, False]
+        assert [d["dat_tho_n"] for d in dc] == [1, 1, 0]

@@ -53,12 +53,35 @@ from do_bam_sang_mat import (  # noqa: E402
     MAT_MODEL_MAC_DINH, _git, _loadavg_1m, _o_tu_tam, _so, _ti_le_phu, _ti_le_bu,
     _thoi_diem_buoc,
 )
+from src.provenance import la_code_ban, mo_ta_bo_qua  # noqa: E402
 
 
 def _ghi_chu(phu_mat, bam_mat, mask_area, nghi):
     """Một bước có phải "hệ ĐANG VẼ mask trên mặt" không (ca người dùng thấy) — cùng định nghĩa
     `phu_mat_co_mask` của `do_bam_sang_mat.py`: phủ mặt + mask còn + không ở trạng thái nghi."""
     return bool(phu_mat) and bool(mask_area) and not bool(nghi)
+
+
+def _buoc_chi_tiet(i, r, o, phu, co_mat):
+    """Một bước → dict để chấm. HÀM THUẦN, và là **nguồn duy nhất** của bộ khoá.
+
+    Vì sao tách ra: bản trước `_do()` tự dựng dict với khoá `mat_moi_csv` còn `_tong_hop()` đọc khoá
+    `mat_moi` ⇒ trên đường chạy thật `tuoi` luôn `True`, tức **việc "chỉ chấm bước dò tươi" là no-op**
+    mà test vẫn xanh (test tự dựng dict bằng khoá khác). Nay `_do()` và test dùng **cùng** hàm này.
+    """
+    mat_moi = getattr(r, "mat_moi", None)
+    return {
+        "buoc": i, "frame_idx": int(r.frame_idx),
+        "co_o": o is not None, "co_mat": co_mat, "phu_mat": phu,
+        "bam_mat": None if r.bam_mat is None else bool(r.bam_mat),
+        "mask_area": _so(r.mask_area), "nghi": bool(r.nghi_doi_tuong),
+        "latency_ms": round(float(r.latency_ms or 0.0), 1),
+        # Nguyên liệu cổng ghi trong CSV (29-11): có ⇒ chấm lại được offline, KHÔNG cần dò mặt lại.
+        "mat_phu_csv": _so(getattr(r, "mat_phu", None)),
+        # 30-11: `False` = bước đó cổng dùng lại danh sách mặt của lần dò TRƯỚC (cách 1…`moi_buoc-1`
+        # bước) ⇒ `mat_phu_csv`/`bam_mat` không phải phép đo của frame này (xem `_tong_hop`).
+        "mat_moi": None if mat_moi is None else bool(mat_moi),
+    }
 
 
 def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
@@ -84,6 +107,7 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
         "buoc_phu_mat": 0,         # ô che > nguong_phu diện tích một mặt
         "buoc_phu_mat_do_duoc": 0,  # ...có cổng để chấm VÀ mặt dò tươi (mẫu số của `recall`)
         "buoc_phu_mat_dan_lai": 0,  # ...nhưng số của cổng là mặt DÁN LẠI ⇒ không dùng chấm recall
+        "buoc_phu_mat_khong_cham": 0,  # ...hoặc bước đó cổng KHÔNG chấm (mask rỗng / cổng tắt)
         "buoc_phu_mat_co_mask": 0,  # ca người dùng thấy: mask vẫn được vẽ trên mặt
         "cong_bat": 0,             # `bam_mat = 1`
         "cong_bat_moi": 0,         # ...và mặt dò tươi (mẫu số của `chinh_xac`)
@@ -93,6 +117,7 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
         "cong_bat_oan_dan_lai": 0,  # ...trên bước dán lại (chỉ dùng cho `chinh_xac_gop`)
         "cong_bo_sot": 0,          # ô phủ mặt mà KHÔNG ẩn, ở bước dò tươi
         "cong_bo_sot_dan_lai": 0,  # ...ở bước dán lại: KHÔNG phải bằng chứng cổng bỏ sót
+        "cong_bo_sot_khong_cham": 0,  # ...ở bước cổng KHÔNG chấm (mask rỗng / cổng tắt)
         "cong_chua_cham": 0,       # KHÔNG có cổng ⇒ không có phán quyết nào để chấm
         "buoc_mat_moi": 0,         # số bước YuNet dò THẬT
         "buoc_mat_dan_lai": 0,     # số bước dùng lại danh sách mặt của bước trước
@@ -105,9 +130,14 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
         bat = bool(b.get("bam_mat")) if co_cong else None
         mask = b.get("mask_area")
         mat_moi = b.get("mat_moi")
-        # `None` (CSV cũ / cổng không chấm) ⇒ coi như tươi: giữ nguyên hành vi trước 30-11, và
-        # `mat_moi_co_cot` cho người đọc biết là file này KHÔNG phân biệt được.
-        tuoi = mat_moi is not False
+        # CSV **có** cột `mat_moi` ⇒ chỉ bước `mat_moi is True` là phép đo của frame đó. `None` ở đây
+        # nghĩa là bước đó cổng KHÔNG chấm (mask rỗng / cổng tắt do ô chọn) ⇒ không dùng làm mẫu số
+        # (bẫy `0/None ≠ đã đo`). CSV **không** có cột (trước 30-11) ⇒ coi như tươi, giữ hành vi cũ.
+        if d["mat_moi_co_cot"]:
+            loai = "tuoi" if mat_moi is True else ("dan_lai" if mat_moi is False else "khong_cham")
+        else:
+            loai = "tuoi"
+        tuoi = loai == "tuoi"
         if mat_moi is True:
             d["buoc_mat_moi"] += 1
         elif mat_moi is False:
@@ -119,10 +149,9 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
             d["buoc_co_mat"] += 1
         if co_phu:
             d["buoc_phu_mat"] += 1
-            if co_cong and tuoi:
-                d["buoc_phu_mat_do_duoc"] += 1
-            elif co_cong:
-                d["buoc_phu_mat_dan_lai"] += 1
+            if co_cong:
+                d["buoc_phu_mat_" + {"tuoi": "do_duoc", "dan_lai": "dan_lai",
+                                     "khong_cham": "khong_cham"}[loai]] += 1
             if _ghi_chu(True, bat, mask, b.get("nghi")):
                 d["buoc_phu_mat_co_mask"] += 1
         if bat is None:
@@ -133,14 +162,15 @@ def _tong_hop(buoc, nguong_phu=0.5, co_cong=True):
             if tuoi:
                 d["cong_bat_moi"] += 1
             if co_phu:
-                d["cong_bat_dung" if tuoi else "cong_bat_dung_dan_lai"] += 1
+                d["cong_bat_" + ("dung" if tuoi else "dung_dan_lai")] += 1
             else:
-                d["cong_bat_oan" if tuoi else "cong_bat_oan_dan_lai"] += 1
+                d["cong_bat_" + ("oan" if tuoi else "oan_dan_lai")] += 1
             if mask:
                 d["dien_tich_mask_bi_an"] += float(mask)
                 d["buoc_bi_an_con_mask"] += 1
         elif co_phu:
-            d["cong_bo_sot" if tuoi else "cong_bo_sot_dan_lai"] += 1
+            d[{"tuoi": "cong_bo_sot", "dan_lai": "cong_bo_sot_dan_lai",
+               "khong_cham": "cong_bo_sot_khong_cham"}[loai]] += 1
     d["dien_tich_mask_bi_an"] = round(d["dien_tich_mask_bi_an"], 1)
     # Mẫu số của recall = số bước phủ mặt MÀ CÓ CỔNG ĐỂ CHẤM. Phiên đối chứng (không cổng) ⇒ `None`
     # ("chưa đo"), không phải 0 — bẫy "0/None ≠ đã đo" đã gặp 3 lần trong repo.
@@ -237,19 +267,7 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
                 co_mat = True
                 if o is not None:
                     phu = max(_ti_le_phu(o, tuple(m[:4])) for m in mat)
-        buoc.append({
-            "buoc": i, "frame_idx": int(r.frame_idx),
-            "co_o": o is not None, "co_mat": co_mat, "phu_mat": phu,
-            "bam_mat": None if r.bam_mat is None else bool(r.bam_mat),
-            "mask_area": _so(r.mask_area), "nghi": bool(r.nghi_doi_tuong),
-            "latency_ms": round(float(r.latency_ms or 0.0), 1),
-            # Nguyên liệu cổng ghi trong CSV (29-11): có ⇒ chấm lại được offline, KHÔNG cần dò mặt lại.
-            "mat_phu_csv": _so(getattr(r, "mat_phu", None)),
-            # 30-11: `False` = bước đó cổng dùng lại danh sách mặt của bước TRƯỚC ⇒ `mat_phu_csv` và
-            # `bam_mat` không phải phép đo của frame này (xem `_tong_hop`).
-            "mat_moi_csv": (None if getattr(r, "mat_moi", None) is None
-                            else bool(getattr(r, "mat_moi"))),
-        })
+        buoc.append(_buoc_chi_tiet(i, r, o, phu, co_mat))
     cap.release()
 
     tong = _tong_hop(buoc, nguong_phu, co_cong=bool(cong_mat) and not tat_do_o_chon)
@@ -262,10 +280,12 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
     tong["nguyen_lieu_tong"] = len(co_mask)
     # `.scratch/` là VÙNG NHÁP do AGENTS §8 quy định (ticket/plan/log tạm) — không phải source. Tính nó
     # vào `git_dirty_code` là báo bẩn GIẢ: đo trên cây sạch vẫn ra `dirty_code=True` (đã gặp 29-11, 2
-    # lần) ⇒ artifact không bao giờ tái lập được. Bỏ qua `.scratch` và **khai rõ** đã bỏ qua cái gì.
+    # lần) ⇒ artifact không bao giờ tái lập được. Dùng **một** định nghĩa duy nhất của repo
+    # (`src/provenance.la_code_ban`) thay vì tự viết lại pathspec ở đây (review độc lập 30-11, P3).
+    porcelain = _git("status", "--porcelain") or ""
     rev = _git("rev-parse", "--short", "HEAD")
-    dirty_all = bool(_git("status", "--porcelain") or "")
-    dirty_code = bool(_git("status", "--porcelain", "--", ".", ":!data", ":!.scratch") or "")
+    dirty_all = bool(porcelain)
+    dirty_code = la_code_ban(porcelain)
     payload = {
         "schema": 1,
         "cau_hoi": "cổng MẶT ẩn ĐÚNG chỗ (ô bám phủ mặt) hay ẩn OAN, và ẩn được bao nhiêu mask",
@@ -282,11 +302,23 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
         "processed": getattr(summary, "processed", None),
         "bam_mat_n": getattr(summary, "bam_mat_n", None),
         "tong": tong,
+        # 30-11: `cong_bo_sot`/`cong_bat_dung`/`cong_bat_oan`/`buoc_phu_mat_do_duoc` GIỮ NGUYÊN TÊN
+        # nhưng từ 30-11 chỉ đếm bước DÒ TƯƠI (`mat_moi = 1`) ⇒ artifact trước/sau 30-11 so cùng tên là
+        # so hai định nghĩa. Khai tường minh để người đọc file không phải đoán.
+        "dinh_nghia": {
+            "cong_bat": "mọi bước cổng ẩn (mọi mẫu số) — so được với `bam_mat_n` của CSV",
+            "cong_bat_dung": "ẩn VÀ ô phủ mặt, chỉ bước mặt DÒ TƯƠI (tử số `recall`)",
+            "cong_bat_oan": "ẩn mà ô KHÔNG phủ mặt, chỉ bước DÒ TƯƠI",
+            "cong_bo_sot": "ô phủ mặt mà KHÔNG ẩn, chỉ bước DÒ TƯƠI (bước dán lại ở `*_dan_lai`)",
+            "buoc_phu_mat_do_duoc": "mẫu số `recall` = bước phủ mặt + cổng CÓ chấm + mặt DÒ TƯƠI",
+            "recall_gop/chinh_xac_gop": "mẫu số GỘP cả bước dán lại = định nghĩa trước 30-11 (để so số cũ)",
+            "mat_moi": "1 = YuNet dò thật ở bước đó; 0 = dùng lại danh sách mặt của lần dò trước",
+        },
         "giay_chay": round(time.perf_counter() - t0, 1),
         "git_rev": rev,
         "git_dirty": dirty_all,
         "git_dirty_code": dirty_code,
-        "git_dirty_bo_qua": ["data", ".scratch"],
+        "git_dirty_bo_qua": mo_ta_bo_qua(),
         "lenh": " ".join(["python"] + sys.argv),
         "do_luc": datetime.now().isoformat(timespec="seconds"),
         "loadavg_1m": _loadavg_1m(),

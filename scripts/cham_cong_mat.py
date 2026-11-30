@@ -70,6 +70,22 @@ def doc_csv(duong: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
+def _trong_git(duong: Path) -> bool:
+    """File có nằm trong git không (`git ls-files`) — clip 17 MB của phép đo 30-11 thì **không**.
+
+    Vì sao phải khai: `git_dirty_code = false` + `lenh` đầy đủ vẫn KHÔNG có nghĩa "clone sạch tái lập
+    được" khi chính clip nguồn bị `.gitignore` (bài học 25-11: test/artifact phụ thuộc file không commit
+    thì xanh ở máy dev, đỏ ở CI).
+    """
+    try:
+        rel = duong.resolve().relative_to(_REPO).as_posix()
+    except ValueError:
+        return False
+    kq = subprocess.run(["git", "-C", str(_REPO), "ls-files", "--error-unmatch", rel],
+                        capture_output=True, text=True)
+    return kq.returncode == 0
+
+
 def _doan(buoc: list[int]) -> list[dict]:
     """Gom các bước liên tiếp thành đoạn `[dau, cuoi]` (để báo cáo, không phải đại lượng đo)."""
     ra: list[dict] = []
@@ -83,19 +99,26 @@ def _doan(buoc: list[int]) -> list[dict]:
 
 
 def duong_cong(chi_tiet: list[dict], nguong_phu: float,
-               nguong_chua: tuple[float, ...] = (0.5, 0.6, 0.7, 0.8, 0.9)) -> list[dict]:
+               nguong_chua: tuple[float, ...] = (0.5, 0.6, 0.7, 0.8, 0.9),
+               nguong_runtime: float | None = None) -> list[dict]:
     """Đường cong ngưỡng của **chính luật cổng** (`tam ∧ phu ≥ nguong_phu ∧ chua ≥ X`).
 
     Vì sao có: mọi câu "cổng bắt được bao nhiêu %" đều phải nói **ngưỡng nào**, nếu không thì "32 bước
     ô phủ mặt" (tiêu chí `∩/diện tích MẶT ≥ 0,5` của `cham_o_tren_chai.py`) và "10 bước đạt luật cổng"
     (`chua ≥ 0,6`) bị đọc như hai con số của cùng một đại lượng. HÀM THUẦN, không I/O.
+
+    `nguong_runtime` = ngưỡng `chua` **đang chạy**; nó được chèn vào lưới và đánh dấu `la_runtime`
+    (review độc lập 30-11, P3: lưới cứng `0,5…0,9` làm người đọc tưởng `0,5` là luật đang chạy).
     """
+    luoi = sorted({float(x) for x in nguong_chua} | ({float(nguong_runtime)}
+                                                     if nguong_runtime is not None else set()))
     ra = []
-    for x in nguong_chua:
+    for x in luoi:
         dat = [c for c in chi_tiet
                if c["da_cham"] and c["tam"] and c["phu"] >= nguong_phu and c["chua"] >= x]
         ra.append({
             "nguong_chua": x,
+            "la_runtime": nguong_runtime is not None and x == float(nguong_runtime),
             "dat_tho_n": len(dat),
             "dat_tho_moi_n": len([c for c in dat if c["moi"]]),
             "buoc": [c["buoc"] for c in dat],
@@ -206,7 +229,8 @@ def cham(clip: Path, rows: list[dict], o_chon_xywh: tuple[int, int, int, int],
         "bam_mat_doan_dai": _doan_dai(an),
         "bam_mat_pct": round(100.0 * len(an) / max(1, len(chi_tiet)), 2),
         # Đường cong ngưỡng của CHÍNH luật cổng: "cổng bắt bao nhiêu %" luôn phải nói ngưỡng nào.
-        "duong_cong_chua": duong_cong(chi_tiet, nguong_phu),
+        # `nguong_runtime` được chèn vào lưới + đánh dấu ⇒ không đọc nhầm 0,5 là luật đang chạy.
+        "duong_cong_chua": duong_cong(chi_tiet, nguong_phu, nguong_runtime=nguong_phu_mat),
         "cong_ms_trung_binh": round(ms_tong / max(1, len(chi_tiet)), 3),
         "cong_ms_tong": round(ms_tong, 1),
     }
@@ -227,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="dò mặt 1 lần mỗi N bước (runtime = 2 như `smooth_display`); `1` = dò MỌI "
                         "bước để chấm LUẬT, không lẫn artefact dán lại")
     p.add_argument("--out", default="")
+    p.add_argument("--ghi-de", dest="ghi_de", action="store_true",
+                   help="cho phép ghi đè file artifact đã tồn tại (mặc định TỪ CHỐI)")
     a = p.parse_args(argv)
 
     o_chon = tuple(int(v) for v in a.o_chon.replace(" ", "").split(","))
@@ -250,25 +276,45 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("    KHÔNG ẩn bước nào")
     for d in t["duong_cong_chua"]:
-        print(f"    luật `tam ∧ phu ≥ {t['nguong_phu']} ∧ chua ≥ {d['nguong_chua']}`:"
+        nhan = " (RUNTIME)" if d["la_runtime"] else ""
+        print(f"    luật `tam ∧ phu ≥ {t['nguong_phu']} ∧ chua ≥ {d['nguong_chua']}`{nhan}:"
               f" đạt thô {d['dat_tho_n']} (bước tươi {d['dat_tho_moi_n']})")
 
-    if a.out:
+    out = Path(a.out) if a.out else None
+    if out is not None and out.exists() and not a.ghi_de:
+        print(f"[LOI] {out} đã tồn tại — ghi đè artifact công bố phải nói rõ: thêm `--ghi-de`",
+              file=sys.stderr)
+        return 2
+    if out is not None and not a.lenh:
+        print("[CANH BAO] `--lenh` rỗng ⇒ artifact KHÔNG truy ngược được lệnh đã chạy "
+              "(truyền `--lenh \"<lệnh thật>\"`)", file=sys.stderr)
+
+    if out is not None:
         payload = {
             "schema": 1,
             "cau_hinh": a.cau_hinh,
             "clip": str(clip),
+            "clip_trong_git": _trong_git(clip),
             "csv": a.csv,
+            "csv_trong_git": _trong_git(Path(a.csv)),
             "o_chon_xywh": list(o_chon),
             "lenh": a.lenh,
             "do_luc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             **ghi_provenance(),
+            "gioi_han": [
+                "Replay CHÍNH `CongMat` trên CSV đã chạy + clip: KHÔNG nạp SAM 2, không phải mIoU mask vs GT.",
+                "`moi_buoc = 2` (như runtime) ⇒ nửa số bước là số DÁN LẠI (`moi = 0`); chấm LUẬT phải dùng `--moi-buoc 1`.",
+                "`phu` = phần diện tích Ô bị mặt phủ; `chua` = phần diện tích MẶT nằm trong ô ⇒ `chua` KHÁC "
+                "`buoc_o_phu_mat_50` của `cham_o_tren_chai.py` (cùng tử số, khác mẫu số).",
+                "YuNet @0,6 sót mặt nghiêng/khuất ⇒ `phu`/`chua` là CẬN DƯỚI.",
+                "MỘT clip, một ô chọn ⇒ không phải tỉ lệ của hệ.",
+            ],
             "tom_tat": t,
             "chi_tiet": ket_qua["chi_tiet"],
         }
-        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-        Path(a.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"  → {a.out}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"  → {out}")
     return 0
 
 

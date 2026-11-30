@@ -165,10 +165,15 @@ class CongMat:
         "không chấm" (bẫy `0/None ≠ đã đo`).
 
         `moi = False` nghĩa là bước đó **không dò mặt lại** (`moi_buoc = 2`) ⇒ `phu/chua/tam` là phép
-        so với **danh sách mặt của bước TRƯỚC**, không phải phép đo của frame này. Thiếu cờ này thì
-        người chấm offline không có cách nào phân biệt hai chuyện đó và đọc một cột "từng bước"
-        thành số liệu của từng bước (ticket `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`, ca
-        `binh2`: `mat_phu = 0,626` mà dò lại trên chính frame đó ra `phu_mat = 0,0`).
+        so với **danh sách mặt của lần dò TRƯỚC** (cách 1…`moi_buoc-1` bước), không phải phép đo của
+        frame này. Thiếu cờ này thì người chấm offline không có cách nào phân biệt hai chuyện đó và
+        đọc một cột "từng bước" thành số liệu của từng bước (ticket
+        `.scratch/cong-mat/ticket-mat-phu-la-so-cu.md`, ca `binh2`: `mat_phu = 0,626` mà dò lại trên
+        chính frame đó ra `phu_mat = 0,0`).
+
+        `moi = None` khi cổng **câm** (thiếu model YuNet ⇒ `BoDoMat.detect` trả `[]`): lúc đó "dò thật
+        mà thấy 0 mặt" và "không dò được" là hai chuyện khác nhau — ghi `True` sẽ thành "frame không
+        có mặt" (review độc lập 30-11, P3).
         """
         return dict(self._gan_day)
 
@@ -220,7 +225,7 @@ class CongMat:
         # Ghi nguyên liệu NGAY tại đây (không phải nơi khác) ⇒ CSV luôn khớp đúng bộ ba đã dùng để ra
         # quyết định, và chấm lại offline bằng ngưỡng nào cũng được.
         self._gan_day = {"phu": phu, "chua": chua, "tam": bool(tam), "n_mat": len(faces or ()),
-                         "moi": bool(self._moi)}
+                         "moi": None if self.hieu_luc is False else bool(self._moi)}
         dat = bool(tam) and phu >= self.nguong_phu and chua >= self.nguong_phu_mat
         if dat:
             self._dem += 1

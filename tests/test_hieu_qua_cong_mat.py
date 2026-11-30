@@ -178,3 +178,68 @@ class TestBuocMatDanLai:
         assert (t["cong_bat_oan"], t["cong_bat_oan_dan_lai"]) == (0, 1)
         assert t["chinh_xac"] is None, "không có phán quyết ở bước tươi ⇒ CHƯA ĐO ĐƯỢC (None)"
         assert t["chinh_xac_gop"] == 0.0
+
+
+class TestKhoaCuaDongBuoc:
+    """P0 review độc lập 30-11: `_do()` dựng dict với khoá `mat_moi_csv` còn `_tong_hop()` đọc `mat_moi`
+    ⇒ trên đường chạy thật `tuoi` luôn `True` và việc "chỉ chấm bước dò tươi" là **no-op** (test cũ
+    xanh vì tự dựng dict bằng khoá khác). Nay CẢ HAI dùng `_buoc_chi_tiet()`.
+    """
+
+    @staticmethod
+    def _rec(**kw):
+        from types import SimpleNamespace
+
+        d = {"frame_idx": 7, "bam_mat": False, "mask_area": 1200, "nghi_doi_tuong": False,
+             "latency_ms": 100.0, "mat_phu": 0.9, "mat_chua": 0.9, "mat_tam": True, "mat_moi": True}
+        d.update(kw)
+        return SimpleNamespace(**d)
+
+    def test_buoc_do_sinh_ra_dung_khoa_ma_tong_hop_doc(self):
+        from scripts.do_hieu_qua_cong_mat import _buoc_chi_tiet
+
+        buoc = _buoc_chi_tiet(0, self._rec(), o=(0, 0, 10, 10), phu=0.9, co_mat=True)
+        assert "mat_moi" in buoc, "khoá phải khớp `_tong_hop` (P0: `mat_moi_csv` làm việc sửa thành no-op)"
+        assert buoc["mat_moi"] is True
+
+        t = _tong_hop([buoc])
+        assert t["mat_moi_co_cot"] is True and t["buoc_mat_moi"] == 1
+
+    def test_buoc_dan_lai_sinh_ra_bo_sot_rieng(self):
+        from scripts.do_hieu_qua_cong_mat import _buoc_chi_tiet
+
+        buoc = _buoc_chi_tiet(0, self._rec(mat_moi=False), o=(0, 0, 10, 10), phu=0.9, co_mat=True)
+        t = _tong_hop([buoc])
+        assert (t["cong_bo_sot"], t["cong_bo_sot_dan_lai"]) == (0, 1)
+        assert t["buoc_phu_mat_do_duoc"] == 0, "mẫu số recall KHÔNG được chứa bước dán lại"
+
+    def test_csv_co_cot_ma_buoc_khong_cham_thi_khong_vao_mau_so(self):
+        """`mat_moi = None` trên CSV CÓ cột nghĩa là cổng KHÔNG chấm ⇒ không phải 'tươi' (P2 review)."""
+        from scripts.do_hieu_qua_cong_mat import _buoc_chi_tiet
+
+        rec = self._rec(mat_moi=None, bam_mat=None)
+        t = _tong_hop([_buoc_chi_tiet(0, rec, o=(0, 0, 10, 10), phu=0.9, co_mat=True),
+                       _buoc_chi_tiet(1, self._rec(), o=(0, 0, 10, 10), phu=0.9, co_mat=True)])
+        assert t["mat_moi_co_cot"] is True
+        assert t["buoc_phu_mat_do_duoc"] == 1 and t["buoc_phu_mat_khong_cham"] == 1
+        assert t["buoc_phu_mat_khong_cham"] == 1
+        assert t["cong_bo_sot_khong_cham"] == 1, "bước cổng KHÔNG chấm không được đếm là bỏ sót"
+
+
+class TestGopArtifact:
+    """`scripts/gop_cong_mat_theo_buoc.doi_chieu` — bảng "bước triệu chứng" vs "bước đạt luật cổng"."""
+
+    def test_tach_duoc_buoc_le_va_buoc_bi_tieu_chi_chan(self):
+        from scripts.gop_cong_mat_theo_buoc import doi_chieu
+
+        chi_tiet = [
+            {"buoc": 0, "da_cham": True, "tam": True, "phu": 0.9, "chua": 0.9, "bam_mat": True},
+            {"buoc": 1, "da_cham": True, "tam": True, "phu": 0.9, "chua": 0.9, "bam_mat": True},
+            {"buoc": 2, "da_cham": True, "tam": True, "phu": 0.9, "chua": 0.30, "bam_mat": False},
+            {"buoc": 3, "da_cham": True, "tam": True, "phu": 0.9, "chua": 0.9, "bam_mat": False},
+        ]
+        t = doi_chieu(chi_tiet, [0, 1, 2, 3], nguong_phu=0.5, nguong_chua=0.6)
+        assert t["dat_luat_cong"] == [0, 1, 3]
+        assert t["bi_tieu_chi_chan_n"] == 1, "bước 2 chỉ trượt ngưỡng `chua` ⇒ bị TIÊU CHÍ chặn"
+        assert t["dat_luat_le_tung_buoc"] == [3]
+        assert t["dat_luat_ma_khong_an"] == [3]
