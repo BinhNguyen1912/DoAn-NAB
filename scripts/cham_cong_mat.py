@@ -82,6 +82,36 @@ def _doan(buoc: list[int]) -> list[dict]:
     return ra
 
 
+def duong_cong(chi_tiet: list[dict], nguong_phu: float,
+               nguong_chua: tuple[float, ...] = (0.5, 0.6, 0.7, 0.8, 0.9)) -> list[dict]:
+    """Đường cong ngưỡng của **chính luật cổng** (`tam ∧ phu ≥ nguong_phu ∧ chua ≥ X`).
+
+    Vì sao có: mọi câu "cổng bắt được bao nhiêu %" đều phải nói **ngưỡng nào**, nếu không thì "32 bước
+    ô phủ mặt" (tiêu chí `∩/diện tích MẶT ≥ 0,5` của `cham_o_tren_chai.py`) và "10 bước đạt luật cổng"
+    (`chua ≥ 0,6`) bị đọc như hai con số của cùng một đại lượng. HÀM THUẦN, không I/O.
+    """
+    ra = []
+    for x in nguong_chua:
+        dat = [c for c in chi_tiet
+               if c["da_cham"] and c["tam"] and c["phu"] >= nguong_phu and c["chua"] >= x]
+        ra.append({
+            "nguong_chua": x,
+            "dat_tho_n": len(dat),
+            "dat_tho_moi_n": len([c for c in dat if c["moi"]]),
+            "buoc": [c["buoc"] for c in dat],
+        })
+    return ra
+
+
+def _doan_dai(buoc: list[int]) -> list[int]:
+    """Độ DÀI từng đoạn ẩn liên tiếp — cột "đuôi" mà plan 29-11 đòi cho mọi thay đổi thêm ẩn.
+
+    Đoạn càng dài thì hệ càng lâu không vẽ mask thật; đoạn 1–2 bước là "nhấp nháy" chứ không phải
+    che thật. HÀM THUẦN.
+    """
+    return [d["n"] for d in _doan(buoc)]
+
+
 def cham(clip: Path, rows: list[dict], o_chon_xywh: tuple[int, int, int, int],
          nguong_phu: float, nguong_phu_mat: float, so_buoc: int,
          moi_buoc: int = 2) -> dict:
@@ -172,6 +202,11 @@ def cham(clip: Path, rows: list[dict], o_chon_xywh: tuple[int, int, int, int],
         "bam_mat_moi_n": len([c for c in chi_tiet if c["bam_mat"] and c["moi"]]),
         "bam_mat_buoc": an,
         "bam_mat_doan": _doan(an),
+        # "Đuôi": độ dài từng đoạn ẩn liên tiếp (plan 29-11 — mọi thay đổi thêm ẩn phải khai cột này).
+        "bam_mat_doan_dai": _doan_dai(an),
+        "bam_mat_pct": round(100.0 * len(an) / max(1, len(chi_tiet)), 2),
+        # Đường cong ngưỡng của CHÍNH luật cổng: "cổng bắt bao nhiêu %" luôn phải nói ngưỡng nào.
+        "duong_cong_chua": duong_cong(chi_tiet, nguong_phu),
         "cong_ms_trung_binh": round(ms_tong / max(1, len(chi_tiet)), 3),
         "cong_ms_tong": round(ms_tong, 1),
     }
@@ -214,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    ẩn bước {d['dau']}–{d['cuoi']} ({d['n']} bước)")
     else:
         print("    KHÔNG ẩn bước nào")
+    for d in t["duong_cong_chua"]:
+        print(f"    luật `tam ∧ phu ≥ {t['nguong_phu']} ∧ chua ≥ {d['nguong_chua']}`:"
+              f" đạt thô {d['dat_tho_n']} (bước tươi {d['dat_tho_moi_n']})")
 
     if a.out:
         payload = {
