@@ -274,7 +274,7 @@ def _make_reid_session(engine, args):
     """Dựng ReIdSession khi bật re-ID (ADR-0003); None nếu tắt. Thiều model → báo lỗi có hướng dẫn."""
     if not getattr(args, "reid", False):
         return None
-    from src.reid import FaceEmbedder, ReIdSession
+    from src.reid import DEFAULT_GOI_LAI_NGHI_BUOC, FaceEmbedder, ReIdSession
 
     def _abs(path):
         return path if os.path.isabs(path) else os.path.join(REPO_ROOT, path)
@@ -326,7 +326,17 @@ def _make_reid_session(engine, args):
                           lost_score_threshold=getattr(args, "lost_score_threshold", 0.0),
                           reacquire_confirm=getattr(args, "reid_confirm", 2),
                           verify_frames=getattr(args, "reid_verify", 2),
+                          # 02-12: cổng nghỉ dò lại sau khi cổng NHẬN loại. `None` (không truyền
+                          # cờ) = mặc định của `src/reid.py`; `0` = tái lập hành vi trước 02-12.
+                          goi_lai_nghi_buoc=(DEFAULT_GOI_LAI_NGHI_BUOC
+                                             if getattr(args, "reid_goi_lai_nghi_buoc", None) is None
+                                             else args.reid_goi_lai_nghi_buoc),
                           face_veto=face_veto)
+    # Giá trị HIỆU LỰC + session cho `_write_run_info`: không ghi thì phiên có/không cờ cổng nghỉ
+    # TRÔNG Y HỆT NHAU, và "bao nhiêu lần bị cổng nhận loại" chỉ còn cách đọc CSV (P2 review 02-12).
+    # Gán vào `args` theo đúng lối `args._metrics`.
+    args._reid_goi_lai_nghi_buoc = session.goi_lai_nghi_buoc
+    args._reid_session = session
     if face_veto is not None:
         # P3 review 21-11: `BoDoMat` là LƯỜI — thiếu `.onnx` thì `detect()` im lặng trả `[]`.
         # In "đã bật" lúc đó là hứa suông (clone mới không có model vì `models/` bị gitignore).
@@ -772,6 +782,31 @@ def _canh_bao_co_bi_nuot(args, duong):
         print(f"[pipeline] CẢNH BÁO: bỏ qua `{hien}` — {ly_do}{duoi}")
 
 
+def _reid_goi_lai(args):
+    """Cổng nghỉ dò lại HIỆU LỰC để `run_info` khai (`None` = re-ID tắt hoặc chưa dựng session).
+
+    Đọc từ `args._reid_goi_lai_nghi_buoc` (do `_make_reid_session` gán sau khi dựng session), KHÔNG
+    đọc thẳng cờ CLI: cờ `None` nghĩa là "dùng mặc định của `src/reid.py`", và ghi `None` vào artifact
+    trong khi cổng đang chạy 6 bước là provenance giả.
+    """
+    if not getattr(args, "reid", False):
+        return None
+    return getattr(args, "_reid_goi_lai_nghi_buoc", None)
+
+
+def _ly_do_dem(args):
+    """Đếm `ly_do` của phiên re-ID (`{"": tracking, "mask_thap": …}`) để `run_info` tự khai chi phí.
+
+    `None` = re-ID TẮT **hoặc** chưa dựng session ⇒ **CHƯA ĐO**; `{}` = session có mà chưa bước nào
+    (**đo được 0**) — đúng luật `0/None ≠ đã đo` (AGENTS §6). Số đếm là số lượt `step()` nên có thể
+    LỚN HƠN `processed` khi vòng vẽ bỏ một lần publish: đừng lấy nó làm mẫu số recall.
+    """
+    if not getattr(args, "reid", False):
+        return None
+    session = getattr(args, "_reid_session", None)
+    return dict(session.ly_do_dem) if session is not None else None
+
+
 def _write_run_info(args, metrics=None):
     """Ghi `{tag}_run_info.json` cạnh metrics → lần đo THẤT BẠI tự giải thích được.
 
@@ -830,6 +865,11 @@ def _write_run_info(args, metrics=None):
                                        getattr(args, "reid_reacquire_confirm", None)),
         reid_verify_frames=getattr(args, "reid_verify",
                                    getattr(args, "reid_verify_frames", None)),
+        # 02-12: cổng nghỉ dò lại (giá trị HIỆU LỰC, đọc từ session) + đếm `ly_do` theo từng lý do.
+        # Thiếu 2 trường này thì phiên `--reid-goi-lai-nghi-buoc 0` (tái lập số trước 02-12) và phiên
+        # mặc định TRÔNG Y HỆT NHAU, còn "bị cổng nhận loại bao nhiêu lần" phải đọc CSV mới biết.
+        reid_goi_lai_nghi_buoc=_reid_goi_lai(args),
+        reid_ly_do_dem=_ly_do_dem(args),
         # AGENTS §6: artifact phải có `git_dirty` — số đo trên cây bẩn thì không tái lập được
         # (review vòng 3 bắt đúng: `veto_demo_21-11` ghi `git_rev ee3058a` mà CSV đã có cột `vetoed`
         # của commit sau ⇒ sinh trên cây BẨN).
@@ -1371,6 +1411,13 @@ def build_parser():
                     help="số frame liên tiếp phải khớp cùng một chỗ mới nhận lại (mặc định 2)")
     ap.add_argument("--reid-verify", type=int, default=None,
                     help="số frame kiểm chứng sau khi nhận lại (mặc định 2; fail → về LOST)")
+    # 02-12: cổng NHẬN chấm mask chặn được mask sai nhưng vòng dò lại chỉ dài 2 bước ⇒ 36 lần
+    # `engine.start()` bị vứt trên 85 bước của cửa sổ vật vắng (clip_be2, ~260 ms/lần). Nghỉ 6 bước
+    # cắt còn 9 lần mà KHÔNG đổi tiêu chí nhận (mIoU 0,7793 y nguyên từng frame, `reacquired`
+    # [338,344] y nguyên). Cờ này để (a) tái lập số TRƯỚC 02-12 bằng `0`, (b) chỉnh trên clip khác.
+    ap.add_argument("--reid-goi-lai-nghi-buoc", type=int, default=None,
+                    help="số bước NGHỈ dò lại sau khi bị cổng nhận loại (mặc định 6; 0 = dò lại "
+                         "ngay như trước 02-12)")
     ap.add_argument("--dump-mask-frames", default="",
                     help='ghi mask ra PNG cho các frame này, vd "0,30,181" (chấm ./run miou)')
     ap.add_argument("--dump-mask-dir", default="",

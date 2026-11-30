@@ -275,3 +275,56 @@ class TestCsvLyDo:
         logger.write_csv(str(out))
         with open(out, newline="", encoding="utf-8") as f:
             assert next(csv.DictReader(f))["ly_do"] == ly_do
+
+
+class TestDemLyDo:
+    """02-12 (P2 review vòng 3): đếm `ly_do` ngay trong `ReIdSession.step` ⇒ `run_info` tự khai được
+
+    chi phí tìm lại (`mask_thap`/`nghi_goi_lai`/…) thay vì phải đọc CSV. Đếm ở vòng hiển thị thì số
+    phụ thuộc nhịp vẽ (bài học `cong_mat_cham_n`, 30-11) — đếm ở đây thì một lượt `step()` = một dòng.
+    """
+
+    def _phien(self):
+        from tests.test_reid import FakeEngineMasks, _obj_frame
+
+        session = ReIdSession(engine=FakeEngineMasks([], shape=(96, 96)), embedder=None,
+                              cue="object", lost_after_frames=1, obj_threshold=0.3,
+                              goi_lai_nghi_buoc=2)
+        session.start(_obj_frame(), (20, 20, 60, 60))
+        return session
+
+    def test_tracking_dem_vao_khoa_rong(self):
+        """Frame TRACKING không có lý do ⇒ khoá `""` (y như cột CSV), KHÔNG phải khoá `None`."""
+        from tests.test_reid import _obj_frame
+
+        session = self._phien()
+        step = session.step(_obj_frame())
+        assert step.ly_do is None
+        assert session.ly_do_dem == {"": 1}
+
+    def test_nghi_goi_lai_duoc_dem_rieng(self):
+        """`nghi_goi_lai` phải đếm được ⇒ "chưa thử" nhìn thấy được từ artifact, không chỉ từ CSV."""
+        import numpy as np
+
+        from tests.test_reid import _obj_frame, FakeEngineMasks
+
+        empty = np.zeros((96, 96), bool)
+        session = ReIdSession(engine=FakeEngineMasks([empty, empty], shape=(96, 96)),
+                              embedder=None, cue="object", lost_after_frames=1,
+                              obj_threshold=0.3, goi_lai_nghi_buoc=2)
+        session.start(_obj_frame(), (20, 20, 60, 60))
+        session.step(_obj_frame())          # mask rỗng ⇒ bước này vẫn là tracking
+        session._nghi_goi_lai = 2
+        session.step(_obj_frame())          # vào nhánh LOST ⇒ cổng nghỉ, KHÔNG dò
+        assert session.ly_do_dem.get("nghi_goi_lai") == 1
+        assert session.ly_do_dem.get("") == 1, "bước nghỉ KHÔNG được đếm như frame tracking"
+
+    def test_moi_luot_step_dem_dung_mot_lan(self):
+        """Một lượt `step()` = một dòng CSV ⇒ đếm đúng MỘT lần (không đếm ở cả wrapper lẫn thân)."""
+        from tests.test_reid import _obj_frame
+
+        session = self._phien()
+        session._nghi_goi_lai = 5
+        for _ in range(3):
+            session.step(_obj_frame())
+        assert sum(session.ly_do_dem.values()) == 3

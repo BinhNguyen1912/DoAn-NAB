@@ -531,6 +531,11 @@ class ReIdSession:
         self.verify_frames = max(0, int(verify_frames))
         self.accept_mask_check = bool(accept_mask_check)
         self.goi_lai_nghi_buoc = max(0, int(goi_lai_nghi_buoc))
+        # Đếm `ly_do` theo từng lý do (`{"": số frame TRACKING, "mask_thap": …}`) — `run_info` đọc
+        # để phiên tự khai CHI PHÍ tìm lại thay vì phải đọc CSV (P2 review 02-12). Khoá `""` =
+        # frame không có lý do (TRACKING), y như cột CSV. KHÔNG reset trong `reset()`: đây là bộ đếm
+        # của cả phiên (chọn lại giữa phiên không làm mất số đã đếm).
+        self.ly_do_dem: dict = {}
         # Số bước còn phải NGHỈ trước khi dò lại (đặt khi bị cổng nhận loại, xem `_reacquire`);
         # 0 = được dò. KHÁC `_recover_cooldown` (miễn chấm cú nhảy sau tự phục hồi) — hai đại lượng
         # này đo hai chuyện khác nhau, đừng gộp.
@@ -707,7 +712,21 @@ class ReIdSession:
         return result
 
     def step(self, frame) -> Step:
-        """Xử lý 1 frame theo trạng thái hiện tại."""
+        """Xử lý 1 frame theo trạng thái hiện tại, ĐẾM `ly_do` cho `run_info`.
+
+        Bọc mỏng quanh `_xu_ly_buoc` chỉ để đếm: có `reid_ly_do_dem` thì phiên tự khai được chi phí
+        tìm lại (`mask_thap`/`nghi_goi_lai`/…), không phải đọc CSV mới biết (P2 review 02-12).
+        Đếm Ở ĐÂY chứ không ở vòng hiển thị: một lượt `step()` = một dòng CSV nên hai số bám nhau;
+        đếm ở vòng vẽ thì số phụ thuộc nhịp vẽ (bài học `cong_mat_cham_n`, 30-11). Số này vẫn có thể
+        **LỚN HƠN** `processed` khi vòng vẽ bỏ một lần publish ⇒ đừng lấy nó làm mẫu số recall.
+        """
+        step = self._xu_ly_buoc(frame)
+        khoa = step.ly_do if step.ly_do is not None else ""
+        self.ly_do_dem[khoa] = self.ly_do_dem.get(khoa, 0) + 1
+        return step
+
+    def _xu_ly_buoc(self, frame) -> Step:
+        """Thân của một bước: TRACKING thì lan truyền, LOST thì tìm lại (xem `step`)."""
         self._frame_idx += 1
         # 02-12 (P3 review): frame KHÔNG chạy vòng chấm ứng viên (TRACKING, cue MẶT, `_obj_refs`
         # trống) không được báo `cand_n = 0` — `0` là "đã chấm 0 ứng viên", còn sự thật là "CHƯA

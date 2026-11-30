@@ -589,3 +589,79 @@ class TestGitDirtyBoQuaScratch:
 
     def test_cay_sach(self, monkeypatch):
         assert self._status(monkeypatch, []) == (False, False)
+
+
+class TestGoiLaiNghiBuoc:
+    """02-12: cổng nghỉ dò lại phải có CỜ (`0` = tái lập số trước 02-12) và phải tự khai trong
+
+    `run_info` — thiếu thì hai phiên khác cấu hình TRÔNG Y HỆT NHAU, còn "bị cổng nhận loại bao
+    nhiêu lần" chỉ đọc được bằng CSV (P2 review vòng 3).
+    """
+
+    def _args(self, *extra):
+        from src import reid as _r
+        from tools.run_live import build_parser
+
+        a = build_parser().parse_args(["--source", "0", "--reid", "--reid-cue", "object",
+                                       "--no-reid-face-veto", *extra])
+        # `main()` gán các trường dưới từ config (KHÔNG phải `parse_args`) ⇒ test đường dựng session
+        # phải tự đặt; thiếu thì test gãy vì `AttributeError`/`TypeError` chứ không phải vì cổng nghỉ.
+        for khoa, mac_dinh in {
+            "reid_detector_model": _r.DEFAULT_DETECTOR_PATH,
+            "reid_recognizer_model": _r.DEFAULT_RECOGNIZER_PATH,
+            "reid_threshold": _r.DEFAULT_REID_THRESHOLD,
+            "lost_after_frames": _r.DEFAULT_LOST_AFTER_FRAMES,
+            "reid_min_face_px": _r.DEFAULT_MIN_FACE_PX,
+            "reid_min_detect_score": _r.DEFAULT_MIN_DETECT_SCORE,
+            "reid_ref_max": _r.DEFAULT_REF_MAX,
+            "reid_obj_threshold": _r.DEFAULT_OBJ_THRESHOLD,
+            "reid_obj_ncc_min": _r.DEFAULT_OBJ_NCC_MIN,
+            "lost_score_threshold": _r.DEFAULT_LOST_SCORE_THRESHOLD,
+            "reid_confirm": _r.DEFAULT_REACQUIRE_CONFIRM,
+            "reid_verify": _r.DEFAULT_VERIFY_FRAMES,
+        }.items():
+            if getattr(a, khoa, None) is None:
+                setattr(a, khoa, mac_dinh)
+        return a
+
+    def test_mac_dinh_none_va_0_khong_bi_nuot(self):
+        assert self._args().reid_goi_lai_nghi_buoc is None, "None = dùng mặc định của src/reid.py"
+        assert self._args("--reid-goi-lai-nghi-buoc", "0").reid_goi_lai_nghi_buoc == 0
+        assert self._args("--reid-goi-lai-nghi-buoc", "12").reid_goi_lai_nghi_buoc == 12
+
+    def test_di_den_session_va_ghi_gia_tri_hieu_luc(self):
+        from src.reid import DEFAULT_GOI_LAI_NGHI_BUOC
+        from tools.run_live import _make_reid_session
+
+        a = self._args()
+        s = _make_reid_session(None, a)
+        assert s.goi_lai_nghi_buoc == DEFAULT_GOI_LAI_NGHI_BUOC
+        assert a._reid_goi_lai_nghi_buoc == DEFAULT_GOI_LAI_NGHI_BUOC, "run_info sẽ không thấy"
+        assert a._reid_session is s, "`run_info` cần session để đọc `ly_do_dem`"
+        assert _make_reid_session(None, self._args("--reid-goi-lai-nghi-buoc", "0")
+                                  ).goi_lai_nghi_buoc == 0
+
+    def test_reid_tat_thi_run_info_ghi_none(self, tmp_path):
+        """Re-ID tắt ⇒ `None` (CHƯA ĐO), không phải `0`/`{}` — bẫy "0/None ≠ đã đo"."""
+        import json
+
+        from tools.run_live import build_parser, _write_run_info
+
+        a = build_parser().parse_args(["--source", "0",
+                                       "--metrics-csv", str(tmp_path / "n_metrics.csv")])
+        _write_run_info(a)
+        d = json.loads((tmp_path / "n_run_info.json").read_text(encoding="utf-8"))
+        assert d["reid_goi_lai_nghi_buoc"] is None
+        assert d["reid_ly_do_dem"] is None
+
+    def test_reid_bat_thi_khai_gia_tri_va_dem(self, tmp_path):
+        import json
+
+        from tools.run_live import _make_reid_session, _write_run_info
+
+        a = self._args("--metrics-csv", str(tmp_path / "c_metrics.csv"))
+        session = _make_reid_session(None, a)
+        _write_run_info(a, metrics=None)
+        d = json.loads((tmp_path / "c_run_info.json").read_text(encoding="utf-8"))
+        assert d["reid_goi_lai_nghi_buoc"] == session.goi_lai_nghi_buoc
+        assert d["reid_ly_do_dem"] == {}, "session có mà chưa bước nào ⇒ {} (đo được 0), không phải None"
