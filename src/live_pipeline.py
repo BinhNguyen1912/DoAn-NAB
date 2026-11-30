@@ -319,13 +319,14 @@ class InteractiveSummary:
     # thiếu/hỏng model YuNet). `cau_hinh.cong_mat = true` + `bam_mat_n = 0` đọc y như "cổng bật, chưa
     # gặp mặt" khi cổng câm ⇒ đường CLI phải tự khai (`run_info: cong_mat_hieu_luc`).
     cong_mat_co_model: Optional[bool] = None
-    # 30-11: số bước **ĐÃ PHÁT** mà cổng MẶT ĐƯỢC HỎI (kể cả bước không dò tới YuNet vì mask rỗng / ô
-    # suy biến). Đếm ở vòng hiển thị nên là **cận dưới** của số lần `CongMat.kiem()`: vòng đó bỏ publish
-    # là **cơ chế đã biết nhưng CHƯA có số** trên phiên `--smooth` thật (`buoc_seq_lech` còn ở Next steps
-    # của log 30-11). Và đây **không** phải số bước dò được mặt: cấm làm mẫu số recall.
+    # 30-11: số bước **worker đã HỎI** cổng MẶT (kể cả bước không dò tới YuNet vì mask rỗng / ô suy
+    # biến). Đếm Ở LUỒNG SUY LUẬN — cùng nguồn với `cong_mat_co_model` — nên hai khoá không thể mâu
+    # thuẫn; đếm ở vòng hiển thị thì `co_model = True` + `cham_n = 0` vẫn xảy ra và lại đọc thành "phiên
+    # thoát trước khi chọn ô" (review độc lập 30-11, P2-1). Vì thế nó có thể LỚN HƠN `processed`, và
+    # **không** phải số bước dò được mặt: cấm làm mẫu số recall.
     # Nhờ nó `cong_mat_co_model = None` còn phân biệt được "phiên thoát trước khi chọn ô" (`0`) với
     # "cổng sống nhưng chưa lần nào dò tới model" (`> 0`) — ticket `hieu-luc-null-hai-nghia`.
-    cong_mat_cham_n: int = 0
+    cong_mat_cham_n: Optional[int] = None
     # 30-11: ô CHỌN (ít nhất một lần) phủ khuôn mặt ⇒ cổng bị TẮT. Sticky, cùng nghĩa với NHÁNH `chon()`
     # của đường web (`LiveStatus.cong_mat_tat_do_o_chon`); nhánh `confirm` của web cũng tắt cổng mà
     # KHÔNG đặt cờ ⇒ hở đã biết (`ticket-web-confirm-tat-cong-khong-khai`). `None` = không có cổng.

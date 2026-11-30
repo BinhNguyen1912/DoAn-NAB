@@ -1339,7 +1339,9 @@ class TestCongMatChotTheoBuoc:
         assert snaps
         for s in snaps:
             assert s.cham_cong is True, "cổng được hỏi ở mọi bước ⇒ `cham_cong` phải True"
-            assert s.cham_cong == bool(s.gan_day)
+            # KHÔNG assert `cham_cong == bool(gan_day)`: đẳng thức đó chỉ đúng vì `do_gan_day()` không
+            # bao giờ rỗng, tức đúng cái chi tiết mà cờ này sinh ra để KHÔNG phụ thuộc (review 30-11, P3-7).
+            assert "phu" in s.gan_day, "bước đã chấm cổng phải mang nguyên liệu đo, không phải `{}`"
 
     def test_buoc_khong_cham_cong_thi_nguyen_lieu_rong(self):
 
@@ -1570,14 +1572,86 @@ class TestMatNKhiCongKhongCham:
             assert r["mat_phu"] == "" and r["mat_moi"] == ""
 
 
+class TestChamCongNDemOWorker:
+    """P2-1 (review độc lập 30-11): `cong_mat_cham_n` phải đếm Ở WORKER, cùng nguồn với `hieu_luc()`.
+
+    Đếm ở vòng hiển thị thì hai khoá của cùng một câu hỏi có hai nguồn ⇒ `hieu_luc = true` + `cham_n = 0`
+    vẫn xuất hiện (worker đã dò YuNet trong khi vòng hiển thị chưa tiêu thụ bước nào), tức đúng vẻ ngoài
+    "phiên thoát trước khi chọn ô" mà cờ này sinh ra để loại. Ca dưới đây KHÔNG có vòng hiển thị nào.
+    """
+
+    class _CongDem:
+        hieu_luc = True
+
+        def __init__(self):
+            self.n = 0
+
+        def chon(self, frame, bbox):
+            return False
+
+        def kiem(self, frame, bbox):
+            self.n += 1
+            return False
+
+        def do_gan_day(self):
+            return {"phu": 0.0, "chua": 0.0, "tam": False, "n_mat": 1, "moi": True}
+
+        def reset(self):
+            pass
+
+        def bo_qua(self):
+            pass
+
+    def _chay_worker(self, so_buoc=3):
+        src = LatestFrameSource(FakeSource(delay=0.005))
+        src.start()
+        cong = self._CongDem()
+        worker = InferenceWorker(FakeEngine(delay=0.01), src, cong_mat=cong)
+        worker.start()
+        try:
+            worker.set_bbox((10, 10, 50, 50))
+            for _ in range(300):                   # chờ đủ số bước, không ngủ mù
+                if cong.n >= so_buoc:
+                    break
+                time.sleep(0.01)
+            cham_n = worker.cham_cong_n()
+        finally:
+            worker.stop()
+            src.stop()
+        return cong, cham_n
+
+    def test_dem_du_khong_ai_tieu_thu(self):
+        cong, cham_n = self._chay_worker(3)
+        assert cong.n >= 3, "cổng phải được hỏi thật"
+        # Đếm Ở WORKER ⇒ có số dù KHÔNG vòng hiển thị nào tiêu thụ bước (`processed` = 0). Đếm ở vòng
+        # hiển thị thì con số này là 0 và `hieu_luc = true` + `cham_n = 0` đọc thành "thoát trước khi
+        # chọn ô". Sai số 1 = bước đang bay lúc `stop()`.
+        assert cham_n >= cong.n - 1
+        assert cham_n >= 2
+
+    def test_khong_co_cong_thi_tra_none(self):
+        src = LatestFrameSource(FakeSource(delay=0.005))
+        src.start()
+        worker = InferenceWorker(FakeEngine(delay=0.01), src)
+        worker.start()
+        try:
+            worker.set_bbox((10, 10, 50, 50))
+            time.sleep(0.15)
+        finally:
+            worker.stop()
+            src.stop()
+        assert worker.cham_cong_n() is None, "không có cổng ⇒ chưa đo, KHÔNG phải 0 bước"
+
+
 class TestCongMatTuKhai:
     """Hai ticket P3 còn nợ (30-11): `hieu_luc = null` hai nghĩa + `run_info` thiếu `tat_do_o_chon`.
 
     Mỗi đại lượng mới phải có ĐÚNG MỘT nghĩa:
 
     - `StampedResult.cham_cong` = bước đó cổng MẶT có được HỎI không (KHÔNG phải "dò được mặt").
-    - `InteractiveSummary.cong_mat_cham_n` = số bước đã hỏi cổng ⇒ `hieu_luc = null` + `cham_n = 0`
-      nghĩa là phiên thoát trước khi chọn ô, KHÔNG phải "cổng câm".
+    - `InteractiveSummary.cong_mat_cham_n` = số bước **worker** đã hỏi cổng (cùng nguồn với
+      `cong_mat_co_model`) ⇒ `hieu_luc = null` + `cham_n = 0` nghĩa là phiên thoát trước khi chọn ô,
+      KHÔNG phải "cổng câm".
     - `InteractiveSummary.cong_mat_tat_do_o_chon` = ô CHỌN đã từng phủ mặt (sticky, y nghĩa của
       `LiveStatus.cong_mat_tat_do_o_chon` bên đường web).
     """
@@ -1684,10 +1758,15 @@ class TestCongMatTuKhai:
                                   display=display, preselect_bbox=(10, 10, 50, 50),
                                   cong_mat=cong, max_frames=3)
 
-    def test_cong_duoc_hoi_thi_cham_n_bang_so_buoc(self, tmp_path, write_video):
-        s = self._chay(tmp_path, write_video, self._Cong(phu_mat=False))
+    def test_cong_duoc_hoi_thi_cham_n_bang_so_lan_kiem(self, tmp_path, write_video):
+        """`cong_mat_cham_n` phải bằng ĐÚNG số lần `CongMat.kiem()` — cùng nguồn với `hieu_luc`."""
+        cong = self._Cong(phu_mat=False)
+        s = self._chay(tmp_path, write_video, cong)
         assert s.processed >= 2
-        assert s.cong_mat_cham_n == s.processed, "mỗi bước đã PHÁT đều hỏi cổng"
+        assert s.cong_mat_cham_n >= s.processed
+        # Bằng ĐÚNG số lần `kiem()` gọi được, sai số 1: bước cuối có thể đang bay (đã gọi `kiem()`,
+        # chưa kịp cộng — phép cộng nằm trong `with self._lock:` sau lời gọi) lúc vòng hiển thị dừng.
+        assert cong.n - 1 <= s.cong_mat_cham_n <= cong.n
         assert s.cong_mat_tat_do_o_chon is False
         assert s.cong_mat_co_model is True
 
@@ -1695,14 +1774,15 @@ class TestCongMatTuKhai:
         """Ô CHỌN phủ mặt ⇒ `bam_mat_n = 0` NHƯNG `tat_do_o_chon = True` (ticket P3#5)."""
         s = self._chay(tmp_path, write_video, self._Cong(phu_mat=True))
         assert s.bam_mat_n == 0
-        assert s.cong_mat_tat_do_o_chon is True, "cổng bị tắt cả phiên mà phiên im lặng"
+        assert s.cong_mat_tat_do_o_chon is True, "cổng đã bị tắt mà phiên im lặng"
         assert s.cong_mat_cham_n == 0, "cổng bị tắt ⇒ không bước nào được hỏi"
 
-    def test_khong_bat_cong_thi_ca_hai_deu_none(self, tmp_path, write_video):
+    def test_khong_bat_cong_thi_ca_ba_deu_none(self, tmp_path, write_video):
+        """Không có cổng ⇒ CẢ BA `None` (không phải `0`/`False`): "chưa đo" ≠ "đo được 0"."""
         s = self._chay(tmp_path, write_video, None)
         assert s.cong_mat_co_model is None
         assert s.cong_mat_tat_do_o_chon is None
-        assert s.cong_mat_cham_n == 0
+        assert s.cong_mat_cham_n is None, "không có cổng ⇒ chưa đo, KHÔNG phải 0 bước"
 
     def test_mask_rong_van_la_buoc_cong_duoc_hoi(self, tmp_path, write_video):
         """"Được HỎI" ≠ "dò được mặt": mask RỖNG vẫn gọi `kiem(frame, None)` ⇒ `cham_cong = True`.
@@ -1714,7 +1794,6 @@ class TestCongMatTuKhai:
         cong = self._Cong(phu_mat=False)
         s = self._chay(tmp_path, write_video, cong, mask_rong=True)
         assert s.processed >= 2
-        assert s.cong_mat_cham_n == s.processed, "mỗi bước ĐÃ PHÁT đều hỏi cổng, kể cả bước mask rỗng"
-        assert cong.n >= s.processed, "cổng phải được GỌI thật, không chỉ được đếm"
+        assert s.cong_mat_cham_n >= s.processed, "mask rỗng vẫn là bước cổng ĐƯỢC HỎI"
         assert None in cong.goi, "mask rỗng ⇒ `kiem(frame, None)` (không có ô để chấm mặt)"
         assert s.cong_mat_tat_do_o_chon is False

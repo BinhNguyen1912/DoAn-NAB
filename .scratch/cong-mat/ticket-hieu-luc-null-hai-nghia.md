@@ -37,7 +37,7 @@ P3, không chặn merge; đã ghi vào `Next steps` của log `docs/task/30-11-2
 | `cong_mat` | `cham_n` | `hieu_luc` | nghĩa |
 |---|---|---|---|
 | `null`/`false` | `null` | `null` | cổng **không bật** (headless, hoặc `--no-cong-mat`) |
-| `true` | **0** | `null` | bật nhưng phiên thoát **trước khi chọn ô** ⇒ chưa hỏi lần nào |
+| `true` | **0** | `null` | bật nhưng phiên thoát **trước khi chọn ô** ⇒ chưa hỏi lần nào (*hoặc* cổng đã bị TẮT vì ô chọn phủ mặt ⇒ đọc `tat_do_o_chon`) |
 | `true` | **> 0** | `null` | cổng **sống**, nhưng chưa bước nào dò tới YuNet (mask rỗng / ô suy biến) |
 | `true` | `> 0` | `true`/`false` | đã dò; `false` = thiếu/hỏng `models/face/*.onnx` ⇒ cổng **CÂM** |
 
@@ -47,11 +47,15 @@ P3, không chặn merge; đã ghi vào `Next steps` của log `docs/task/30-11-2
 > `hieu_luc` khác `None` ngay bước đầu (review vòng 12, P3#6, chạy thật `CongMat` với detector giả).
 > Đừng trích dòng đó như "ca đã gặp"; giá trị thực dụng của `cham_n` là **`0` vs `> 0`**.
 
-- `cham_n` = **số bước ĐÃ PHÁT mà cổng được HỎI** (cận dưới của số lần `kiem()`), KHÔNG phải "số bước
-dò được mặt" ⇒ **cấm** dùng nó làm mẫu số
-  recall hay "tỉ lệ cổng hoạt động".
-- Test: `tests/test_smooth_display.py::TestCongMatTuKhai::test_cong_duoc_hoi_thi_cham_n_bang_so_buoc`,
-  `TestCongMatChotTheoBuoc::test_cham_cong_theo_buoc` (kèm invariant `cham_cong == bool(gan_day)`),
+- `cham_n` = **số bước WORKER đã HỎI cổng** (`InferenceWorker.cham_cong_n()`, đếm cùng nguồn với
+  `hieu_luc` — bản đầu đếm ở vòng hiển thị, review `task` vòng 12 bắt P2-1: hai nguồn thì
+  `hieu_luc = true` + `cham_n = 0` vẫn xảy ra). **Không** phải "số bước dò được mặt" ⇒ **cấm** dùng nó
+  làm mẫu số recall hay "tỉ lệ cổng hoạt động"; và nó **có thể lớn hơn `processed`**.
+- Test: `tests/test_smooth_display.py::TestChamCongNDemOWorker` (đếm được dù KHÔNG vòng hiển thị nào
+  tiêu thụ + `None` khi không có cổng), `TestCongMatTuKhai::test_cong_duoc_hoi_thi_cham_n_bang_so_lan_kiem`,
+  `TestCongMatChotTheoBuoc::test_cham_cong_theo_buoc` (`cham_cong` ĐỘC LẬP với `gan_day` — đã bỏ
+  invariant `cham_cong == bool(gan_day)` theo P3-7),
   `tests/test_run_live_helpers.py::test_run_info_khai_cham_n_va_tat_do_o_chon`. **Diễn tập ĐỎ**:
-  `cham_cong=False` lúc publish ⇒ **2** test đỏ; bỏ guard `_co_cong_nghi` ⇒ **1** test đỏ.
+  `cham_cong=False` lúc publish ⇒ **2** test đỏ; bỏ guard `_co_cong_nghi` ⇒ **1** test đỏ; bỏ
+  `self._cham_cong_n += 1` ⇒ **1** test đỏ (`TestChamCongNDemOWorker`).
 - Log: `docs/task/30-11-2026-chot-so-cong-mat-theo-dung-buoc.md` (mục bổ sung cuối phiên).

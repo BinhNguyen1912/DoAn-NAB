@@ -868,16 +868,19 @@ def _write_run_info(args, metrics=None):
                            if (getattr(args, "_co_cong_nghi", True)
                                and getattr(args, "smooth", False)
                                and getattr(args, "cong_mat", False)) else None),
-        # 30-11: `hieu_luc = None` chỉ nói "chưa dò tới model", KHÔNG nói phiên đã sống được mấy bước
-        # của cổng. `cham_n = 0` ⇒ phiên thoát trước khi chọn ô; `> 0` + `hieu_luc = null` ⇒ cổng được
-        # hỏi nhưng chưa bước nào có mask / ô hợp lệ (ticket `hieu-luc-null-hai-nghia`). Đây là số bước
-        # **ĐÃ PHÁT** mà cổng được hỏi (cận dưới của số lần `kiem()`), KHÔNG phải số bước dò được mặt.
-        cong_mat_cham_n=(int(getattr(args, "_cong_mat_cham_n", 0) or 0)
+        # 30-11: `hieu_luc = None` chỉ nói "chưa dò tới model", KHÔNG nói cổng đã được HỎI ở bước nào.
+        # `cham_n` do CHÍNH WORKER đếm (`InferenceWorker.cham_cong_n()`) nên cùng nguồn với `hieu_luc`:
+        # `0` ⇒ chưa bước nào được hỏi (đúng nghĩa 0, không thể mâu thuẫn với `hieu_luc`), `None` ⇒
+        # **chưa đo được** (cổng không bật, hoặc phiên ném trước khi gán) — mặc định `None` chứ không
+        # phải `0`, nếu không thì "cổng chết từ đầu" bị ghi thành "đo được 0 bước" (review 30-11, P3-3).
+        # Là số bước **ĐƯỢC HỎI**, KHÔNG phải số bước dò được mặt (mask rỗng ⇒ `kiem()` trả sớm).
+        cong_mat_cham_n=(getattr(args, "_cong_mat_cham_n", None)
                          if (getattr(args, "_co_cong_nghi", True)
                              and getattr(args, "smooth", False)
                              and getattr(args, "cong_mat", False)) else None),
-        # 30-11: ô CHỌN (ít nhất một lần) phủ khuôn mặt ⇒ `CongMat.chon()` tắt cổng cho cả phiên. Thiếu
-        # cờ này thì `cong_mat: true` + `hieu_luc: true` + `bam_mat_n: 0` đọc y như "cổng bật, chưa gặp
+        # 30-11: ô CHỌN (ít nhất một lần) phủ khuôn mặt ⇒ `CongMat.chon()` đã TẮT cổng (từ bước chọn ô
+        # đó tới lần chọn lại — `reset()` mở lại, nhưng cờ này giữ "đã từng"). Thiếu cờ này thì
+        # `cong_mat: true` + `hieu_luc: true` + `bam_mat_n: 0` đọc y như "cổng bật, chưa gặp
         # mặt" — đúng ba giá trị mà AGENTS §6 cấm đọc như vậy (ticket `run-info-thieu-tat-do-o-chon`).
         cong_mat_tat_do_o_chon=(getattr(args, "_cong_mat_tat_do_o_chon", None)
                                 if (getattr(args, "_co_cong_nghi", True)
@@ -1066,10 +1069,10 @@ def _run_display(engine, args):
             # Trước đó `run_info` khai `cong_mat: true` + `bam_mat_n: 0` mà không có cách nào phân biệt
             # "cổng bật, chưa gặp mặt" với "YuNet không nạp được" (review độc lập 30-11, P2-C).
             args._cong_mat_hieu_luc = getattr(summary, "cong_mat_co_model", None)
-            # 30-11: hai cờ còn thiếu — `cong_mat_cham_n` (số bước ĐÃ PHÁT mà cổng được hỏi, để `hieu_luc = null`
-            # không bị đọc thành "cổng câm") và `cong_mat_tat_do_o_chon` (ô CHỌN phủ mặt đã tắt cổng ⇒
-            # `bam_mat_n = 0` không phải "chưa gặp mặt").
-            args._cong_mat_cham_n = getattr(summary, "cong_mat_cham_n", 0)
+            # 30-11: hai cờ còn thiếu — `cong_mat_cham_n` (số bước worker đã HỎI cổng, để `hieu_luc =
+            # null` không bị đọc thành "cổng câm") và `cong_mat_tat_do_o_chon` (ô CHỌN phủ mặt đã tắt
+            # cổng ⇒ `bam_mat_n = 0` không phải "chưa gặp mặt"). Mặc định `None` = chưa đo được.
+            args._cong_mat_cham_n = getattr(summary, "cong_mat_cham_n", None)
             args._cong_mat_tat_do_o_chon = getattr(summary, "cong_mat_tat_do_o_chon", None)
         else:
             summary = run_interactive(

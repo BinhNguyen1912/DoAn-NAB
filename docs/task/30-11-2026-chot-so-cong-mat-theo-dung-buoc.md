@@ -224,3 +224,39 @@
 
 Cổng sau khi sửa (cây đã commit): `ruff check .` **All checks passed**; `pytest -m "not slow"` **exit 0**
 (100 %, 2 skipped); `tests/test_smooth_display.py` + `tests/test_run_live_helpers.py` = **92 passed**.
+
+## ➕ Bổ sung 13 (kết quả review `task` vòng 12 đến MUỘN — sửa 1 P2 + 3 P3)
+
+Tool `task` (`mx2w6npd-8dac`) trả kết quả **sau** khi việc đã đóng bằng đường `pi -p`. Verdict **MERGE
+ĐƯỢC, 0 P0 / 0 P1**, nhưng có **1 P2 đúng và nặng**: `cong_mat_cham_n` đếm ở **vòng hiển thị** còn
+`hieu_luc` đọc từ **worker** ⇒ hai nguồn cho hai khoá của cùng một câu hỏi ⇒ `hieu_luc: true` +
+`cham_n: 0` vẫn xuất hiện khi phiên dừng giữa lúc publish và lúc tiêu thụ — tức đúng vẻ ngoài "phiên
+thoát trước khi chọn ô" mà cờ này sinh ra để loại. Đã sửa:
+
+- `InferenceWorker.cham_cong_n()`: đếm Ở LUỒNG SUY LUẬN (`self._cham_cong_n += 1` đặt ngay trong
+  `with self._lock:` cạnh `self._bam_mat`) ⇒ **cùng nguồn** với `hieu_luc()`; vòng hiển thị **không**
+  còn cộng `cong_mat_cham_n`. Hệ quả mới phải đọc kèm: số này **có thể LỚN HƠN `processed`** (không bị
+  chặn bởi nhịp vẽ) và trả **`None`** khi không có cổng.
+- **P3-3**: `run_info.cong_mat_cham_n` mặc định **`None`** (trước là `0`) ⇒ phiên ném trước khi đo không
+  bị ghi thành "đo được 0 bước".
+- **P3-6**: `finally` tách **3 `try` độc lập** (trước gộp 1) ⇒ `tat_do_o_chon()` ném không xoá
+  `hieu_luc` tốt thành `None`.
+- **P3-7**: bỏ `assert cham_cong == bool(gan_day)` — đẳng thức đó chỉ đúng vì `do_gan_day()` không bao
+  giờ rỗng, đúng chi tiết mà cờ này sinh ra để **không** phụ thuộc.
+- **P3-2**: "tắt cổng cho cả phiên" → "đã TẮT cổng (từ bước chọn ô đó tới lần chọn lại)" cho khớp tính
+  sticky (`CongMat.reset()` mở lại cổng).
+- Test mới `TestChamCongNDemOWorker` (2 ca): đếm được **dù không vòng hiển thị nào tiêu thụ**, và
+  `cham_cong_n() is None` khi không có cổng. **Diễn tập ĐỎ**: bỏ `self._cham_cong_n += 1` ⇒
+  `test_dem_du_khong_ai_tieu_thu` đỏ (`assert 0 >= 3`), đã khôi phục (grep lại thấy 1 dòng cộng).
+- Test end-to-end đổi `== processed` → `>= processed` + `cong.n - 1 <= cham_n <= cong.n`: lần chạy đầu
+  **đỏ thật (3 vs 4)** vì phép cộng nằm trong lock **sau** lời gọi `kiem()` ⇒ bước cuối đang bay lúc dừng
+  không kịp cộng. Đó là hành vi đúng, không phải bug — nhưng để `==` thì test flaky.
+
+**Chưa sửa (ticket `ticket-do-luong-cong-mat-ba-duong.md`):** `scripts/do_hieu_qua_cong_mat.py` tự định
+nghĩa `tat_do_o_chon` kiểu thứ ba (`bool(cong.cho_phep_bam_mat)` = giá trị **hiện tại**, không sticky) và
+không ghi `cong_mat_cham_n`; và **không có test** khoá dây `summary → args._cong_mat_*` — đúng lớp lỗi
+28-11 (`bam_mat` sống 7 tầng rồi chết ở HTTP mà e2e vẫn xanh).
+
+**Xác minh:** `ruff check .` = **All checks passed**; `pytest tests/test_smooth_display.py
+tests/test_run_live_helpers.py` = **94 passed**; làn nhanh đầy đủ (`pytest -m "not slow"`) chạy lại sau
+khi sửa hết ⇒ **exit 0** (100 %, 2 skipped).

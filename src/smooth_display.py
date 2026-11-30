@@ -117,10 +117,10 @@ class StampedResult:
     # hiển thị 250 ms/bước) lệch kiểu này. Chốt ở CÙNG khoá với `bam_mat`/`gan_day`.
     reid: dict = field(default_factory=dict)
     # Bước này cổng MẶT có được HỎI không (kể cả khi nó trả sớm vì mask rỗng / ô suy biến ⇒ KHÔNG dò
-    # tới YuNet). `gan_day` rỗng chỉ vì **caller** (`_loop`) gán `{}` khi không hỏi cổng —
-    # `CongMat.do_gan_day()` không bao giờ rỗng — nên `bool(gan_day)` trùng `cham_cong`, nhưng đó là quy
-    # ước của `_loop`, không phải thuộc tính của cổng; vì thế đếm bằng cờ riêng để
-    # `run_info.cong_mat_cham_n` không phụ thuộc chi tiết đó (ticket `hieu-luc-null-hai-nghia`).
+    # tới YuNet). Cờ TỪNG BƯỚC để dòng CSV/ảnh HUD của bước N nói đúng chuyện của bước N. Số tổng
+    # (`run_info.cong_mat_cham_n`) KHÔNG cộng từ đây mà lấy từ `InferenceWorker.cham_cong_n()` — cùng
+    # nguồn với `hieu_luc()`; cộng ở vòng hiển thị thì hai khoá của cùng một câu hỏi có hai nguồn và
+    # `hieu_luc = true` + `cham_n = 0` vẫn xuất hiện (review độc lập 30-11, P2-1).
     cham_cong: bool = False
 
     @property
@@ -146,6 +146,9 @@ class InferenceWorker:
         # `LiveStatus.cong_mat_tat_do_o_chon` của đường web: hai artifact cùng tên không được nói hai
         # chuyện khác nhau.
         self._tat_do_o_chon = False
+        # Số bước worker ĐÃ HỎI cổng trong phiên — đếm ở ĐÂY, không ở vòng hiển thị (P2-1 review 30-11:
+        # hai nguồn cho hai khoá của cùng một câu hỏi ⇒ `hieu_luc = true` + `cham_n = 0` vẫn xảy ra).
+        self._cham_cong_n = 0
         # Chỉ `start` (vật MỚI) mới được chấm lại ô chọn; `reanchor` ("vẫn đúng") giữ nguyên phán
         # quyết, nếu không `chon()` thấy mặt trong ô đang bám ⇒ cổng TỰ TẮT đúng lúc người dùng
         # xác nhận (review độc lập 28-11).
@@ -286,7 +289,7 @@ class InferenceWorker:
         `None` KHÔNG có nghĩa "cổng tắt" — chuyện đó do `run_info.cong_mat` trả lời (`false`/`null`).
         Cổng BẬT mà vẫn `None` thì hoặc phiên thoát trước khi chọn ô, hoặc mọi bước đều không có mask /
         ô suy biến nên `CongMat.kiem()` trả sớm TRƯỚC khi gọi `BoDoMat.detect()`. `cong_mat_cham_n`
-        (số bước **ĐÃ PHÁT** mà cổng được hỏi) tách hai ca đó ra — ticket `ticket-hieu-luc-null-hai-nghia.md`.
+        (số bước **worker đã hỏi cổng**) tách hai ca đó ra — ticket `ticket-hieu-luc-null-hai-nghia.md`.
         """
         with self._lock:
             cong = self._cong_mat
@@ -302,10 +305,9 @@ class InferenceWorker:
         `hieu_luc = true` không còn đọc thành "cổng bật, chưa gặp mặt" khi cổng đã bị tắt vì người dùng
         chọn đúng mặt (ticket `ticket-run-info-thieu-tat-do-o-chon.md`).
 
-        ⚠ Đường web còn **đường thứ hai** tắt cổng: nút "Vẫn đúng, tiếp tục" (nhánh `confirm` của
-        `LiveTrackingService`,
-        `confirm`) đặt `cho_phep_bam_mat = True` mà **không** đặt cờ này ⇒ ở ca đó `status.json` cho
-        `false` trong khi CLI cho `true`. Hở đã biết, ticket
+        ⚠ Đường web còn **đường thứ hai** tắt cổng: nút "Vẫn đúng, tiếp tục"
+        (`LiveTrackingService.confirm`) đặt `cho_phep_bam_mat = True` mà **không** đặt cờ này ⇒ ở ca
+        đó `status.json` cho `false` trong khi CLI cho `true`. Hở đã biết, ticket
         `.scratch/cong-mat/ticket-web-confirm-tat-cong-khong-khai.md` — đừng đọc hai artifact đó là
         "cùng một phép đo" cho tới khi sửa.
         """
@@ -313,6 +315,23 @@ class InferenceWorker:
             if self._cong_mat is None:
                 return None
             return bool(self._tat_do_o_chon)
+
+    def cham_cong_n(self):
+        """Số bước **worker đã HỎI** cổng MẶT trong phiên (kể cả bước nó trả sớm: mask rỗng / ô suy biến).
+
+        `None` = **không có cổng** (cùng quy ước với `hieu_luc()`/`tat_do_o_chon()`), KHÔNG phải "0 bước".
+
+        Đếm Ở LUỒNG SUY LUẬN, cùng nguồn với `hieu_luc()` — cố ý. Đếm ở vòng hiển thị thì
+        `hieu_luc = true` + `cham_n = 0` vẫn xuất hiện (worker đã dò YuNet trong khi vòng hiển thị chưa
+        tiêu thụ bước nào), tức đúng vẻ ngoài "phiên thoát trước khi chọn ô" mà cờ này sinh ra để loại
+        (review độc lập 30-11, P2-1). Hệ quả phải đọc kèm: số này **không** bị chặn bởi tốc độ vẽ nên nó
+        có thể LỚN HƠN `summary.processed`; và nó là "số bước được hỏi", KHÔNG phải số bước dò được mặt
+        (`CongMat.kiem()` trả sớm trước `BoDoMat.detect()` khi mask rỗng) ⇒ cấm làm mẫu số recall.
+        """
+        with self._lock:
+            if self._cong_mat is None:
+                return None
+            return int(self._cham_cong_n)
 
     def do_gan_day(self) -> dict:
         """Nguyên liệu chấm của cổng MẶT ở bước gần nhất (`{}` khi cổng tắt).
@@ -472,6 +491,7 @@ class InferenceWorker:
                     bam_mat = bool(self._cong_mat.kiem(frame, None))
                 with self._lock:
                     self._bam_mat = bam_mat
+                    self._cham_cong_n += 1   # "cổng ĐƯỢC HỎI ở bước này" — cùng nguồn với `hieu_luc`
             # 2c) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
             # Đường KHÔNG re-ID trước đây bỏ trắng `track_cos` ⇒ không có số để chốt ngưỡng "bám
             # nhầm sang vật khác". Fail-open: lỗi đo không được giết phiên (cos = None = "chưa đo").
@@ -708,13 +728,6 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if bam_buoc:
                     # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
                     summary.bam_mat_n += 1
-                if stamped.cham_cong:
-                    # 30-11: đếm bước **ĐÃ PHÁT** mà cổng ĐƯỢC HỎI (≠ số bước dò được mặt). Đếm ở đây
-                    # nên là **cận dưới** của số lần `CongMat.kiem()` — vòng hiển thị bỏ publish là
-                    # **cơ chế đã biết nhưng CHƯA có số** trên phiên `--smooth` thật (`buoc_seq_lech`).
-                    # Đủ để `cong_mat_hieu_luc = null` phân biệt "thoát trước khi chọn ô" (`0`) với
-                    # "cổng sống nhưng chưa lần nào dò tới YuNet" (`> 0`).
-                    summary.cong_mat_cham_n += 1
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,
                                              reacquired, reid_ncc,
@@ -845,15 +858,18 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 break
             time.sleep(_DISPLAY_SLEEP)
     finally:
-        # Hai câu trả lời KHÁC nhau, đừng gộp (30-11): `hieu_luc` = model mặt có chạy được không,
-        # `tat_do_o_chon` = cổng có bị tắt vì ô CHỌN phủ mặt không. Gộp lại thì `bam_mat_n = 0` đọc
-        # thành "chưa gặp mặt" trong CẢ HAI ca (review độc lập 30-11, P2-C + P3).
-        try:
-            summary.cong_mat_co_model = worker.hieu_luc()
-            summary.cong_mat_tat_do_o_chon = worker.tat_do_o_chon()
-        except Exception:                  # fail-open: số đo phụ không giết phiên
-            summary.cong_mat_co_model = None
-            summary.cong_mat_tat_do_o_chon = None
+        # Ba câu trả lời KHÁC nhau, đừng gộp (30-11): `hieu_luc` = model mặt có chạy được không,
+        # `tat_do_o_chon` = cổng có bị tắt vì ô CHỌN phủ mặt không, `cham_n` = cổng có được HỎI ở bước
+        # nào không. Gộp lại thì `bam_mat_n = 0` đọc thành "chưa gặp mặt" ở cả ba ca (review 30-11).
+        # Ba phép đo ĐỘC LẬP: một cái ném thì hai cái kia vẫn phải có số (P3-6 — gộp chung một `try`
+        # thì lỗi của `tat_do_o_chon()` xoá luôn `hieu_luc` tốt thành `None`).
+        for _ten, _doc in (("cong_mat_co_model", worker.hieu_luc),
+                           ("cong_mat_tat_do_o_chon", worker.tat_do_o_chon),
+                           ("cong_mat_cham_n", worker.cham_cong_n)):
+            try:
+                setattr(summary, _ten, _doc())
+            except Exception:              # fail-open: số đo phụ không giết phiên
+                setattr(summary, _ten, None)
         worker.stop()
         frames.stop()
     return summary

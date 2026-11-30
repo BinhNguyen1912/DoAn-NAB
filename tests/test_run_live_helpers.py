@@ -458,8 +458,9 @@ class TestCanhBaoCoBiNuot:
     def test_run_info_khai_cham_n_va_tat_do_o_chon(self, tmp_path):
         """Hai ticket P3 cuối (30-11): `hieu_luc = null` hai nghĩa + cổng tắt do ô CHỌN phủ mặt.
 
-        - `cong_mat_cham_n` = số bước cổng được HỎI ⇒ `hieu_luc = null` + `cham_n = 0` nghĩa là phiên
-          thoát trước khi chọn ô, KHÔNG phải "cổng câm".
+        - `cong_mat_cham_n` = số bước **worker** đã HỎI cổng (`InferenceWorker.cham_cong_n()`, cùng nguồn
+          với `hieu_luc`) ⇒ `hieu_luc = null` + `cham_n = 0` nghĩa là phiên thoát trước khi chọn ô,
+          KHÔNG phải "cổng câm".
         - `cong_mat_tat_do_o_chon = true` ⇒ `bam_mat_n: 0` KHÔNG phải "cổng bật mà chưa gặp mặt".
 
         Cả hai khoá phải đi qua CÙNG guard `_co_cong_nghi` như 5 cờ cổng kia (đường headless không
@@ -492,6 +493,13 @@ class TestCanhBaoCoBiNuot:
         d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
         assert d["cong_mat_cham_n"] is None
         assert d["cong_mat_tat_do_o_chon"] is None
+
+        # P3-3 (review `task` vòng 12): phiên ném TRƯỚC khi đo ⇒ khoá VẮNG MẶT, không được hoá thành
+        # `0` = "đo được 0 bước" (cùng bẫy "0/None ≠ đã đo").
+        _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                        _bam_mat_n=0, _cong_mat_hieu_luc=True))
+        d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+        assert d["cong_mat_cham_n"] is None, "chưa đo KHÔNG được ghi thành `0`"
 
     def test_khong_truyen_co_thi_im_lang(self, capsys):
         from tools.run_live import _canh_bao_co_bi_nuot, build_parser
