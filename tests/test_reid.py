@@ -106,7 +106,14 @@ class FakeEngineMasks:
 
     def start(self, frame, bbox):
         self.start_calls.append(tuple(bbox))
-        mask = self._start_masks.pop(0) if self._start_masks else self._box_mask(bbox)
+        if self._start_masks is None:
+            mask = self._box_mask(bbox)
+        elif not self._start_masks:
+            # Cạn hàng đợi mà lặng lẽ rơi về `_box_mask` (= ô ĐÚNG) sẽ biến test nhiều bước
+            # "mọi lần nhận lại đều SAI" thành "lần 2 đúng" mà vẫn xanh (P3 review 02-12).
+            raise AssertionError("FakeEngineMasks: hết `start_masks` — test cần khai đủ số lần start()")
+        else:
+            mask = self._start_masks.pop(0)
         return self._result(mask, bbox, self._start_score)
 
     def process(self, frame):
@@ -1926,9 +1933,17 @@ class TestCongNhanChamCaMask:
         return session, engine
 
     def _oracle(self, session, bbox=None):
-        """Bỏ qua bộ sinh ứng viên: trả thẳng 1 ứng viên QUA cổng cosine (0,78 > 0,5)."""
+        """Bỏ qua bộ sinh ứng viên: trả thẳng 1 ứng viên QUA cổng cosine (0,78 > 0,5).
+
+        Đặt cả `_cos_truoc_cong` như `_match_object` thật (nó là nơi duy nhất ghi biến đó).
+        """
         box = tuple(bbox or self.NEN)
-        session._match_object = lambda frame: (0.78, box, 0.45)
+
+        def gia(frame):
+            session._cos_truoc_cong = 0.78
+            return (0.78, box, 0.45)
+
+        session._match_object = gia
 
     def test_mask_khong_giong_thi_khong_duoc_nhan(self):
         """Ứng viên qua cổng cosine nhưng mask `start()` là VÙNG KHÁC ⇒ loại, không vẽ mask sai."""
@@ -1983,3 +1998,52 @@ class TestCongNhanChamCaMask:
         embedder.hits = [_hit((300, 300, 360, 360), ref_emb)]
         step = session.step(np.zeros((8, 8, 3), np.uint8))
         assert step.reacquired is True and step.state == STATE_TRACKING
+
+    def test_mask_thap_giu_reid_score_va_cos_truoc_cong(self):
+        """P1 review 02-12: dòng `mask_thap` phải mang `box_cos` của ứng viên vừa bị loại.
+
+        Không có nó thì chính luận điểm "hai thang" (box_cos 0,78 vs mask-cos 0,66) không đọc lại
+        được từ artifact — đúng cái nhập nhằng mà `cos_truoc_cong` sinh ra để chữa.
+        """
+        start_mask = _obj_mask(self.NEN, shape=self.SHAPE)
+        session, _ = self._phien_toi_lost([start_mask])
+        self._oracle(session)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.ly_do == LY_DO_MASK_THAP
+        assert step.reid_score == pytest.approx(0.78)      # box_cos của ứng viên vừa bị loại
+        assert step.cos_truoc_cong == pytest.approx(0.78)  # đã chấm ứng viên ⇒ phải có số
+
+    def test_cue_both_ung_vien_mat_khong_bi_cham_bang_mau_vat(self):
+        """P1 review 02-12: `cue="both"` + đã có mẫu vật ⇒ ứng viên MẶT không được chấm mask vật thể.
+
+        Trước khi sửa, ứng viên mặt bị cổng mask-vật-thể loại (`ly_do=mask_thap`) dù nó khớp
+        embedding mặt — tức cổng mới làm ĐỔI hành vi của cue mặt.
+        """
+        ref_emb = _vec(1)
+        # `cue="both"`: `object_on` và `face_on` cùng bật, `_obj_refs` có mẫu từ `start()`.
+        embedder = FakeEmbedder([_hit((10, 10, 60, 60), ref_emb)])   # ≥ min_face_px 40
+        # Mẫu vật lấy từ mask VẬT (vùng nền trơn không qua được cổng chất lượng đặc trưng);
+        # mask của lần `start()` khi nhận lại cũng là vật — ứng viên MẶT thì cổng mask KHÔNG chấm.
+        engine = FakeEngineMasks([np.zeros(self.SHAPE, bool)], shape=self.SHAPE,
+                                 start_masks=[_obj_mask(self.VAT, shape=self.SHAPE),
+                                              _obj_mask(self.VAT, shape=self.SHAPE)])
+        session = ReIdSession(engine=engine, embedder=embedder, cue="both",
+                              threshold=0.5, lost_after_frames=1,
+                              reacquire_confirm=1, verify_frames=0, obj_threshold=0.5)
+        session.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
+        assert session.object_ref_count > 0 and session.ref_count > 0
+        session.step(_obj_frame(self.VAT, shape=self.SHAPE))          # mask rỗng → LOST
+        embedder.hits = [_hit((40, 40, 90, 90), ref_emb)]             # mặt A quay lại (50x50)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.reacquired is True, "ứng viên MẶT bị cổng mask-vật-thể loại ⇒ sai cue"
+        assert step.state == STATE_TRACKING
+
+    def test_mask_1px_nan_la_chua_do_duoc(self):
+        """P2 review 02-12: NaN không được lọt cổng (`nan < ngưỡng` = False ⇒ nhận bừa)."""
+        mot_px = np.zeros(self.SHAPE, bool)
+        mot_px[5, 5] = True
+        session, _ = self._phien_toi_lost([mot_px])
+        self._oracle(session)
+        step = session.step(_obj_frame(self.VAT, shape=self.SHAPE))
+        assert step.verify_cos is None or step.verify_cos == step.verify_cos  # không được NaN
+        assert step.reacquired is True, "NaN = chưa đo được ⇒ fail-open như `None`, không loại"

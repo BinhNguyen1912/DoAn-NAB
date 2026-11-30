@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 import cv2
+import math
 import time
 
 import numpy as np
@@ -174,8 +175,11 @@ class Step:
     # `cos` giữa MASK đang bám và NEO danh tính (`src/track_identity.py`); `None` = chưa đo được
     # (chưa đủ neo / mask rỗng) — KHÔNG phải 0. Plan 21-11-2026: chỉ GHI, chưa hành động.
     track_cos: Optional[float] = None
-    # `cos` của phép XÁC MINH mask-vs-mask (`_verify_ok`) ở frame này — `None` = frame không nằm
-    # trong giai đoạn kiểm chứng. 23-11-2026: phải GHI được con số này, vì câu "cổng xác minh có
+    # `cos` của MASK so với **bộ nhớ cuộn `_obj_refs`** — CÙNG đại lượng, khác THỜI ĐIỂM (02-12):
+    #   • `ly_do=mask_thap` ⇒ chấm ngay frame `engine.start()` của cổng NHẬN (`_mask_cos`);
+    #   • `ly_do=xac_minh_truot` ⇒ chấm ở frame KIỂM CHỨNG sau khi nhận lại (`_verify_ok`).
+    # Đừng cộng gộp hai nhóm rồi gọi là "cos của cổng xác minh"; `None` = không chấm được / không
+    # thuộc hai nhóm trên. 23-11-2026: phải GHI được con số này, vì câu "cổng xác minh có
     # tách được vùng sai không" trước đây chỉ suy luận được (phiên `demoip_1123-101110` nhận lại
     # vào TƯỜNG rồi tracking tới hết phiên ⇒ `_verify_ok` pass 2/2 nhưng không có số nào để soi).
     verify_cos: Optional[float] = None
@@ -195,7 +199,8 @@ class Step:
     # 02-12-2026: LÝ DO của quyết định ở frame này. Từ vựng của 4 cổng dùng CHUNG với
     # `quyet_dinh_nhan_lai` (`trung_mat`/`diem_thap`/`hinh_hoc`/`ncc`), cộng 2 nhánh riêng của vòng
     # tìm lại (`bo_sinh_rong`/`ban_kinh`), trạng thái chờ của `_confirm` (`cho_xac_nhan`) và kết cục
-    # (`nhan`/`xac_minh_truot`). Vì sao phải có: các cột ĐẾM hiện tại chỉ nói "bao nhiêu ứng viên bị
+    # (`nhan`/`xac_minh_truot`), cộng cổng NHẬN chấm mask ngay frame `start()` (`mask_thap`).
+    # Vì sao phải có: các cột ĐẾM hiện tại chỉ nói "bao nhiêu ứng viên bị
     # loại", **không** nói cổng NÀO giết ứng viên cuối cùng ⇒ câu "FP/FN sinh ở cosine, NCC, hình
     # học hay xác nhận" không trả lời được bằng artifact (đúng P1 của review ngoài 30-11), và không
     # chấm lại được ca "vật ở trong khung mà hệ không nhận lại".
@@ -780,7 +785,10 @@ class ReIdSession:
                     best_score, best_bbox = score, hit.bbox
             if best_bbox is not None and best_score >= self.threshold:
                 if self._confirm(best_bbox):
-                    return self._reacquire(frame, best_bbox, best_score)
+                    # Ứng viên của cue MẶT: `kiem_mask=False` — mask của nó không được chấm bằng
+                    # descriptor VẬT THỂ (đo 02-12: `cue="both"` + đã có mẫu vật ⇒ ứng viên mặt bị
+                    # loại nhầm với `mask_thap`; cổng mới chỉ dành cho cue vật thể).
+                    return self._reacquire(frame, best_bbox, best_score, kiem_mask=False)
 
         # Cue 2: đặc trưng vật thể — cascade: prefilter NCC rẻ → chấm điểm đắt cho top-K
         if self.object_on and self._obj_refs:
@@ -845,6 +853,12 @@ class ReIdSession:
                     if self._confirm(bbox):
                         step = self._reacquire(frame, bbox, score)
                         step.ncc = ncc
+                        # Frame này ĐÃ chấm ứng viên (`_da_cham_ung_vien = True`) ⇒ cột
+                        # `cos_truoc_cong` phải có số, kể cả khi cổng NHẬN loại ngay (`mask_thap`):
+                        # không có nó thì chính luận điểm "box_cos 0,78 vs mask-cos 0,66" không đọc
+                        # lại được từ artifact (P1 review 02-12).
+                        step.cos_truoc_cong = (self._cos_truoc_cong
+                                               if self._cos_truoc_cong >= 0.0 else None)
                         # Bug thật đo 21-11 trên phiên `demoip_1121-103221`: frame đó BỎ 1 ứng viên
                         # trùng mặt (`run_info.reid_veto_mat_n = 1`) rồi NHẬN một ứng viên khác ⇒
                         # `_reacquire` trả Step mặc định `vetoed=False` ⇒ CSV ghi `vetoed=0` và
@@ -1012,8 +1026,13 @@ class ReIdSession:
         self._last_bbox = None
         return Step(result=self._lost_result(), state=self._state, reid_score=-1.0)
 
-    def _reacquire(self, frame, bbox, score: float) -> Step:
-        """Nhận lại đối tượng: khởi động bám lại từ ô vừa khớp (dùng chung cho mọi cue)."""
+    def _reacquire(self, frame, bbox, score: float, *, kiem_mask: bool = True) -> Step:
+        """Nhận lại đối tượng: khởi động bám lại từ ô vừa khớp (dùng chung cho mọi cue).
+
+        `kiem_mask=False` cho ứng viên đến từ cue **MẶT**: mask của nó phải chấm bằng embedder mặt
+        (`self._refs`), không phải descriptor vật thể — chấm chéo hai loại là bịa ra một cổng mới
+        (đo được trong review 02-12: `cue="both"` ⇒ ứng viên MẶT bị loại ở đây với `mask_thap`).
+        """
         pts, lbls = generate_contrast_points(bbox, frame.shape[:2])
         try:
             result = self.engine.start(frame, bbox, points=pts, labels=lbls)
@@ -1021,7 +1040,7 @@ class ReIdSession:
             result = self.engine.start(frame, bbox)
         # engine.start reset bộ đếm frame của nó → giữ frame_idx liên tục cho CSV/biểu đồ
         self._stamp_frame_idx(result)
-        if self.accept_mask_check:
+        if self.accept_mask_check and kiem_mask:
             # Cổng NHẬN trước đây chỉ chấm descriptor của **ô chữ nhật đặc** (`_match_object`), còn
             # cổng XÁC MINH chấm descriptor của **mask SAM** — hai đại lượng khác thang dùng chung
             # một ngưỡng. Đo 02-12 trên `clip_be2` (vật vắng 253–337): 24 lần liền
@@ -1030,11 +1049,15 @@ class ReIdSession:
             # (< 0,75); ca ĐÚNG cho 0,908–0,939. Chấm mask NGAY frame `start()` ⇒ frame vẽ mask
             # trên vùng sai không còn tồn tại (đo được: 24 → 0 frame), mà không phải chỉnh ngưỡng
             # nào (biên tách của mask 0,17 ≫ biên 0,044 của `box_cos`).
-            # `None` = chưa chấm được (mask rỗng) ⇒ KHÔNG dùng để loại (AGENTS §6: `0/None ≠ đã đo`).
+            # ⚠ Đại lượng ở đây là cos với **bộ nhớ cuộn `_obj_refs`** trên mask của frame `start()`.
+            # KHÁC `track_cos` (cos với NEO): vùng sai cho `track_cos` 0,752–0,989 (AGENTS §6) nên
+            # "biến thể dùng neo" đã bị bác 02-12 — đừng đọc "biên 0,17" thành tính chất của neo.
+            # `None` = chưa chấm được (mask rỗng / sig None / NaN) ⇒ KHÔNG dùng để loại
+            # (AGENTS §6: `0/None ≠ đã đo`).
             cos_mask = self._mask_cos(frame, result)
             if cos_mask is not None and cos_mask < self.obj_threshold:
                 self._last_verify_cos = cos_mask
-                return self._abandon_reacquire(LY_DO_MASK_THAP)
+                return self._abandon_reacquire(LY_DO_MASK_THAP, reid_score=score)
         self._state = STATE_TRACKING
         self._lost_streak = 0
         # Nhận lại THÀNH CÔNG ⇒ hết nghi (nếu giữ cờ, bước tracking kế tiếp sẽ bỏ track ngay và
@@ -1112,6 +1135,8 @@ class ReIdSession:
         một ngưỡng, sinh đúng chuỗi `nhan → xac_minh_truot` lặp 24 lần trên `clip_be2`.
 
         `None` KHÔNG phải 0 (AGENTS §6): mask rỗng hoặc không ra vector đặc trưng = **chưa đo được**.
+        `NaN` cũng là `None`: mask 1 px làm `np.cov` ddof=0 trả NaN ⇒ `best_match` NaN, và `nan <
+        ngưỡng` = False nên cổng sẽ **nhận bừa** nếu không chặn ở đây (review 02-12).
         """
         if not self.object_on or not self._obj_refs:
             return None
@@ -1121,7 +1146,8 @@ class ReIdSession:
         sig = object_signature(frame, mask)
         if sig is None:
             return None
-        return float(best_match(self._obj_refs, sig))
+        cos = float(best_match(self._obj_refs, sig))
+        return cos if math.isfinite(cos) else None
 
     def _verify_ok(self, frame, result) -> bool:
         """Kiểm chứng sau khi bám lại: mask mới phải còn giống vật (cue vật thể).
@@ -1139,8 +1165,14 @@ class ReIdSession:
         self._last_verify_cos = cos
         return cos >= self.obj_threshold
 
-    def _abandon_reacquire(self, ly_do: str = LY_DO_XAC_MINH_TRUOT) -> Step:
-        """Bỏ lần nhận lại sai: reset engine + về LOST để tìm tiếp (không kẹt trên vùng nhầm)."""
+    def _abandon_reacquire(self, ly_do: str = LY_DO_XAC_MINH_TRUOT,
+                           reid_score: float = -1.0) -> Step:
+        """Bỏ lần nhận lại sai: reset engine + về LOST để tìm tiếp (không kẹt trên vùng nhầm).
+
+        `reid_score` = `box_cos` của ứng viên VỪA BỊ BỎ (mặc định -1.0 = không có ứng viên). Phải
+        truyền vào cho nhánh loại-ở-frame-`start()`: bản đầu trả cứng -1.0, làm chính luận điểm
+        "hai thang" (box_cos 0,78 vs mask-cos 0,66) không đọc lại được từ artifact — review 02-12.
+        """
         try:
             self.engine.reset()
         except Exception:      # engine giả/duck-type có thể không có reset → vẫn phải thoát
@@ -1154,7 +1186,7 @@ class ReIdSession:
         # không mang cos ⇒ CSV trống đúng ở ca cần soi ("cổng xác minh có chặn được vùng sai không").
         cos = self._last_verify_cos
         self._last_verify_cos = None
-        return Step(result=self._lost_result(), state=self._state, reid_score=-1.0,
+        return Step(result=self._lost_result(), state=self._state, reid_score=reid_score,
                     verify_cos=cos, ly_do=ly_do)
 
     def _match_object(self, frame):

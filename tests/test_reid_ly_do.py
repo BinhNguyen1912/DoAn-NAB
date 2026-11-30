@@ -24,7 +24,7 @@ import pytest
 
 from src.metrics_logger import CSV_HEADER, FrameRecord, MetricsLogger
 from src.reid import (LY_DO_BAN_KINH, LY_DO_BO_SINH_RONG, LY_DO_CHO_XAC_NHAN, LY_DO_DIEM_THAP,
-                      LY_DO_HINH_HOC, LY_DO_NCC, LY_DO_NHAN, LY_DO_TRUNG_MAT,
+                      LY_DO_HINH_HOC, LY_DO_MASK_THAP, LY_DO_NCC, LY_DO_NHAN, LY_DO_TRUNG_MAT,
                       LY_DO_XAC_MINH_TRUOT, ReIdSession, Step, ly_do_khong_nhan, quyet_dinh_nhan_lai)
 
 
@@ -266,7 +266,7 @@ class TestCsvLyDo:
         assert rows[1]["ly_do"] == ""
 
     @pytest.mark.parametrize("ly_do", [LY_DO_XAC_MINH_TRUOT, LY_DO_CHO_XAC_NHAN, LY_DO_NHAN,
-                                      LY_DO_BAN_KINH])
+                                      LY_DO_BAN_KINH, LY_DO_MASK_THAP])
     def test_moi_ly_do_ghi_nguyen_van(self, tmp_path, ly_do):
         logger = MetricsLogger()
         logger.log(FrameRecord(frame_idx=0, latency_ms=1.0, score=1.0, center=(0, 0),
