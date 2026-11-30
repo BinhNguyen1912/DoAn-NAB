@@ -150,7 +150,8 @@
 
 - `StampedResult.cham_cong` (chốt lúc publish, cùng khoá với `bam_mat`/`gan_day`/`reid`) +
   `InteractiveSummary.cong_mat_cham_n` + `run_info.cong_mat_cham_n` = số bước **ĐÃ PHÁT** mà cổng MẶT
-  được HỎI (⇒ **cận dưới** của số lần `CongMat.kiem()`; vòng hiển thị bỏ publish là chuyện đã đo).
+  được HỎI (⇒ **cận dưới** của số lần `CongMat.kiem()`; vòng hiển thị bỏ publish là cơ chế **đã biết
+  nhưng CHƯA có số** — `buoc_seq_lech` vẫn ở mục Next steps).
 - `InferenceWorker._tat_do_o_chon` (sticky, gán **dưới lock** như `_bam_mat`) + accessor
   `tat_do_o_chon()` + `InteractiveSummary.cong_mat_tat_do_o_chon` + `run_info.cong_mat_tat_do_o_chon`.
 - Cả hai khoá đi qua **cùng** guard `_co_cong_nghi` như 5 cờ cổng khác ⇒ đường headless ra `None`,
@@ -201,3 +202,25 @@
 - [ ] `cham_cong` vào `metrics_logger` (cột CSV) để `run_info.cong_mat_cham_n` **tái lập được** từ artifact.
 - [ ] `.scratch/cong-mat/ticket-web-confirm-tat-cong-khong-khai.md` — quyết một cờ hay hai cờ rồi sửa đủ
       6 tầng như AGENTS §6 dặn.
+
+### Review vòng 12b (delta `94f362d..afce3c2`, tiến trình `pi -p` độc lập): MERGE ĐƯỢC, 0 P0, 3 P2 + 3 P3
+
+Đã sửa hết:
+
+- **P2** ba comment mới viết "vòng hiển thị bỏ publish là **chuyện đã đo** (`buoc_seq_lech`)" — trong khi
+  chính log này còn `[ ]` cho việc đo đó ⇒ đổi thành "cơ chế đã biết nhưng **CHƯA có số**" (đúng bẫy
+  "0/None ≠ đã đo"). Sửa ở `src/live_pipeline.py`, vòng hiển thị, và mục "Xử lý" ở trên.
+- **P2** việc sửa "ĐÃ PHÁT" chưa hết: còn **5 chỗ** (`AGENTS.md` ×2, docstring `hieu_luc`, comment gán
+  `args` trong `tools/run_live.py`, ticket A) ⇒ sửa nốt.
+- **P2** `.scratch/cong-mat/` **chưa được track** trong khi repo đã track 75 file `.scratch` ⇒ 6 đường dẫn
+  trong code/docs trỏ vào file **không tồn tại trên clone sạch**. Nay **đã `git add .scratch/cong-mat/`**
+  trong cùng PR (5 ticket).
+- **P3** `AGENTS.md` chép bảng ba trạng thái mà thiếu điều kiện `chon()` **chưa chạy**
+  (`_can_chon_cong = False`) ⇒ bổ sung.
+- **P3** comment ở nhánh 2b nói **ngược** code ("chỉ chấm khi model THẬT SỰ trả mask") ⇒ viết lại: cổng
+  vẫn được **HỎI** ở mọi bước, chỉ việc **ẨN** mới cần mask thật.
+- **P3** số dòng lệch (`2436` vs `2439`, `968` vs `964`) ⇒ bỏ số dòng, giữ tên hàm.
+- **P3** test đầu-cuối dùng trần **30 tick** hiển thị ⇒ nâng `>= 200` để không đỏ oan khi máy đói CPU.
+
+Cổng sau khi sửa (cây đã commit): `ruff check .` **All checks passed**; `pytest -m "not slow"` **exit 0**
+(100 %, 2 skipped); `tests/test_smooth_display.py` + `tests/test_run_live_helpers.py` = **92 passed**.

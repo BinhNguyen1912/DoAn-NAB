@@ -1066,7 +1066,7 @@ def _run_display(engine, args):
             # Trước đó `run_info` khai `cong_mat: true` + `bam_mat_n: 0` mà không có cách nào phân biệt
             # "cổng bật, chưa gặp mặt" với "YuNet không nạp được" (review độc lập 30-11, P2-C).
             args._cong_mat_hieu_luc = getattr(summary, "cong_mat_co_model", None)
-            # 30-11: hai cờ còn thiếu — `cong_mat_cham_n` (số bước cổng được HỎI, để `hieu_luc = null`
+            # 30-11: hai cờ còn thiếu — `cong_mat_cham_n` (số bước ĐÃ PHÁT mà cổng được hỏi, để `hieu_luc = null`
             # không bị đọc thành "cổng câm") và `cong_mat_tat_do_o_chon` (ô CHỌN phủ mặt đã tắt cổng ⇒
             # `bam_mat_n = 0` không phải "chưa gặp mặt").
             args._cong_mat_cham_n = getattr(summary, "cong_mat_cham_n", 0)

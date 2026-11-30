@@ -1674,7 +1674,10 @@ class TestCongMatTuKhai:
 
         def display(img, mode):
             state["n"] += 1
-            return list(QUIT_KEYS)[0] if state["n"] >= 30 else -1
+            # Trần 200 tick (không phải 30): `max_frames=3` đã chặn vòng lặp, còn nếu máy bị đói CPU
+            # thì 30 tick có thể cạn TRƯỚC 3 bước VOS ⇒ assert `cham_n == processed` đỏ oan
+            # (review vòng 12b, P3).
+            return list(QUIT_KEYS)[0] if state["n"] >= 200 else -1
 
         return run_smooth_display(source=str(path), engine=Eng(),
                                   selector=PromptSelector(frame_shape=(120, 200, 3)),

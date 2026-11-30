@@ -286,7 +286,7 @@ class InferenceWorker:
         `None` KHÔNG có nghĩa "cổng tắt" — chuyện đó do `run_info.cong_mat` trả lời (`false`/`null`).
         Cổng BẬT mà vẫn `None` thì hoặc phiên thoát trước khi chọn ô, hoặc mọi bước đều không có mask /
         ô suy biến nên `CongMat.kiem()` trả sớm TRƯỚC khi gọi `BoDoMat.detect()`. `cong_mat_cham_n`
-        (số bước cổng được HỎI) tách hai ca đó ra — ticket `ticket-hieu-luc-null-hai-nghia.md`.
+        (số bước **ĐÃ PHÁT** mà cổng được hỏi) tách hai ca đó ra — ticket `ticket-hieu-luc-null-hai-nghia.md`.
         """
         with self._lock:
             cong = self._cong_mat
@@ -302,7 +302,8 @@ class InferenceWorker:
         `hieu_luc = true` không còn đọc thành "cổng bật, chưa gặp mặt" khi cổng đã bị tắt vì người dùng
         chọn đúng mặt (ticket `ticket-run-info-thieu-tat-do-o-chon.md`).
 
-        ⚠ Đường web còn **đường thứ hai** tắt cổng: nút "Vẫn đúng, tiếp tục" (`live_tracking.py:2436`,
+        ⚠ Đường web còn **đường thứ hai** tắt cổng: nút "Vẫn đúng, tiếp tục" (nhánh `confirm` của
+        `LiveTrackingService`,
         `confirm`) đặt `cho_phep_bam_mat = True` mà **không** đặt cờ này ⇒ ở ca đó `status.json` cho
         `false` trong khi CLI cho `true`. Hở đã biết, ticket
         `.scratch/cong-mat/ticket-web-confirm-tat-cong-khong-khai.md` — đừng đọc hai artifact đó là
@@ -453,9 +454,10 @@ class InferenceWorker:
                 time.sleep(0.1)
                 continue
             # 2b) CỔNG MẶT (28-11): vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải mặt ⇒ tầng vẽ
-            # ngừng chiếu mask/ô (xem `face_guard.CongMat`). Chỉ chấm khi model THẬT SỰ trả mask:
-            # mask rỗng thì không có gì để chiếu, và mọi luật trên ô đều vô nghĩa. Không set cổng
-            # nào ở đây — `IdentityWatch` giữ nguyên trách nhiệm của nó, hai cổng độc lập.
+            # ngừng chiếu mask/ô (xem `face_guard.CongMat`). Cổng vẫn được HỎI ở MỌI bước (mask rỗng vẫn
+            # gọi `kiem(frame, None)` để zero-hoá nhịp) — chỉ việc **ẨN** mới cần mask thật, vì mask
+            # rỗng thì không có gì để chiếu. Không set cổng nào ở đây — `IdentityWatch` giữ nguyên
+            # trách nhiệm của nó, hai cổng độc lập.
             bam_mat = False
             cham_cong = False
             if self._cong_mat is not None and not self._cho_phep_bam_mat:
@@ -709,8 +711,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if stamped.cham_cong:
                     # 30-11: đếm bước **ĐÃ PHÁT** mà cổng ĐƯỢC HỎI (≠ số bước dò được mặt). Đếm ở đây
                     # nên là **cận dưới** của số lần `CongMat.kiem()` — vòng hiển thị bỏ publish là
-                    # chuyện đã đo (`buoc_seq_lech`). Đủ để `cong_mat_hieu_luc = null` phân biệt "thoát
-                    # trước khi chọn ô" (`0`) với "cổng sống nhưng chưa lần nào dò tới YuNet" (`> 0`).
+                    # **cơ chế đã biết nhưng CHƯA có số** trên phiên `--smooth` thật (`buoc_seq_lech`).
+                    # Đủ để `cong_mat_hieu_luc = null` phân biệt "thoát trước khi chọn ô" (`0`) với
+                    # "cổng sống nhưng chưa lần nào dò tới YuNet" (`> 0`).
                     summary.cong_mat_cham_n += 1
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,

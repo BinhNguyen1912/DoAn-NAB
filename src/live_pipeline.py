@@ -320,8 +320,9 @@ class InteractiveSummary:
     # gặp mặt" khi cổng câm ⇒ đường CLI phải tự khai (`run_info: cong_mat_hieu_luc`).
     cong_mat_co_model: Optional[bool] = None
     # 30-11: số bước **ĐÃ PHÁT** mà cổng MẶT ĐƯỢC HỎI (kể cả bước không dò tới YuNet vì mask rỗng / ô
-    # suy biến). Đếm ở vòng hiển thị nên là **cận dưới** của số lần `CongMat.kiem()` (vòng đó bỏ publish
-    # là chuyện đã đo — `buoc_seq_lech`), và **không** phải số bước dò được mặt: cấm làm mẫu số recall.
+    # suy biến). Đếm ở vòng hiển thị nên là **cận dưới** của số lần `CongMat.kiem()`: vòng đó bỏ publish
+    # là **cơ chế đã biết nhưng CHƯA có số** trên phiên `--smooth` thật (`buoc_seq_lech` còn ở Next steps
+    # của log 30-11). Và đây **không** phải số bước dò được mặt: cấm làm mẫu số recall.
     # Nhờ nó `cong_mat_co_model = None` còn phân biệt được "phiên thoát trước khi chọn ô" (`0`) với
     # "cổng sống nhưng chưa lần nào dò tới model" (`> 0`) — ticket `hieu-luc-null-hai-nghia`.
     cong_mat_cham_n: int = 0
