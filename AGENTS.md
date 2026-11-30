@@ -488,6 +488,18 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   93,6 %". `--cong-mat` **chưa đo được trên headless**: `run_live.py:736` làm `--smooth` vô hiệu khi
   thiếu `--display` ⇒ cổng không được dựng, `cong_mat: null`, 4 cột `bam_mat/mat_*` **rỗng 700/700**
   ("cổng bắt 0 lần" ở đây là **chưa đo**); trong `./run demoip` (`--display --smooth`) cổng **có** bật.
+  **Nay ĐÃ đo được (29-11), và cổng KHÔNG chữa được triệu chứng một mình.** `scripts/cham_cong_mat.py`
+  replay **CHÍNH** `src.face_guard.CongMat` trên CSV đã chạy + clip (**không nạp SAM 2**; nối trạng thái
+  y `smooth_display`: `chon()` một lần, mask rỗng ⇒ `kiem(None)`). Trên clip chai tím / bộ cờ demoip
+  (artifact `data/cong_mat_demoip_2026-11-29_*_metrics.json`, CSV lưu ở `data/testbinh_1129_lan9/lan10_*`):
+  cổng ẩn **7 bước (154–160)** — **bắt đúng 7, ẩn oan 0** nhưng **BỎ SÓT 25/32** bước "ô phủ mặt".
+  Lý do: `chua` 0,33–0,55 < 0,6 vì **mặt TO HƠN ô** (ô 181–302 px, mặt ~250×320) — hình học mà lần
+  hiệu chuẩn 28-11 **không có** (ở đó `chua` để loại ca ngược: ô to hơn vật, chỉ chạm cằm); 3 bước còn
+  lại đạt cả 3 điều kiện nhưng **lẻ từng bước** nên không đủ `so_buoc = 2`. Đường `--reid` trên cùng
+  clip: **0 bước ẩn** (không ẩn oan). Hai mẫu số **khác nhau** — `phu` của cổng = phần diện tích **ô**
+  bị mặt phủ, còn "ô phủ mặt" của `cham_o_tren_chai.py` có mẫu số là **diện tích MẶT** ⇒ cấm so trực
+  tiếp. ⇒ **cổng MẶT không thay được `--reid`** cho kịch bản "vật rời khung rồi vào lại"; **cấm** hạ
+  `nguong_phu_mat` theo đúng một clip này (28-11 hiệu chuẩn trên 7 phiên).
   Muốn chấm đúng thì tô GT mask ~11 frame (có chai, chai vắng, và 292–295) rồi `./run miou score`:
   bộ frame + mask của **cả hai** cấu hình đã dump sẵn, lệnh cụ thể ở log
   `docs/task/29-11-2026-do-o-bam-phu-mat.md`.

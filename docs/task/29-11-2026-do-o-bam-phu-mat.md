@@ -467,3 +467,63 @@ theo §9.3 phải đổi đường; ghi lại đây vì lỗi lặp lại nhiề
 **Còn nợ:** (a) mIoU mask vs GT — cần **người** tô 11 frame (lệnh ở mục trên); (b) review **vòng 2**
 trên chính phần vừa sửa (P1 của lượt này **chưa** được review lại); (c) ticket
 `.scratch/provenance-scratch/ticket-4-cho-con-sot.md` chưa được track nên nằm ngoài git.
+
+## Bổ sung 29-11 (khuya) — ĐO CỔNG MẶT lần đầu: bắt 7/32, bỏ sót 25
+
+**Vì sao phải đo:** triệu chứng người dùng báo là "đưa vật ra khỏi khung ⇒ ô bám sang MẶT". Bộ cờ
+đang ship (`./run demoip`, `run:351-357`) **có** bật `--cong-mat`, nhưng từ 28-11 tới nay **chưa có
+một con số nào** cho câu "cổng có chặn được không": cổng chỉ dựng ở đường `--display --smooth` và ở
+worker, còn đường headless thì `cong_mat = null`, 4 cột `bam_mat/mat_*` **rỗng 700/700**.
+
+**Cách đo (không nạp SAM 2):** cổng là hàm của `(frame, bbox)` + YuNet, mà `bbox` từng bước đã nằm
+trong CSV ⇒ `scripts/cham_cong_mat.py` replay **chính** `CongMat` (không chép lại luật `tam ∧ phu ∧
+chua`), nối trạng thái y `src/smooth_display.py:389-403`:
+
+- `chon()` một lần với ô CHỌN `474,258,113,242` ⇒ `cho_phep_bam_mat = False` (ô chọn không phải mặt);
+- mỗi bước: có mask ⇒ `kiem(frame, bbox)`; mask rỗng ⇒ `kiem(frame, None)` (zero-hoá nhịp "2 bước
+  liên tiếp");
+- giữ nguyên `moi_buoc = 2` (YuNet chỉ dò mỗi 2 bước) ⇒ chi phí và kết quả khớp runtime.
+
+**Input → xử lý → output**
+
+| input | xử lý | output |
+|---|---|---|
+| `data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv` (320 bước, cây sạch `967aa70`) + clip `data/tmp_testbinh/chai_vaolai.mp4` | replay `CongMat` | `data/cong_mat_demoip_2026-11-29_khong-reid_metrics.json` |
+| `data/testbinh_1129_lan10_demoip-co-reid_metrics.csv` (320 bước, cùng cây) | replay `CongMat` | `data/cong_mat_demoip_2026-11-29_co-reid_metrics.json` |
+
+**Số đo (YuNet 9,2 ms/bước ở lượt không re-ID, 5,9 ms ở lượt re-ID — máy bận khác nhau, đừng trích
+như hằng số):**
+
+| cấu hình | bước | đã chấm | đạt thô (đủ 3 điều kiện) | **ẨN** (`bam_mat`) |
+|---|---|---|---|---|
+| demoip-khong-reid | 320 | 236 | 10 | **7** (bước 154–160) |
+| demoip-co-reid | 320 | 141 | 0 | **0** |
+
+Đối chiếu với cột `buoc_o_phu_mat_50` của dòng `demoip-khong-reid` trong artifact 29-11 (32 bước):
+
+- **bắt đúng 7** (154–160) — cả 7 đều nằm trong 32 bước "ô phủ mặt";
+- **ẩn oan 0**;
+- **bỏ sót 25** (140, 145, 152–153, 161–165, 167–168, 170–172, 179–183, 185, 188–189, 227–228, 268).
+
+**Vì sao bỏ sót (đọc hình học từng bước, không suy diễn):**
+
+- **21 bước: `chua` < 0,6** trong khi `tam = True`, `phu` 0,52–0,59. Nguyên nhân là **mặt TO HƠN ô**:
+  bước 165 ô `181×283` / mặt `259×312`; bước 180 ô `202×276` / mặt `249×296` ⇒ `chua` = phần MẶT nằm
+  trong ô = 0,33–0,55. Luật `chua ≥ 0,6` sinh ra để loại ca ngược lại (ô **to hơn** vật, chỉ chạm cằm
+  — ca `074451` ngày 28-11) ⇒ nó **không** dùng được cho ca "ô nằm trên MỘT PHẦN của mặt to".
+- **1 bước: `phu` = 0,43** (ô rộng hơn mặt).
+- **3 bước: đạt cả 3 điều kiện nhưng lẻ từng bước** ⇒ không đủ `so_buoc = 2` (268 là một trong số đó:
+  `phu` 0,54 · `chua` 1,00 · `tam` True).
+
+**Kết luận phải nói kèm hai điều:** (a) đường `--reid` trên cùng clip cho **0/120** bước phủ mặt ⇒
+kịch bản "vật rời khung rồi vào lại" **vẫn phải** `./run demoip --reid` (cờ người dùng đứng sau nên
+đè được — `run` ghi rõ); (b) **cấm** hạ `nguong_phu_mat` theo đúng một clip — 28-11 hiệu chuẩn `chua`
+trên 7 phiên và nó đang có tác dụng ở đó. Muốn sửa luật thì phải đo lại **cả 7 phiên** với luật mới.
+
+**Ghi lại vào repo:** `AGENTS.md` §6 (nối vào bullet cổng MẶT), commit `9a31521` (2 artifact cổng MẶT
++ 10 CSV lưu từ `data/tmp_*` + `csv_luu` từng dòng để clone sạch chấm lại được), `967aa70` (script
+`scripts/cham_cong_mat.py`).
+
+**Còn nợ:** (a) mIoU mask vs GT vẫn cần người tô 11 frame; (b) luật cổng MẶT cho ca "ô nằm trên một
+phần mặt to" cần đo trên 7 phiên 28-11 trước khi sửa — chưa làm; (c) clip gốc của chuỗi đo này
+(`data/tmp_testbinh/chai_vaolai.mp4`) vẫn nằm ngoài git (lệnh cắt ở mục đầu file).
