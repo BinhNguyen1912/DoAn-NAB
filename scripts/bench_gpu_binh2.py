@@ -38,6 +38,7 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
 from scripts.score_miou import cham, doc_mask  # noqa: E402
+from src.provenance import la_code_ban, mo_ta_bo_qua  # noqa: E402
 
 # Hai bộ GT cùng clip, KHÔNG giẫm nhau: `binh2_tay` (12 frame, có frame GT rỗng) và `binh2_tay2`
 # (7 frame tô thêm 22-11, trong đó 170–215 là GT RỖNG = vật đã rời khung).
@@ -67,11 +68,11 @@ def _sh(*args) -> str:
 
 def _provenance() -> dict:
     rev = _sh("git", "rev-parse", "HEAD")
-    # "bẩn" phải BỎ QUA `data/` — chính artifact sinh ra làm cây bẩn, nếu không thì `git_dirty_code`
-    # luôn true một cách vô nghĩa (quy ước đã ghi trong AGENTS §6).
+    # "bẩn" phải BỎ QUA `data/` (chính artifact sinh ra làm cây bẩn) và `.scratch/` (vùng nháp
+    # AGENTS §8) — một định nghĩa duy nhất ở `src/provenance`.
     dirty_all = _sh("git", "status", "--porcelain")
-    dirty_code = any(not ln[3:].startswith("data/") for ln in dirty_all.splitlines() if ln)
-    return {"git_rev": rev, "git_dirty_code": dirty_code}
+    dirty_code = la_code_ban(dirty_all)
+    return {"git_rev": rev, "git_dirty_code": dirty_code, "git_dirty_bo_qua": mo_ta_bo_qua()}
 
 
 def _frames_cua_gt(gt_dirs) -> tuple[list[int], list[int]]:

@@ -45,6 +45,7 @@ except ImportError:  # sam2 chưa cài — chỉ ảnh hưởng việc ẩn prog
     pass
 
 from src.identity_guard import DEFAULT_LOST_RESET_STREAK       # noqa: E402
+from src.provenance import la_code_ban                        # noqa: E402
 from src.identity_guard import DEFAULT_SETTLE_STEPS          # noqa: E402
 from src.tracker_engine import MODEL_OVERRIDE_CHO_PHEP        # noqa: E402
 from src.tracker_engine import TrackerEngine                 # noqa: E402
@@ -263,12 +264,10 @@ def _git_dirty() -> tuple:
     except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
         return None, None
     lines = [ln for ln in out.splitlines() if ln.strip()]
-    # `.scratch/` là VÙNG NHÁP (AGENTS §8: ticket/plan/log tạm) — tính nó là "code bẩn" thì mọi
-    # phiên đo đều `git_dirty_code=True` và artifact không bao giờ tái lập được. Đúng lỗi đã sửa
-    # ở `scripts/` ngày 29-11 (`b4d57a2`); `run_live` còn sót tới 29-11 đêm.
-    bo_qua = ("data/", ".scratch/")
-    code = [ln for ln in lines if not ln[3:].strip().startswith(bo_qua)]
-    return bool(lines), bool(code)
+    # `.scratch/` là VÙNG NHÁP (AGENTS §8) — tính nó là "code bẩn" thì mọi phiên đo đều
+    # `git_dirty_code=True` và artifact không bao giờ tái lập được. Nay `data/` + `.scratch/`
+    # nằm trong MỘT định nghĩa ở `src/provenance.la_code_ban`.
+    return bool(lines), la_code_ban(out)
 
 
 def _make_reid_session(engine, args):

@@ -34,6 +34,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.score_miou import doc_mask  # noqa: E402
+from src.provenance import la_code_ban  # noqa: E402
 
 
 def _git(*args: str) -> str:
@@ -45,11 +46,9 @@ def _git(*args: str) -> str:
 
 
 def _dirty_code() -> tuple[bool, bool]:
-    """`(dirty, dirty_code)` — `dirty_code` bỏ qua `data/` (luật AGENTS §6)."""
+    """`(dirty, dirty_code)` — `dirty_code` bỏ qua `data/` + `.scratch/` (AGENTS §6, §8)."""
     out = _git("status", "--porcelain")
-    dirty = bool(out)
-    code = [ln for ln in out.splitlines() if not ln[3:].startswith("data/")]
-    return dirty, bool(code)
+    return bool(out.strip()), la_code_ban(out)
 
 
 def _frames_cua(gt_dir: Path) -> dict[int, Path]:

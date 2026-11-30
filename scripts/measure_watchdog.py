@@ -31,6 +31,11 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.provenance import la_code_ban  # noqa: E402
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -186,22 +191,13 @@ def _verdict(error_at, killed_at, nguong_s):
 
 
 def _is_dirty_outside_data(porcelain: str) -> bool:
-    """Có file nào khác `data/` bị đổi so với commit không? (tái lập số ⇔ False)
+    """Có file CODE nào bị đổi so với commit không? (tái lập số ⇔ False)
 
-    Bỏ `data/` vì chính file artifact là thứ đang được ghi lại — nếu tính nó thì lần đo nào cũng
-    "bẩn" một cách vô nghĩa. File code MỚI chưa track vẫn được tính (là code, không phải data).
+    Bỏ `data/` (chính file artifact đang được ghi) và `.scratch/` (vùng nháp AGENTS §8) — một
+    định nghĩa duy nhất ở `src/provenance.la_code_ban`. File code MỚI chưa track vẫn được tính
+    (là code, không phải data).
     """
-    for line in porcelain.splitlines():
-        if len(line) < 4:
-            continue
-        # Porcelain có hai dạng khó: rename `R  old -> new` (phải xét CẢ HAI path) và path được
-        # quote khi có khoảng trắng (`?? "data/a b.json"`). Bản cũ cắt `line[3:]` nên phân loại sai
-        # cả hai (review vòng 4, note): rename data→code bị coi là "sạch", path quote bị coi là code.
-        for path in line[3:].split(" -> "):
-            path = path.strip().strip('"')
-            if path and not path.startswith("data/"):
-                return True
-    return False
+    return la_code_ban(porcelain)
 
 
 def _git_provenance():

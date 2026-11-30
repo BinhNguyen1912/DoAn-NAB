@@ -41,6 +41,10 @@ import cv2
 import numpy as np
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from src.provenance import la_code_ban  # noqa: E402
 
 # Ngưỡng dò màu (BGR) — trùng hằng số trong `src/visualizer.py`.
 _DO = dict(kênh=2, nguong=170, g_max=90, b_max=90)      # đỏ (0,0,255)
@@ -202,15 +206,14 @@ def _git(*args) -> str:
 
 
 def _git_dirty_code() -> bool | None:
-    """Bẩn **bỏ qua `data/`** — đo lại lần hai thì chính artifact bị sửa (AGENTS §6)."""
+    """Bẩn **bỏ qua `data/` và `.scratch/`** — đo lại thì chính artifact bị sửa (AGENTS §6).
+
+    `None` = không hỏi được git (không phải repo/hỏng), KHÔNG phải "sạch".
+    """
     out = _git("status", "--porcelain")
     if out is None or out == "" and _git("rev-parse", "HEAD") == "":
         return None
-    for line in out.splitlines():
-        duong = line[3:].strip()
-        if duong and not duong.startswith("data/"):
-            return True
-    return False
+    return la_code_ban(out)
 
 
 def main(argv=None) -> int:

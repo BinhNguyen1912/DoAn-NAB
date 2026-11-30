@@ -245,7 +245,7 @@ def _do(clip, bbox, frames, image_size, cong_mat, nguong_phu, mat_model, min_sco
         "git_rev": rev,
         "git_dirty": dirty_all,
         "git_dirty_code": dirty_code,
-        "git_dirty_bo_qua": [".scratch"],
+        "git_dirty_bo_qua": ["data", ".scratch"],
         "lenh": " ".join(["python"] + sys.argv),
         "do_luc": datetime.now().isoformat(timespec="seconds"),
         "loadavg_1m": _loadavg_1m(),
