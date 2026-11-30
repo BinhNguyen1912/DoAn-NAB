@@ -1101,3 +1101,28 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   phải "cổng có ích"; (b) `mask_area > 0` là diện tích **model trả**, không phải thứ được VẼ, và **không
   CSV nào có cột `bam_mat`** (0/93 file) ⇒ muốn đo hiệu quả cổng phải thêm cột per-step trước; (c) "ô
   phủ mặt" ≠ "bám sai" — người dùng có thể cố ý chọn mặt, nên phải tách bằng bước đầu.
+
+- **`mat_phu/mat_chua/mat_tam` (thêm 29-11) là số DÁN LẠI ở NỬA số bước — nay CSV tự khai bằng `mat_moi`.**
+  `CongMat(moi_buoc=2)` chỉ dò YuNet mỗi 2 lần gọi rồi dùng lại danh sách mặt của bước trước ⇒ cột "từng
+  bước" thực chất là trạng thái dán lại (ca `binh2`: `mat_phu = 0,626` mà dò lại trên chính frame đó ra
+  `phu_mat = 0,0`). Đo 30-11 (replay `CongMat` trên clip chai tím, `--moi-buoc 1` vs `2`, artifact
+  `data/cong_mat_moi_2026-11-30_demoip-*_moi{1,2}_metrics.json`): **118/236** bước là dán lại
+  (`demoip-khong-reid`), **71/141** (`demoip-co-reid`) ⇒ chấm recall **chỉ được** dùng bước `mat_moi = 1`
+  (`scripts/do_hieu_qua_cong_mat.py` đếm riêng `*_dan_lai` và in `recall_gop` = mẫu số gộp, để so được với
+  số công bố trước 30-11). Trên **clip này** dán lại KHÔNG đổi phán quyết: `moi_buoc 1` và `2` cùng cho
+  **7 bước ẩn (154–160)** và `đạt thô 10` ⇒ con số 7/32 đã công bố không phải artefact dán lại (nhưng vẫn
+  là con số của tiêu chí KHÁC, bullet dưới).
+- **"Bỏ sót 25/32" là so HAI TIÊU CHÍ, không phải 25 lần bỏ sót — và hạ `chua` xuống 0,5 cũng không cứu.**
+  Đo 30-11 (`data/cong_mat_theo_buoc_2026-11-30_metrics.json`, `git_rev 5931645`, `git_dirty_code = false`,
+  12 lượt): 32 bước là "∩/diện tích **MẶT** ≥ 0,5" của `cham_o_tren_chai.py`, còn luật cổng đòi thêm
+  `chua ≥ 0,6` (phần **MẶT** nằm trong ô) ⇒ chỉ **10/32** bước đạt luật, **22 bước bị TIÊU CHÍ chặn**
+  (`chua` 0,26–0,55 — mặt TO HƠN ô). Trong 10 bước đạt luật, cổng ẩn **7**; 3 bước không ẩn là **140, 268**
+  (lẻ từng bước, chưa đủ `so_buoc = 2`) và **153** (bước chờ xác nhận) ⇒ đại lượng đúng để phát biểu là
+  **7/10 bước đạt luật**, còn đại lượng triệu chứng vẫn là **32/215 bước ô phủ mặt mà cổng KHÔNG ẩn** —
+  **cấm** đọc "25/32" thành recall của cổng. Đường cong ngưỡng (`tam ∧ phu ≥ 0,5 ∧ chua ≥ X`, mặt dò tươi):
+  `X = 0,5` → **14** bước, `0,6` → **10**, `0,7/0,8/0,9` → **1** ⇒ hạ `chua` không chữa được triệu chứng
+  (muốn bắt phần lớn 32 bước phải xuống dưới 0,55 — đúng ca ngược mà hiệu chuẩn 28-11 dùng `chua` để loại),
+  **cấm** hạ ngưỡng theo một clip. Cột **đuôi**: đoạn ẩn duy nhất dài **7 bước liền** (không phải nhấp nháy)
+  ⇒ cổng nhả là HUD tô đặc lại đúng trên mặt ở bước kế. Đường `--reid`/`reid-object`: **0** bước đạt luật,
+  **0** ẩn trên cả 5 lượt (141–329 bước chấm) ⇒ cổng MẶT không thay được `--reid`. Log:
+  `docs/task/30-11-2026-mat-moi-va-cham-lai-cong-theo-buoc.md`.
