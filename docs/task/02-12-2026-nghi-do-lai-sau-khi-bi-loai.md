@@ -59,21 +59,36 @@
 | frame tracking có mask trong cửa sổ vật vắng | 0 | 0 |
 | `reacquired` | `[338, 344]` | **`[338, 344]`** |
 | mIoU (7/11 frame GT) | 0,7793 | **0,7793** (trùng từng frame) |
-| khoảng cách giữa 2 lần bị loại | 3 bước | **8 bước** (= N + `reacquire_confirm`) |
+| khoảng cách giữa 2 lần bị loại | **2 bước** (gap `[3,2,…,2]`) | **8 bước** (= N + `reacquire_confirm`) |
 
 - Frame bị loại: trước `265,268,…,336` (36 lần) → sau `265,273,281,289,297,305,313,321,329` (9 lần).
+  Khoảng cách nhánh TRƯỚC là `[3,2,2,…,2]`: số **3 duy nhất** (f265→f268) là do **một frame
+  `hinh_hoc` ở f266** chen vào, KHÔNG phải chu kỳ cũ. Chu kỳ cũ = 0 + `reacquire_confirm` = **2**.
 - `chai_vaolai` (2 lần): `mask_thap = 0`, `reacquired = [294]`, `tren_chai 206/206`, ô phủ mặt 0/196 —
   **không đổi** (cổng bắn 0 lần ở clip này ⇒ chỉ là kiểm không hồi quy, không phải bằng chứng recall).
 - **Cái giá phải nói kèm:** ca đúng `f338` cách lần bị loại CUỐI (`f329`) đúng **9 bước** > cửa sổ nghỉ
-  **8** bước ⇒ lần này **không** bị trễ, nhưng **biên chỉ 1 bước**. Vật quay lại ≤ 8 bước sau một lần
-  bị loại sẽ bị nhận lại **trễ tới 8 bước** (~1,3 s ở nhịp 6,3 bước/s).
+  **8** bước ⇒ lần này **không** bị trễ, nhưng **biên chỉ 1 bước** (sàn lý thuyết là 8 vì `f337` là
+  `cho_xac_nhan` thứ hai — box nhảy > IoU 0,3 so với `f336`). Vật quay lại sớm hơn cửa sổ sẽ bị nhận
+  lại **trễ tới 7 bước** (= `N + reacquire_confirm − 1`, ~1,1 s ở nhịp 6,3 bước/s).
+- **Ba điều phải đọc kèm, kẻo hiểu sai con số:**
+  1. "−71 %" là **số LẦN** `engine.start()`, không phải % chi phí tính bằng ms: frame `mask_thap` ghi
+     `latency_ms = 0.0` (nó không đi qua VOS) nên `search_mean_ms` **không** thấy chúng; mức 210–280 ms
+     mỗi lần `engine.start()` là số đo của công việc trước, **không** phải số của artifact này.
+  2. `engine_start` "ước tính" **không gồm** lần `engine.start()` của `start()` đầu phiên ⇒ số thật là
+     39 → 12.
+  3. `_lost_age` **vẫn tăng** trong lúc nghỉ ⇒ bán kính tìm nở trong lúc cố ý không dò. Trên clip này
+     vô hình (LOST từ f253, f265 đã `_lost_age` 13 > 12 ⇒ cả hai nhánh quét toàn khung), nhưng ca
+     "mất dấu NGẮN" thì số lần dò trong bán kính hẹp giảm (tính tay 6 → 2) ⇒ **chưa đo**. Đừng nói
+     "chỉ đổi chi phí".
 - File thay đổi:
   - `src/reid.py` — hằng số `DEFAULT_GOI_LAI_NGHI_BUOC`, `LY_DO_NGHI_GOI_LAI`, `goi_lai_nghi_buoc`,
-    `_nghi_goi_lai`, cổng nghỉ trong nhánh LOST, reset ở `start`/`reset`/nhận thành công.
-  - `tests/test_reid.py` — `TestNghiDoLaiSauKhiBiLoai` (3 test).
-  - `data/nghi_goi_lai_2026-12-02_metrics.json` — artifact 6 dòng.
+    `_nghi_goi_lai`, cổng nghỉ trong nhánh LOST, reset ở `start`/`reset`/`_auto_recover`/nhận thành
+    công, `_reacquire(..., nguon=…)` (chỉ arm khi lỗi từ cue VẬT THỂ), `cand_*` vào Step bị loại.
+  - `src/metrics_logger.py` — từ vựng cột `ly_do` có thêm `nghi_goi_lai`.
+  - `tests/test_reid.py` — `TestNghiDoLaiSauKhiBiLoai` (6 test) + 1 test ghim hằng số ship.
+  - `data/nghi_goi_lai_2026-12-02_metrics.json` — artifact 6 dòng (schema 2: gap min/median/max).
   - `docs/task/02-12-2026-nghi-do-lai-sau-khi-bi-loai.md` — log này (kèm kết quả review).
-  - `AGENTS.md` §6 — 1 bullet mới.
+  - `AGENTS.md` §6 — 2 bullet mới (nghỉ dò lại + bẫy backup khi diễn tập đột biến).
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
@@ -86,7 +101,27 @@
   từng mục (`data/clip_be2.mp4`, `data/tmp_testbinh`).
 - **`scripts/score_miou.py score` thoát mã 1** dù chấm được: 4 cảnh báo (GT frame 348 không nằm trong
   `--dump-mask-frames`, chỉ 7/11 frame chấm được). Số vẫn dùng được, phải đọc kèm cảnh báo.
-- **Review độc lập vòng 3**: xem mục dưới (điền sau khi có kết quả).
+- **Review độc lập vòng 3** (child `reviewer-nghi-goi-lai`, chỉ đọc; tự dựng 8 đột biến trên
+  `git archive` trong `/tmp/rev16`): phán quyết **MERGE**, 0 P0, **2 P1**, 3 P2, 7 P3. Đã sửa trong PR:
+  - **P1-1 (bug thật)**: `_reacquire` arm cổng nghỉ cho MỌI nguồn, mà detector chạy mỗi
+    `detector_every` = 3 bước còn N = 6 ⇒ detector tự tái-arm trước khi bộ đếm về 0 ⇒ **cue vật thể bị
+    bỏ đói** (review đo: `_match_object` **59 → 2** lần / 60 bước). Nay `_reacquire(..., nguon=…)` chỉ
+    arm khi `nguon == "object"`; test `test_detector_ban_lien_tuc_khong_duoc_bop_nghet_cue_vat_the`
+    (diễn tập ĐỎ: thay điều kiện bằng `if True` ⇒ test đỏ).
+  - **P1-2 (câu chữ của chính thay đổi này)**: "chu kỳ cũ = 3 bước" **SAI** — gap thật `[3,2,…,2]`, số 3
+    do **một frame `hinh_hoc` ở f266**; chu kỳ cũ = 2 = `reacquire_confirm`. Đã sửa ở đây + `AGENTS.md`.
+  - **P2**: 3 dòng reset **không có test nào giữ** (bỏ dòng nào cũng xanh) ⇒ thêm
+    `test_start_va_reset_xoa_ngu_nghi` + `test_nhan_giua_luc_nghi_khong_ro_cooldown` (diễn tập E/F/G ĐỎ);
+    `goi_lai_nghi_buoc = 6 → 0` **vẫn xanh** ⇒ thêm
+    `TestCauHinhMacDinh.test_cong_nghi_do_lai_va_cong_nhan_mask_mac_dinh` (diễn tập H ĐỎ); chuyện bán
+    kính tìm tiêu ngân sách trong lúc nghỉ ⇒ ghi rõ ở `AGENTS.md` + "ba điều phải đọc kèm", **chưa sửa**
+    (chưa có số nên chưa chọn giữa hai hướng).
+  - **P3 đã sửa**: từ vựng `ly_do` (2 chỗ) thiếu `nghi_goi_lai`; `_auto_recover()` xoá cờ nghỉ;
+    `cand_n`/`cand_sinh_n`/`cand_ncc_loai` mang vào Step bị loại (chỉ frame **BỊ LOẠI** — frame `nhan`
+    phải giữ bất biến "TRACKING ⇒ chưa đo", test cũ `TestKhongRoSoBoDem` bắt được); "trễ tới **7**
+    bước" (không phải 8); comment N = 6 = N lớn nhất còn giữ biên ≥ 1 bước.
+  - **Còn nợ**: đo chi phí `engine.start()` bằng **ms** (frame `mask_thap` đang ghi `latency_ms = 0`);
+    cờ CLI `--reid-goi-lai-nghi-buoc`; `mask_thap_n`/`nghi_goi_lai_n` vào `run_info`.
 
 ## 📌 Việc cần làm tiếp (Next steps)
 

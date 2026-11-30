@@ -1,17 +1,20 @@
 {
- "schema": 1,
- "tieu_de": "Nghỉ dò lại sau khi cổng NHẬN loại — clip_be2 (2 lần/nhánh) + chai_vaolai (không hồi quy)",
- "do_luc": "2026-11-30T15:05:36+00:00",
- "git_rev": "0505313",
+ "schema": 2,
+ "tieu_de": "Nghi do lai sau khi cong NHAN loai — clip_be2 (2 lan/nhanh) + chai_vaolai (khong hoi quy)",
+ "do_luc": "2026-11-30T15:43:17+00:00",
+ "git_rev": "c9e479f",
  "git_dirty_code": false,
- "lenh": "tools/run_live.py --source data/clip_be2.mp4 --bbox 197,136,134,254 --max-frames 441 --image-size 192 --mask-threshold -1.0 --reid --reid-cue object --reid-obj-ncc-min 0.40 --reid-obj-threshold 0.75 --dump-mask-frames 0,100,258,270,300,344,352,380,400,440 --dump-mask-dir /tmp/masks_<nhan> --metrics-csv /tmp/be2_<nhan>.csv   [nhánh TRƯỚC: chạy trong `git worktree` tại 853e220, script TƯƠNG ĐỐI `tools/run_live.py`]",
- "muc_dich": "Đo CÁI GIÁ của `DEFAULT_GOI_LAI_NGHI_BUOC = 6`: cổng NHẬN chấm mask (02-12) chặn được mask sai nhưng vòng dò lại chỉ dài 2 bước ⇒ 36 lần `engine.start()` bị vứt trong cửa sổ vật vắng 253–337. Nay nghỉ 6 bước sau mỗi lần bị loại.",
+ "lenh": "tools/run_live.py --source data/clip_be2.mp4 --bbox 197,136,134,254 --max-frames 441 --image-size 192 --mask-threshold -1.0 --reid --reid-cue object --reid-obj-ncc-min 0.40 --reid-obj-threshold 0.75 --dump-mask-frames 0,100,258,270,300,344,352,380,400,440 --dump-mask-dir /tmp/masks_<nhan> --metrics-csv /tmp/be2_<nhan>.csv   [nhanh TRUOC: chay trong `git worktree` tai 853e220, script TUONG DOI `tools/run_live.py`]",
+ "muc_dich": "Do CAI GIA cua `DEFAULT_GOI_LAI_NGHI_BUOC = 6`: cong NHAN cham mask (02-12) chan duoc mask sai nhung vong do lai chi dai 2 buoc ⇒ 36 lan `engine.start()` bi vut trong cua so vat vang 253–337. Nay nghi 6 buoc sau moi lan bi loai.",
  "canh_bao": [
-  "CẢ HAI nhánh đều có 0 frame tracking-vẽ-mask trong cửa sổ vật vắng — việc CHẶN mask sai đã làm ở commit trước; phép đo này chỉ đo CHI PHÍ dò lại, KHÔNG chứng minh lại việc chặn.",
-  "Ca ĐÚNG f338 cách lần bị loại CUỐI (f329) đúng 9 bước > cửa sổ nghỉ 8 bước ⇒ lần này KHÔNG bị trễ; BIÊN CHỈ 1 BƯỚC. Nếu vật quay lại ≤ 8 bước sau một lần bị loại thì nhận lại TRỄ tới 8 bước (~1,3 s ở nhịp 6,3 bước/s) — đây là giá phải trả, artifact này KHÔNG đo được ca đó.",
-  "mIoU chỉ chấm 7/11 frame GT (4 frame GT không nằm trong `--dump-mask-frames`) ⇒ cấm nói 'mIoU cả clip'.",
-  "`chai_vaolai`: cổng NHẬN bắn 0 lần (mask_thap = 0) ⇒ chỉ là kiểm KHÔNG HỒI QUY, không phải bằng chứng recall.",
-  "Số ms trong run_info đo trên máy có loadavg 2,4–3,7 (nhiều agent chạy song song) ⇒ chỉ trích theo TỈ LỆ."
+  "CA HAI nhanh deu co 0 frame tracking-ve-mask trong cua so vat vang — viec CHAN mask sai da lam o commit truoc; phep do nay chi do CHI PHI do lai, KHONG chung minh lai viec chan.",
+  "Ca DUNG f338 cach lan bi loai CUOI (f329) dung 9 buoc > cua so nghi 8 buoc ⇒ lan nay KHONG bi tre; BIEN CHI 1 BUOC (san ly thuyet 8 vi f337 la `cho_xac_nhan` thu hai). Neu vat quay lai som hon cua so thi nhan lai TRE toi `N + reacquire_confirm - 1` = 7 buoc (~1,1 s o 6,3 buoc/s) — artifact nay KHONG do duoc ca do.",
+  "Chu ky bi loai cua nhanh TRUOC la 2 buoc = `reacquire_confirm` (gap [3,2,2,...,2]; so 3 duy nhat o f265->f268 la do MOT frame `hinh_hoc` o f266 chen vao). Dung doc `gap_max` thanh 'chu ky cu'.",
+  "`engine_start_uoc` = mask_thap + nhan + 1 (lan `start()` dau phien) ⇒ la CAN DUOI (nhanh `except TypeError` co the goi 2 lan).",
+  "mIoU chi cham 7/11 frame GT (4 frame GT khong nam trong `--dump-mask-frames`) ⇒ cam noi 'mIoU ca clip'.",
+  "`chai_vaolai`: cong NHAN ban 0 lan (mask_thap = 0) ⇒ chi la kiem KHONG HOI QUY, khong phai bang chung recall.",
+  "`_lost_age` van tang trong luc nghi ⇒ ban kinh tim no trong luc co y KHONG do; tren clip nay vo hinh (LOST tu f253, f265 da `_lost_age` 13 > 12) nhung ca 'mat dau NGAN' thi so lan do trong ban kinh hep giam (tinh tay 6 -> 2) ⇒ CHUA DO.",
+  "So ms trong run_info do tren may co loadavg 2,4–3,7 (nhieu agent chay song song) ⇒ chi trich theo TI LE. Frame `mask_thap` ghi `latency_ms = 0` nen `search_mean_ms` KHONG thay chi phi `engine.start()`; muc 210–280 ms/lan la so do cua cong viec truoc, khong phai cua file nay."
  ],
  "tong_hop": {
   "truoc": {
@@ -29,7 +32,13 @@
     0
    ],
    "engine_start_uoc": [
-    38
+    39
+   ],
+   "gap_median": [
+    2
+   ],
+   "gap_max": [
+    3
    ],
    "mask_trong_cua_so_vang": [
     0
@@ -42,9 +51,6 @@
    ],
    "mIoU": [
     0.7793
-   ],
-   "moi_nghi_cach_nhau": [
-    3
    ]
   },
   "sau": {
@@ -62,7 +68,13 @@
     54
    ],
    "engine_start_uoc": [
-    11
+    12
+   ],
+   "gap_median": [
+    8.0
+   ],
+   "gap_max": [
+    8
    ],
    "mask_trong_cua_so_vang": [
     0
@@ -75,9 +87,6 @@
    ],
    "mIoU": [
     0.7793
-   ],
-   "moi_nghi_cach_nhau": [
-    8
    ]
   }
  },
@@ -98,7 +107,8 @@
     "mask_thap": 36,
     "nhan": 2
    },
-   "engine_start_uoc": 38,
+   "engine_start_uoc": 39,
+   "engine_start_uoc_ghi_chu": "= mask_thap + nhan + 1 lan `start()` dau phien; nhanh `except TypeError` co the goi 2 lan nen day la CAN DUOI",
    "mask_thap_frame": [
     265,
     268,
@@ -141,12 +151,54 @@
     338,
     344
    ],
+   "moi_nghi_gap": {
+    "n": 35,
+    "min": 2,
+    "median": 2,
+    "max": 3,
+    "day_du": [
+     3,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
    "frame_tracking_co_mask_trong_cua_so_vang": 0,
    "reacquired_frame": [
     338,
     344
    ],
-   "moi_nghi_cach_nhau": 3,
    "miou": {
     "mIoU": 0.7793,
     "n_cham": 7,
@@ -192,7 +244,8 @@
     "mask_thap": 36,
     "nhan": 2
    },
-   "engine_start_uoc": 38,
+   "engine_start_uoc": 39,
+   "engine_start_uoc_ghi_chu": "= mask_thap + nhan + 1 lan `start()` dau phien; nhanh `except TypeError` co the goi 2 lan nen day la CAN DUOI",
    "mask_thap_frame": [
     265,
     268,
@@ -235,12 +288,54 @@
     338,
     344
    ],
+   "moi_nghi_gap": {
+    "n": 35,
+    "min": 2,
+    "median": 2,
+    "max": 3,
+    "day_du": [
+     3,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
    "frame_tracking_co_mask_trong_cua_so_vang": 0,
    "reacquired_frame": [
     338,
     344
    ],
-   "moi_nghi_cach_nhau": 3,
    "miou": {
     "mIoU": 0.7793,
     "n_cham": 7,
@@ -274,10 +369,10 @@
    "clip": "data/clip_be2.mp4",
    "duong": "cay-chinh",
    "nhan": "sau-lan1",
-   "git_rev": "0505313",
+   "git_rev": "c9e479f",
    "git_dirty_code": false,
-   "loadavg_1m": 3.69,
-   "do_luc": "2026-11-30T21:55:17",
+   "loadavg_1m": 2.44,
+   "do_luc": "2026-11-30T22:36:13",
    "csv": "/tmp/be2_sau-lan1.csv",
    "ly_do": {
     "cho_xac_nhan": 12,
@@ -286,7 +381,8 @@
     "nghi_goi_lai": 54,
     "nhan": 2
    },
-   "engine_start_uoc": 11,
+   "engine_start_uoc": 12,
+   "engine_start_uoc_ghi_chu": "= mask_thap + nhan + 1 lan `start()` dau phien; nhanh `except TypeError` co the goi 2 lan nen day la CAN DUOI",
    "mask_thap_frame": [
     265,
     273,
@@ -302,12 +398,27 @@
     338,
     344
    ],
+   "moi_nghi_gap": {
+    "n": 8,
+    "min": 8,
+    "median": 8.0,
+    "max": 8,
+    "day_du": [
+     8,
+     8,
+     8,
+     8,
+     8,
+     8,
+     8,
+     8
+    ]
+   },
    "frame_tracking_co_mask_trong_cua_so_vang": 0,
    "reacquired_frame": [
     338,
     344
    ],
-   "moi_nghi_cach_nhau": 8,
    "miou": {
     "mIoU": 0.7793,
     "n_cham": 7,
@@ -341,10 +452,10 @@
    "clip": "data/clip_be2.mp4",
    "duong": "cay-chinh",
    "nhan": "sau-lan2",
-   "git_rev": "0505313",
-   "git_dirty_code": false,
-   "loadavg_1m": 3.44,
-   "do_luc": "2026-11-30T21:56:40",
+   "git_rev": "c9e479f",
+   "git_dirty_code": true,
+   "loadavg_1m": 3.27,
+   "do_luc": "2026-11-30T22:37:33",
    "csv": "/tmp/be2_sau-lan2.csv",
    "ly_do": {
     "cho_xac_nhan": 12,
@@ -353,7 +464,8 @@
     "nghi_goi_lai": 54,
     "nhan": 2
    },
-   "engine_start_uoc": 11,
+   "engine_start_uoc": 12,
+   "engine_start_uoc_ghi_chu": "= mask_thap + nhan + 1 lan `start()` dau phien; nhanh `except TypeError` co the goi 2 lan nen day la CAN DUOI",
    "mask_thap_frame": [
     265,
     273,
@@ -369,12 +481,27 @@
     338,
     344
    ],
+   "moi_nghi_gap": {
+    "n": 8,
+    "min": 8,
+    "median": 8.0,
+    "max": 8,
+    "day_du": [
+     8,
+     8,
+     8,
+     8,
+     8,
+     8,
+     8,
+     8
+    ]
+   },
    "frame_tracking_co_mask_trong_cua_so_vang": 0,
    "reacquired_frame": [
     338,
     344
    ],
-   "moi_nghi_cach_nhau": 8,
    "miou": {
     "mIoU": 0.7793,
     "n_cham": 7,
@@ -408,9 +535,9 @@
    "clip": "data/tmp_testbinh/chai_vaolai.mp4",
    "duong": "cay-chinh",
    "nhan": "nghi-lan1",
-   "git_rev": "0505313",
-   "git_dirty_code": false,
-   "loadavg_1m": 2.28,
+   "git_rev": "c9e479f",
+   "git_dirty_code": true,
+   "loadavg_1m": 2.96,
    "csv": "/tmp/chai_nghi-lan1.csv",
    "ly_do": {
     "cho_xac_nhan": 1,
@@ -426,15 +553,15 @@
    "buoc_o_phu_mat_n": 0,
    "phu_mat_n": 196,
    "phu_mat_max": 0.2089482992887497,
-   "cham_git_rev": "0505313"
+   "cham_git_rev": "c9e479f"
   },
   {
    "clip": "data/tmp_testbinh/chai_vaolai.mp4",
    "duong": "cay-chinh",
    "nhan": "nghi-lan2",
-   "git_rev": "0505313",
-   "git_dirty_code": false,
-   "loadavg_1m": 3.13,
+   "git_rev": "c9e479f",
+   "git_dirty_code": true,
+   "loadavg_1m": 2.87,
    "csv": "/tmp/chai_nghi-lan2.csv",
    "ly_do": {
     "cho_xac_nhan": 1,
@@ -450,7 +577,7 @@
    "buoc_o_phu_mat_n": 0,
    "phu_mat_n": 196,
    "phu_mat_max": 0.2089482992887497,
-   "cham_git_rev": "0505313"
+   "cham_git_rev": "c9e479f"
   }
  ]
 }

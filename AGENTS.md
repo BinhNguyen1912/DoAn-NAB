@@ -615,15 +615,30 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   **38 → 11**, `cho_xac_nhan` 38 → 12, `nghi_goi_lai` 0 → **54**, `reacquired` **`[338, 344]` y nguyên**,
   mIoU **0,7793 y nguyên từng frame**, frame tracking có mask trong cửa sổ vắng **0 ở cả hai nhánh**
   (việc CHẶN đã làm ở commit trước — đừng đọc artifact này thành "chặn được mask sai"). Chu kỳ bị loại
-  **3 → 8 bước = `DEFAULT_GOI_LAI_NGHI_BUOC` (6) + `reacquire_confirm` (2)**; muốn đọc "bao lâu mới dò
-  lại" thì cộng hai số đó, đừng chỉ đọc hằng số. **Cái giá phải nói kèm:** ca đúng `f338` cách lần bị
-  loại CUỐI `f329` đúng **9 bước > 8** ⇒ lần này không trễ, **biên đúng 1 bước**; vật quay lại ≤ 8 bước
-  sau một lần bị loại sẽ nhận lại **trễ tới 8 bước** (~1,3 s ở 6,3 bước/s) — repo **CHƯA có ca thật**
-  đó, cấm phát biểu "không mất recall" chung chung. `ly_do = nghi_goi_lai` nghĩa "**CHƯA THỬ**", KHÔNG
+  **2 → 8 bước = `DEFAULT_GOI_LAI_NGHI_BUOC` (6) + `reacquire_confirm` (2)**; muốn đọc "bao lâu mới dò
+  lại" thì cộng hai số đó, đừng chỉ đọc hằng số. (Cẩn thận: khoảng cách `mask_thap` của nhánh TRƯỚC là
+  `[3,2,2,…,2]` — số **3 duy nhất** ở f265→f268 là do **một frame `hinh_hoc` ở f266** chen vào, KHÔNG
+  phải chu kỳ; đọc `max(gap)` rồi gọi là "chu kỳ cũ = 3" là sai, review vòng 3 bắt đúng.) **Cái giá
+  phải nói kèm:** ca đúng `f338` cách lần bị loại CUỐI `f329` đúng **9 bước > 8** ⇒ lần này không trễ,
+  **biên đúng 1 bước** (sàn lý thuyết là 8 vì f337 là `cho_xac_nhan` thứ hai — box nhảy > IoU 0,3 so
+  với f336); vật quay lại sớm hơn cửa sổ sẽ nhận lại **trễ tới `N + reacquire_confirm − 1` = 7 bước**
+  (~1,1 s ở 6,3 bước/s) — repo **CHƯA có ca thật** đó, cấm phát biểu "không mất recall" chung chung.
+  `ly_do = nghi_goi_lai` nghĩa "**CHƯA THỬ**", KHÔNG
   phải "đã thử mà không thấy vật" ⇒ đừng đếm nó vào mẫu số recall. Cổng đặt **SAU** cue MẶT + detector,
   **TRƯỚC** cue vật thể (dời lên trước cue MẶT sẽ khoá luôn khả năng nhận lại bằng khuôn mặt — có test
-  khoá chỗ đặt). `goi_lai_nghi_buoc = 0` = tái lập hành vi trước 02-12. `chai_vaolai` 2 lần: `mask_thap
-  = 0`, `reacquired = [294]`, `tren_chai 206/206`, ô phủ mặt 0/196 ⇒ chỉ là kiểm **không hồi quy**.
+  khoá chỗ đặt), và **chỉ arm khi lỗi đến từ cue VẬT THỂ** (`nguon="object"`): arm cho cả detector thì
+  detector (`detector_every` 3 bước) tự tái-arm trước khi bộ đếm về 0 ⇒ cue vật thể **bị bỏ đói** (đo
+  review vòng 3: `_match_object` 59 → 2 lần / 60 bước) — đó là lý do `_reacquire(..., nguon=…)` tồn tại,
+  đừng bỏ tham số đó khi thêm cue mới. `goi_lai_nghi_buoc = 0` = tái lập hành vi trước 02-12.
+  `chai_vaolai` 2 lần: `mask_thap = 0`, `reacquired = [294]`, `tren_chai 206/206`, ô phủ mặt 0/196 ⇒ chỉ
+  là kiểm **không hồi quy**.
+- **Cổng nghỉ KHÔNG hoàn toàn "không đổi gì khác" — nó tiêu ngân sách bán kính tìm.** `_lost_age` vẫn
+  `+1` ở mọi bước nghỉ, mà `_filter_by_radius` dùng `_lost_age > search_grow_frames` (12) để mở toàn
+  khung. Trên `clip_be2` việc này **vô hình** (LOST từ f253 ⇒ f265 đã `_lost_age` = 13 > 12, cả hai
+  nhánh đều quét toàn khung), nhưng ca **mất dấu NGẮN + vùng nền giống vật** thì số lần dò còn trong
+  bán kính hẹp giảm (tính tay: 6 → 2 lần) ⇒ **đừng nói "chỉ đổi chi phí"**. Muốn sửa thì hoặc không
+  tiêu ngân sách trong lúc nghỉ (`_lost_age -= 1`), hoặc đo ca đó trước — chưa chọn vì chưa có số.
+
 - **Diễn tập đột biến: backup PHẢI nằm trong repo, và phải checksum sau khi khôi phục.** `/tmp` của Git
   Bash trên Windows **không** phải `/tmp` của WSL ⇒ `cp /tmp/x.py src/y.py` trong WSL thất bại **âm
   thầm**, file tích luỹ đột biến qua từng vòng, và một diễn tập "ĐỎ" tiếp theo lại **xanh** vì đột biến
