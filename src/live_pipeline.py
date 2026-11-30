@@ -319,6 +319,13 @@ class InteractiveSummary:
     # thiếu/hỏng model YuNet). `cau_hinh.cong_mat = true` + `bam_mat_n = 0` đọc y như "cổng bật, chưa
     # gặp mặt" khi cổng câm ⇒ đường CLI phải tự khai (`run_info: cong_mat_hieu_luc`).
     cong_mat_co_model: Optional[bool] = None
+    # 30-11: số bước cổng MẶT ĐƯỢC HỎI (kể cả bước không dò tới YuNet vì mask rỗng / ô suy biến).
+    # Nhờ nó `cong_mat_co_model = None` còn phân biệt được "phiên thoát trước khi chọn ô" (`0`) với
+    # "cổng sống nhưng chưa lần nào dò tới model" (`> 0`) — ticket `hieu-luc-null-hai-nghia`.
+    cong_mat_cham_n: int = 0
+    # 30-11: ô CHỌN (ít nhất một lần) phủ khuôn mặt ⇒ cổng bị TẮT cả phiên. Sticky, cùng nghĩa với
+    # `LiveStatus.cong_mat_tat_do_o_chon` của đường web. `None` = không có cổng / không đo được.
+    cong_mat_tat_do_o_chon: Optional[bool] = None
 
 
 def _canh_bao_neu_chon_mat(frame, bbox, visualizer=None) -> None:

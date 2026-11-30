@@ -116,6 +116,11 @@ class StampedResult:
     # SAU publish ⇒ dòng của bước N mang số của bước N+1. Đã ĐO: 3/13 dòng của một phiên khoẻ (vòng
     # hiển thị 250 ms/bước) lệch kiểu này. Chốt ở CÙNG khoá với `bam_mat`/`gan_day`.
     reid: dict = field(default_factory=dict)
+    # Bước này cổng MẶT có được HỎI không (kể cả khi nó trả sớm vì mask rỗng / ô suy biến ⇒ không dò
+    # tới YuNet). `bool(gan_day)` hiện cũng nói đúng điều đó (`do_gan_day()` không bao giờ rỗng), nhưng
+    # đếm bằng một cờ riêng để `run_info.cong_mat_cham_n` không phụ thuộc chi tiết đó — ticket
+    # `.scratch/cong-mat/ticket-hieu-luc-null-hai-nghia.md`.
+    cham_cong: bool = False
 
     @property
     def age_ms(self) -> float:
@@ -136,6 +141,10 @@ class InferenceWorker:
         self._cong_mat = cong_mat
         self._bam_mat = False           # bước gần nhất: vùng bám LÀ mặt (⇒ tầng vẽ không chiếu)
         self._cho_phep_bam_mat = False  # ô CHỌN phủ mặt ⇒ người dùng muốn bám mặt, cổng thôi áp
+        # Đã TỪNG chọn ô phủ mặt ⇒ cổng bị tắt ít nhất một lần. Sticky, cùng nghĩa với
+        # `LiveStatus.cong_mat_tat_do_o_chon` của đường web: hai artifact cùng tên không được nói hai
+        # chuyện khác nhau.
+        self._tat_do_o_chon = False
         # Chỉ `start` (vật MỚI) mới được chấm lại ô chọn; `reanchor` ("vẫn đúng") giữ nguyên phán
         # quyết, nếu không `chon()` thấy mặt trong ô đang bám ⇒ cổng TỰ TẮT đúng lúc người dùng
         # xác nhận (review độc lập 28-11).
@@ -268,16 +277,34 @@ class InferenceWorker:
             return self._bam_mat
 
     def hieu_luc(self):
-        """Cổng MẶT có model chạy được không (`None` = cổng tắt/chưa dò, `False` = cổng CÂM).
+        """Cổng MẶT có model chạy được không — `None` = **chưa dò được lần nào**, `False` = cổng CÂM.
 
         Đường CLI từng không tự khai được trạng thái này ⇒ `run_info` in như "cổng bật, chưa gặp
         mặt" trong khi YuNet không nạp được (review độc lập 30-11, P2-C).
+
+        `None` KHÔNG có nghĩa "cổng tắt" — chuyện đó do `run_info.cong_mat` trả lời (`false`/`null`).
+        Cổng BẬT mà vẫn `None` thì hoặc phiên thoát trước khi chọn ô, hoặc mọi bước đều không có mask /
+        ô suy biến nên `CongMat.kiem()` trả sớm TRƯỚC khi gọi `BoDoMat.detect()`. `cong_mat_cham_n`
+        (số bước cổng được HỎI) tách hai ca đó ra — ticket `ticket-hieu-luc-null-hai-nghia.md`.
         """
         with self._lock:
             cong = self._cong_mat
         if cong is None:
             return None
         return getattr(cong, "hieu_luc", None)
+
+    def tat_do_o_chon(self):
+        """Ô CHỌN đã TỪNG phủ khuôn mặt ⇒ cổng MẶT bị tắt (ít nhất một lần). `None` = không có cổng.
+
+        Sticky, cùng nghĩa với `LiveStatus.cong_mat_tat_do_o_chon` của đường web: nếu CLI để nghĩa
+        khác thì hai artifact cùng tên nói hai chuyện. Nhờ cờ này, `bam_mat_n = 0` + `hieu_luc = true`
+        không còn đọc thành "cổng bật, chưa gặp mặt" khi cổng đã bị tắt vì người dùng chọn đúng mặt
+        (ticket `ticket-run-info-thieu-tat-do-o-chon.md`).
+        """
+        with self._lock:
+            if self._cong_mat is None:
+                return None
+            return bool(self._tat_do_o_chon)
 
     def do_gan_day(self) -> dict:
         """Nguyên liệu chấm của cổng MẶT ở bước gần nhất (`{}` khi cổng tắt).
@@ -367,6 +394,8 @@ class InferenceWorker:
                     if self._cong_mat is not None and self._can_chon_cong:
                         # Ô CHỌN phủ mặt ⇒ người dùng muốn bám MẶT: cổng phải im (`chon()` ghi nhớ).
                         self._cho_phep_bam_mat = bool(self._cong_mat.chon(frame, bbox))
+                        if self._cho_phep_bam_mat:
+                            self._tat_do_o_chon = True
                         with self._lock:
                             self._bam_mat = False
                     with self._lock:
@@ -466,7 +495,7 @@ class InferenceWorker:
                 }
                 self._stamped = StampedResult(self._seq, result, time.monotonic(),
                                               bam_mat=bam_mat, gan_day=_gd_buoc,
-                                              reid=_reid_buoc)
+                                              reid=_reid_buoc, cham_cong=cham_cong)
                 frozen = self._reid is not None and self._reid.state != "tracking"
 
             # 3) Đang đóng băng (chỉ detect mặt, KHÔNG chạy model) → không quay vòng hết tốc CPU.
@@ -668,6 +697,11 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if bam_buoc:
                     # 28-11: đếm bước bị cổng MẶT ẩn ⇒ phiên tự sinh số, không phải replay.
                     summary.bam_mat_n += 1
+                if stamped.cham_cong:
+                    # 30-11: đếm bước cổng ĐƯỢC HỎI (không phải số bước dò được mặt) để
+                    # `cong_mat_hieu_luc = null` còn phân biệt "thoát trước khi chọn ô" (`0`) với
+                    # "cổng sống nhưng chưa lần nào dò tới YuNet" (`> 0`).
+                    summary.cong_mat_cham_n += 1
                 if metrics is not None:
                     metrics.log(_record_from(stamped.result, reid_state, reid_score,
                                              reacquired, reid_ncc,
@@ -798,13 +832,15 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 break
             time.sleep(_DISPLAY_SLEEP)
     finally:
-        # Cổng MẶT có model chạy được không (`None` = cổng tắt / chưa dò). Đường CLI từng không tự
-        # khai được trạng thái này ⇒ `run_info` in như "cổng bật, chưa gặp mặt" trong khi YuNet không
-        # nạp được (review độc lập 30-11, P2-C).
+        # Hai câu trả lời KHÁC nhau, đừng gộp (30-11): `hieu_luc` = model mặt có chạy được không,
+        # `tat_do_o_chon` = cổng có bị tắt vì ô CHỌN phủ mặt không. Gộp lại thì `bam_mat_n = 0` đọc
+        # thành "chưa gặp mặt" trong CẢ HAI ca (review độc lập 30-11, P2-C + P3).
         try:
             summary.cong_mat_co_model = worker.hieu_luc()
+            summary.cong_mat_tat_do_o_chon = worker.tat_do_o_chon()
         except Exception:                  # fail-open: số đo phụ không giết phiên
             summary.cong_mat_co_model = None
+            summary.cong_mat_tat_do_o_chon = None
         worker.stop()
         frames.stop()
     return summary

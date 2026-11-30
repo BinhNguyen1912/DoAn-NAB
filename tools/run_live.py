@@ -868,6 +868,20 @@ def _write_run_info(args, metrics=None):
                            if (getattr(args, "_co_cong_nghi", True)
                                and getattr(args, "smooth", False)
                                and getattr(args, "cong_mat", False)) else None),
+        # 30-11: `hieu_luc = None` chỉ nói "chưa dò tới model", KHÔNG nói phiên đã sống được mấy bước
+        # của cổng. `cham_n = 0` ⇒ phiên thoát trước khi chọn ô; `> 0` + `hieu_luc = null` ⇒ cổng được
+        # hỏi nhưng chưa bước nào có mask / ô hợp lệ (ticket `hieu-luc-null-hai-nghia`).
+        cong_mat_cham_n=(int(getattr(args, "_cong_mat_cham_n", 0) or 0)
+                         if (getattr(args, "_co_cong_nghi", True)
+                             and getattr(args, "smooth", False)
+                             and getattr(args, "cong_mat", False)) else None),
+        # 30-11: ô CHỌN (ít nhất một lần) phủ khuôn mặt ⇒ `CongMat.chon()` tắt cổng cho cả phiên. Thiếu
+        # cờ này thì `cong_mat: true` + `hieu_luc: true` + `bam_mat_n: 0` đọc y như "cổng bật, chưa gặp
+        # mặt" — đúng ba giá trị mà AGENTS §6 cấm đọc như vậy (ticket `run-info-thieu-tat-do-o-chon`).
+        cong_mat_tat_do_o_chon=(getattr(args, "_cong_mat_tat_do_o_chon", None)
+                                if (getattr(args, "_co_cong_nghi", True)
+                                    and getattr(args, "smooth", False)
+                                    and getattr(args, "cong_mat", False)) else None),
         # `settle_steps` của cổng nghi — số frame ẩn phụ thuộc TRỰC TIẾP vào nó, và nó đổi theo nhịp
         # VOS (8 bước = 1,3 s ở 6,3 bước/s nhưng 1,94 s ở 4,12 bước/s). Thiếu trường này thì phiên
         # sau không so được với phiên trước (ticket #47).
@@ -1051,6 +1065,11 @@ def _run_display(engine, args):
             # Trước đó `run_info` khai `cong_mat: true` + `bam_mat_n: 0` mà không có cách nào phân biệt
             # "cổng bật, chưa gặp mặt" với "YuNet không nạp được" (review độc lập 30-11, P2-C).
             args._cong_mat_hieu_luc = getattr(summary, "cong_mat_co_model", None)
+            # 30-11: hai cờ còn thiếu — `cong_mat_cham_n` (số bước cổng được HỎI, để `hieu_luc = null`
+            # không bị đọc thành "cổng câm") và `cong_mat_tat_do_o_chon` (ô CHỌN phủ mặt đã tắt cổng ⇒
+            # `bam_mat_n = 0` không phải "chưa gặp mặt").
+            args._cong_mat_cham_n = getattr(summary, "cong_mat_cham_n", 0)
+            args._cong_mat_tat_do_o_chon = getattr(summary, "cong_mat_tat_do_o_chon", None)
         else:
             summary = run_interactive(
                 source=args.source,

@@ -1333,6 +1333,14 @@ class TestCongMatChotTheoBuoc:
         assert snaps[0].bam_mat == bam_chot
         assert cong.do_gan_day()["buoc"] != chot["buoc"]
 
+    def test_cham_cong_theo_buoc(self):
+        """`cham_cong` phải đi cùng `gan_day` của CHÍNH bước đó (ticket `hieu-luc-null-hai-nghia`)."""
+        cong, snaps = self._thu(3)
+        assert snaps
+        for s in snaps:
+            assert s.cham_cong is True, "cổng được hỏi ở mọi bước ⇒ `cham_cong` phải True"
+            assert s.cham_cong == bool(s.gan_day)
+
     def test_buoc_khong_cham_cong_thi_nguyen_lieu_rong(self):
 
         class CongTat:
@@ -1371,6 +1379,8 @@ class TestCongMatChotTheoBuoc:
         # Bước không chấm cổng ⇒ `{}` ("chưa chấm"), KHÔNG phải nguyên liệu nhớ từ bước trước.
         assert s.gan_day == {}
         assert s.bam_mat is False
+        # Cờ nói "cổng có được HỎI không" cũng phải False, nếu không `cong_mat_cham_n` đếm sai.
+        assert s.cham_cong is False
 
     def test_hieu_luc_ra_ngoai_de_run_info_tu_khai_cong_cam(self):
         worker = InferenceWorker(FakeEngine(), FakeSource(), cong_mat=self._CongDay())
@@ -1558,3 +1568,131 @@ class TestMatNKhiCongKhongCham:
         for r in co:
             assert r["mat_n"] == "", f"cổng không chấm mà `mat_n = {r['mat_n']!r}` (bẫy 0 ≠ chưa đo)"
             assert r["mat_phu"] == "" and r["mat_moi"] == ""
+
+
+class TestCongMatTuKhai:
+    """Hai ticket P3 còn nợ (30-11): `hieu_luc = null` hai nghĩa + `run_info` thiếu `tat_do_o_chon`.
+
+    Mỗi đại lượng mới phải có ĐÚNG MỘT nghĩa:
+
+    - `StampedResult.cham_cong` = bước đó cổng MẶT có được HỎI không (KHÔNG phải "dò được mặt").
+    - `InteractiveSummary.cong_mat_cham_n` = số bước đã hỏi cổng ⇒ `hieu_luc = null` + `cham_n = 0`
+      nghĩa là phiên thoát trước khi chọn ô, KHÔNG phải "cổng câm".
+    - `InteractiveSummary.cong_mat_tat_do_o_chon` = ô CHỌN đã từng phủ mặt (sticky, y nghĩa của
+      `LiveStatus.cong_mat_tat_do_o_chon` bên đường web).
+    """
+
+    class _Cong:
+        hieu_luc = True
+
+        def __init__(self, phu_mat=False):
+            self.phu_mat = phu_mat
+            self.n = 0
+            self._gd = {}
+
+        def chon(self, frame, bbox):
+            return self.phu_mat
+
+        def kiem(self, frame, bbox):
+            self.n += 1
+            self._gd = {"phu": 0.0, "chua": 0.0, "tam": False, "n_mat": 1, "moi": True}
+            return False
+
+        def do_gan_day(self):
+            return dict(self._gd)
+
+        def reset(self):
+            self.n = 0
+            self._gd = {}
+
+        def bo_qua(self):
+            self._gd = {}
+
+    def test_tat_do_o_chon_sticky_nhu_duong_web(self):
+        """`bam_mat_n = 0` phải phân biệt được "chưa gặp mặt" với "cổng bị tắt vì ô CHỌN phủ mặt"."""
+        assert InferenceWorker(FakeEngine(), FakeSource()).tat_do_o_chon() is None
+
+        src = LatestFrameSource(FakeSource(delay=0.002, limit=400))
+        src.start()
+        cong = self._Cong(phu_mat=True)
+        worker = InferenceWorker(FakeEngine(delay=0.0), src, cong_mat=cong)
+        worker.start()
+        try:
+            worker.set_bbox((10, 10, 50, 50))
+            t0 = time.monotonic()
+            while worker.latest_result() is None and time.monotonic() - t0 < 5.0:
+                time.sleep(0.002)
+            assert worker.tat_do_o_chon() is True
+            # Chọn LẠI ô không phải mặt ⇒ cổng sống lại, nhưng cờ STICKY vẫn `True`: phiên đó ĐÃ từng
+            # bị tắt cổng, và đó đúng là thứ `run_info` phải khai để giải thích `bam_mat_n`.
+            cong.phu_mat = False
+            worker.clear()
+            worker.set_bbox((10, 10, 50, 50))
+            t0 = time.monotonic()
+            while worker.latest_result() is None and time.monotonic() - t0 < 5.0:
+                time.sleep(0.002)
+            assert worker.tat_do_o_chon() is True
+        finally:
+            worker.stop()
+            src.stop()
+
+    @staticmethod
+    def _chay(tmp_path, write_video, cong):
+        import time as _t
+
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                _t.sleep(0.05)
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[10:50, 10:50] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(10, 10, 50, 50),
+                                      score=1.0, elapsed_ms=20.0)
+
+        fx = generate_tracking_sequence(num_frames=20, frame_size=(120, 200),
+                                        square_size=40, start=(10, 10))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        state = {"n": 0}
+
+        def display(img, mode):
+            state["n"] += 1
+            return list(QUIT_KEYS)[0] if state["n"] >= 30 else -1
+
+        return run_smooth_display(source=str(path), engine=Eng(),
+                                  selector=PromptSelector(frame_shape=(120, 200, 3)),
+                                  display=display, preselect_bbox=(10, 10, 50, 50),
+                                  cong_mat=cong, max_frames=3)
+
+    def test_cong_duoc_hoi_thi_cham_n_bang_so_buoc(self, tmp_path, write_video):
+        s = self._chay(tmp_path, write_video, self._Cong(phu_mat=False))
+        assert s.processed >= 2
+        assert s.cong_mat_cham_n == s.processed, "mỗi bước đã PHÁT đều hỏi cổng"
+        assert s.cong_mat_tat_do_o_chon is False
+        assert s.cong_mat_co_model is True
+
+    def test_o_chon_phu_mat_thi_cong_tat_va_khai_ro(self, tmp_path, write_video):
+        """Ô CHỌN phủ mặt ⇒ `bam_mat_n = 0` NHƯNG `tat_do_o_chon = True` (ticket P3#5)."""
+        s = self._chay(tmp_path, write_video, self._Cong(phu_mat=True))
+        assert s.bam_mat_n == 0
+        assert s.cong_mat_tat_do_o_chon is True, "cổng bị tắt cả phiên mà phiên im lặng"
+        assert s.cong_mat_cham_n == 0, "cổng bị tắt ⇒ không bước nào được hỏi"
+
+    def test_khong_bat_cong_thi_ca_hai_deu_none(self, tmp_path, write_video):
+        s = self._chay(tmp_path, write_video, None)
+        assert s.cong_mat_co_model is None
+        assert s.cong_mat_tat_do_o_chon is None
+        assert s.cong_mat_cham_n == 0

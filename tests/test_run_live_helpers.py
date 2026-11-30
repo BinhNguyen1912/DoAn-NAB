@@ -455,6 +455,44 @@ class TestCanhBaoCoBiNuot:
         d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
         assert d["cong_mat_hieu_luc"] is None
 
+    def test_run_info_khai_cham_n_va_tat_do_o_chon(self, tmp_path):
+        """Hai ticket P3 cuối (30-11): `hieu_luc = null` hai nghĩa + cổng tắt do ô CHỌN phủ mặt.
+
+        - `cong_mat_cham_n` = số bước cổng được HỎI ⇒ `hieu_luc = null` + `cham_n = 0` nghĩa là phiên
+          thoát trước khi chọn ô, KHÔNG phải "cổng câm".
+        - `cong_mat_tat_do_o_chon = true` ⇒ `bam_mat_n: 0` KHÔNG phải "cổng bật mà chưa gặp mặt".
+
+        Cả hai khoá phải đi qua CÙNG guard `_co_cong_nghi` như 5 cờ cổng kia (đường headless không
+        dựng `CongMat` ⇒ `None`, không phải `0`/`False`).
+        """
+        import json
+        from types import SimpleNamespace
+
+        from tools.run_live import _write_run_info
+
+        csv = str(tmp_path / "p_metrics.csv")
+        _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                        _bam_mat_n=0, _cong_mat_hieu_luc=None,
+                                        _cong_mat_cham_n=0, _cong_mat_tat_do_o_chon=False))
+        d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+        assert d["cong_mat_cham_n"] == 0
+        assert d["cong_mat_tat_do_o_chon"] is False
+
+        # Cổng bị tắt vì ô CHỌN phủ mặt: `bam_mat_n = 0` sống CẠNH `hieu_luc = true`.
+        _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                        _bam_mat_n=0, _cong_mat_hieu_luc=True,
+                                        _cong_mat_cham_n=0, _cong_mat_tat_do_o_chon=True))
+        d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+        assert d["cong_mat_tat_do_o_chon"] is True
+        assert d["bam_mat_n"] == 0
+
+        _write_run_info(SimpleNamespace(metrics_csv=csv, source="0", smooth=True, cong_mat=True,
+                                        _bam_mat_n=9, _cong_mat_cham_n=42,
+                                        _cong_mat_tat_do_o_chon=True, _co_cong_nghi=False))
+        d = json.loads((tmp_path / "p_run_info.json").read_text(encoding="utf-8"))
+        assert d["cong_mat_cham_n"] is None
+        assert d["cong_mat_tat_do_o_chon"] is None
+
     def test_khong_truyen_co_thi_im_lang(self, capsys):
         from tools.run_live import _canh_bao_co_bi_nuot, build_parser
 
