@@ -206,15 +206,19 @@ def spread_select(pairs, k: int, frame_shape, grid: int = 3) -> list:
     1. **Phủ Ô LƯỚI trước** (mỗi ô `grid x grid` một suất) ⇒ không vùng khung nào bị bỏ;
     2. **Phủ CỠ Ô** (mỗi tỉ lệ một suất) ⇒ tỉ lệ lớn không bị tỉ lệ nhỏ "nuốt" (cùng lý do đã tách
        `per_scale_k` trong `prefilter_candidates`);
-    3. **Luân phiên theo VÙNG** cho phần ngân sách còn lại: mỗi vòng bốc một ô cho mỗi ô lưới
-       (nhóm xếp theo điểm tốt nhất của nó), nên một vùng không "nuốt" hết suất của vùng khác;
+    3. **Luân phiên theo VÙNG**, và trong mỗi vùng thì ưu tiên **CỠ ÍT ĐƯỢC DÙNG NHẤT** của chính
+       vùng đó: mỗi vòng bốc một ô cho mỗi ô lưới, nên một vùng không "nuốt" hết suất của vùng khác
+       và cỡ đúng không bị dồn về một chỗ;
     trong một nhóm (ô lưới, cỡ ô) luôn lấy điểm CAO NHẤT trước ⇒ xếp hạng vẫn theo điểm khớp thật,
     không phải theo thứ tự sinh (bộ sinh lưới không có điểm NCC: `score = -1.0` cho mọi ô).
 
-    **Giới hạn phải nói kèm:** `k` nhỏ hơn số nhóm (3 tỉ lệ × 9 ô = 27 ở `grid = 3`) thì KHÔNG
-    thể phủ hết; ba lượt trên chỉ bảo đảm hai tính chất ĐẦU (đủ ô lưới, đủ cỡ ô) vừa với `k`, phần
-    còn lại dồn cho lượt 3. Với `obj_top_k = 20` của `ReIdSession` (mặc định) thì đủ cho 9 ô + 3
-    cỡ (12 suất), 8 suất còn lại theo điểm — **không** phải "mỗi cỡ ô phủ kín mọi ô lưới".
+    **Giới hạn phải nói kèm:** `k` nhỏ hơn số nhóm (3 tỉ lệ × 9 ô = 27 ở `grid = 3`) thì KHÔNG thể
+    phủ hết. Đo với `k = obj_top_k = 20`, frame 640x480, vật `100x100`, 3 tỉ lệ: **20 ô, phủ 9/9 ô
+    lưới, phân bố theo cỡ 10/9/1** — cỡ 1,0 (cỡ đúng) có ở **8/9** ô lưới. Hệ quả còn lại, đo cùng
+    cấu hình: cùng vật ở 4 góc, ô chấm gần nhất chỉ đạt IoU **0,54 / 0,29 / 0,34 / 0,25** (góc
+    trên-trái / trên-phải / dưới-trái / dưới-phải) — với **một** tỉ lệ thì 0,38 / 0,46 / 0,38 / 0,42.
+    Nghĩa là: "đủ vùng + đủ cỡ" KHÔNG bảo đảm "có ô trùng khít vật ở mọi vị trí" — muốn thế phải
+    tăng `obj_top_k` hoặc giảm `stride_frac`, cả hai đều đắt tuyến tính.
 
     `pairs`: dãy (ô, điểm), ô giữ nguyên kiểu gốc (tuple số nguyên) vì downstream cắt ảnh bằng
     `frame[y1:y2, x1:x2]`. Trả list **(ô, điểm)** — giữ điểm gốc để nơi gọi còn dùng (cổng NCC,
@@ -260,54 +264,72 @@ def spread_select(pairs, k: int, frame_shape, grid: int = 3) -> list:
     out: list = []
     da_lay: set = set()
 
-    def _boc(key) -> bool:
-        """Bốc ô TỐT NHẤT còn chưa dùng của nhóm `key`; False = nhóm đã hết ô."""
-        for diem, idx in groups[key]:
-            if idx in da_lay:
-                continue
-            da_lay.add(idx)
-            out.append((items[idx][0], diem))
-            return True
-        return False
-
-    def _boc_trong(keys) -> bool:
-        """Bốc ở nhóm đầu tiên (theo thứ tự đã sắp) còn ô chưa dùng."""
-        for key in keys:
-            if _boc(key):
-                return True
-        return False
-
-    # Lượt 1 — PHỦ Ô LƯỚI: mỗi ô `grid x grid` (kể cả 4 góc và giữa khung) một suất.
     theo_cell: dict = {}
     for key in groups:
         theo_cell.setdefault((key[2], key[3]), []).append(key)
-    for cell in sorted(theo_cell, key=lambda c: (-max(diem_tot_nhat[q] for q in theo_cell[c]), c)):
-        if len(out) >= k:
-            break
-        for key in sorted(theo_cell[cell], key=lambda q: (-diem_tot_nhat[q], q)):
-            if _boc(key):
-                break
-    # Lượt 2 — PHỦ CỠ Ô: mỗi tỉ lệ một suất (tỉ lệ lớn không bị tỉ lệ nhỏ nuốt).
+    cell_order = sorted(theo_cell, key=lambda c: (-max(diem_tot_nhat[q] for q in theo_cell[c]), c))
     theo_co: dict = {}
     for key in groups:
         theo_co.setdefault(key[:2], []).append(key)
+
+    # Sổ đếm "đã bốc bao nhiêu ô của mỗi CỠ trong từng VÙNG" + tâm các ô đã bốc của vùng — phải mở
+    # TRƯỚC lượt 1, nếu không lượt 3 tưởng vùng nào cũng chưa dùng cỡ nào và lại chọn cỡ nhỏ nhất
+    # (đo 30-11: quên đếm ⇒ phân bố 18/1/1 y như bản hỏng, đúng bẫy "sửa mà không khoá bằng test").
+    da_dung: dict = {cell: {} for cell in cell_order}
+    da_chon: dict = {cell: [] for cell in cell_order}
+
+    def _ghi(cell, key, idx) -> None:
+        da_dung[cell][key[:2]] = da_dung[cell].get(key[:2], 0) + 1
+        x1, y1, x2, y2 = (float(v) for v in items[idx][0])
+        da_chon[cell].append(((x1 + x2) / 2.0, (y1 + y2) / 2.0))
+
+    def _boc_dau(cell, key) -> bool:
+        """Bốc ô TỐT NHẤT của nhóm `key` (điểm cao trước) trong vùng `cell`."""
+        for _diem, idx in groups[key]:
+            if idx in da_lay:
+                continue
+            da_lay.add(idx)
+            out.append((items[idx][0], _diem))
+            _ghi(cell, key, idx)
+            return True
+        return False
+
+    # Lượt 1 — PHỦ Ô LƯỚI: mỗi ô `grid x grid` (kể cả 4 góc và giữa khung) một suất.
+    for cell in cell_order:
+        if len(out) >= k:
+            break
+        for key in sorted(theo_cell[cell], key=lambda q: (-diem_tot_nhat[q], q)):
+            if _boc_dau(cell, key):
+                break
+    # Lượt 2 — PHỦ CỠ Ô: mỗi tỉ lệ một suất (tỉ lệ lớn không bị tỉ lệ nhỏ nuốt).
     for co in sorted(theo_co, key=lambda c: (-max(diem_tot_nhat[q] for q in theo_co[c]), c)):
         if len(out) >= k:
             break
         for key in sorted(theo_co[co], key=lambda q: (-diem_tot_nhat[q], q)):
-            if _boc(key):
+            if _boc_dau((key[2], key[3]), key):
                 break
-    # Lượt 3 — LUÂN PHIÊN phần ngân sách còn lại, MỖI VÒNG MỘT Ô CHO MỖI VÙNG KHUNG. Hai lượt
-    # trước lo "mỗi vùng có mặt" và "mỗi cỡ có mặt"; lượt này lo ĐỘ DÀY trong từng vùng, vì bốc
-    # dồn theo thứ tự nhóm thì cả 8 suất còn lại rơi vào hàng trên của lưới (đo: ô gần nhất với
-    # mục tiêu góc trên-phải chỉ đạt IoU 0,287 — dưới ngưỡng 0,3 của test 4 góc).
-    cell_order = sorted(theo_cell, key=lambda c: (-max(diem_tot_nhat[q] for q in theo_cell[c]), c))
+
+    def _boc_can_bang(cell):
+        """Chọn ô cho vùng `cell` theo CỠ ít dùng nhất của vùng đó (rồi điểm cao, rồi khoá nhóm).
+
+        Điểm hoà hết (−1,0 ở nhánh lưới) thì vẫn tất định vì tiêu chí cuối là khoá nhóm.
+        """
+        nhom = theo_cell[cell]
+        it_nhat = min(da_dung[cell].get(q[:2], 0) for q in nhom)
+        for key in sorted((q for q in nhom if da_dung[cell].get(q[:2], 0) == it_nhat),
+                          key=lambda q: (-diem_tot_nhat[q], q)):
+            if _boc_dau(cell, key):
+                return True
+        return False
+
+    # Lượt 3 — phần ngân sách còn lại: mỗi vòng một ô cho mỗi vùng (đừng để một vùng nuốt hết),
+    # và trong một vùng thì ưu tiên cỡ chưa được dùng (xem `_boc_can_bang`).
     while len(out) < k:
         them = 0
         for cell in cell_order:
             if len(out) >= k:
                 break
-            if _boc_trong(sorted(theo_cell[cell], key=lambda q: (-diem_tot_nhat[q], q))):
+            if _boc_can_bang(cell):
                 them += 1
         if them == 0:         # hết ô ở mọi nhóm
             break

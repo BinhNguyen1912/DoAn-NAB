@@ -281,24 +281,40 @@ class TestSpreadSelect:
         assert {75, 100, 150} <= widths
 
     def test_ngan_sach_san_xuat_k20_phu_du_9_o_luoi(self):
-        """Ngân sách THẬT (`obj_top_k = 20`) vẫn phải phủ 9 ô lưới và còn suất cho cả 3 cỡ.
+        """Ngân sách THẬT (`obj_top_k = 20`) phải phủ 9 ô lưới VÀ có cỡ ĐÚNG ở gần như mọi ô.
 
-        Review 30-11 (P2): bản đầu luân phiên theo nhóm nên với `k = 20 < 27 nhóm` cỡ LỚN NHẤT chỉ
-        được 2/9 ô, và 2 ô đó nằm ở nửa trái khung — đúng dạng lỗi vừa sửa, chỉ dời sang cỡ khác.
+        Review 30-11 (P1/P2): bản chỉ luân phiên theo vùng cho **18/1/1** — cỡ đúng (1,0) chỉ có ở
+        **1/9** ô lưới, và cùng vật ở 4 góc cho IoU 0,21–0,25 vì ô chấm lệch cỡ ⇒ descriptor gồm cả
+        nền. Đếm theo (vùng, cỡ) cho **10/9/1**: cỡ 1,0 có ở **8/9** ô.
         """
         pairs = self._luoi(scales=(0.75, 1.0, 1.5))
         chon = self._o(spread_select(pairs, 20, SHAPE))
-        o_luoi = {(min(2, max(0, int(((b[0] + b[2]) / 2) * 3 / SHAPE[1]))),
-                   min(2, max(0, int(((b[1] + b[3]) / 2) * 3 / SHAPE[0])))) for b in chon}
+        o_luoi = {self._o_luoi(b) for b in chon}
         assert len(o_luoi) == 9, f"chỉ phủ {len(o_luoi)}/9 ô lưới"
         assert {75, 100, 150} <= {round(b[2] - b[0]) for b in chon}, "có cỡ ô bị cỡ khác nuốt mất"
+        co_dung = {self._o_luoi(b) for b in chon if round(b[2] - b[0]) == 100}
+        assert len(co_dung) >= 8, f"cỡ đúng chỉ có ở {len(co_dung)}/9 ô lưới"
+
+    @staticmethod
+    def _o_luoi(b):
+        """Ô lưới 3x3 của tâm ô `b` (nguồn độc lập với code đang test)."""
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        return (min(2, max(0, int(cx * 3 / SHAPE[1]))), min(2, max(0, int(cy * 3 / SHAPE[0]))))
 
     def test_khu_trung_o_truoc_khi_boc(self):
-        """Một ô trùng không được chiếm 2 suất `k`, và phải giữ ĐIỂM CAO NHẤT của ô đó."""
+        """Một ô trùng không được chiếm 2 suất `k`, và phải giữ **điểm CAO NHẤT** của ô đó.
+
+        Kiểm cả hai thứ tự: giữ "điểm của bản ghi CUỐI" cũng qua được ca đầu, nên phải có ca thứ
+        hai mới khoá đúng luật (review 30-11 vòng 2: chính kiểu test nửa vời này làm "sửa mà không
+        khoá").
+        """
         o = (5, 5, 15, 15)
-        chon = spread_select([(o, -1.0), (o, 0.9), ((100, 100, 120, 120), 0.5)], 5, SHAPE)
-        assert self._o(chon) == [o, (100, 100, 120, 120)]
-        assert chon[0][1] == 0.9
+        khac = (100, 100, 120, 120)
+        for pairs in ([(o, -1.0), (o, 0.9), (khac, 0.5)],
+                      [(o, 0.9), (o, -1.0), (khac, 0.5)]):
+            chon = spread_select(pairs, 5, SHAPE)
+            assert self._o(chon) == [o, khac], "ô trùng vẫn chiếm 2 suất"
+            assert chon[0][1] == 0.9, "ô trùng phải giữ điểm CAO NHẤT, không phải điểm bản ghi cuối"
 
     def test_vat_gan_bang_khung_khong_lam_hong_luot_phu(self):
         """Vật gần bằng khung (mọi ô rơi vào 1 ô lưới) ⇒ không ném, không lặp, không quá `k`."""

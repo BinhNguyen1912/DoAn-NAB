@@ -529,9 +529,13 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   `top_k = 20`: vật **100×100** cho 348 ô nhưng `boxes[:20]` là **20/20 ô** cỡ 75×75 với `y2 ≤ 113`
   ⇒ phủ **3/9** ô lưới 3×3; vật **150×300** cho 78 ô và `boxes[:20]` **6/9** ô, **không** ô nào của
   tỉ lệ 1,0/1,5. Nay `appearance.spread_select()` bốc **3 lượt** (phủ Ô LƯỚI → phủ CỠ Ô → luân phiên
-  theo VÙNG) và khử trùng theo ô; `k = obj_top_k = 20` ra **9/9 ô + đủ 3 cỡ** (13/4/3). Hệ quả khi
-  đọc số: `cand_sinh_n`/`cand_n`/`cand_ncc_loai` **không so được** với artifact trước 30-11 vì tập ô
-  được chấm đã khác. `git_rev ee1fd0a` là mốc "trước", `5c2cccf` (worktree, chưa push) là "sau".
+  theo VÙNG + ưu tiên cỡ ÍT DÙNG của vùng) và khử trùng theo ô; `k = obj_top_k = 20`, 3 tỉ lệ ⇒
+  **9/9 ô lưới, phân bố theo cỡ 10/9/1** (cỡ đúng ở **8/9** ô). **Không** phải "mỗi cỡ phủ kín mọi
+  ô": cùng vật ở 4 góc, IoU ô gần nhất là **0,54 / 0,29 / 0,34 / 0,25** (với một tỉ lệ: 0,38–0,46)
+  ⇒ muốn trùng khít vật ở mọi vị trí phải tăng `obj_top_k` hoặc giảm `stride_frac` (đắt tuyến tính).
+  Hệ quả khi đọc số: `cand_sinh_n`/`cand_n`/`cand_ncc_loai` **không so được** với artifact trước
+  30-11 vì tập ô được chấm đã khác. `git_rev ee1fd0a` là mốc "trước", `5c2cccf` (worktree, chưa push)
+  là "sau".
 
 - **`ncc = -1` có BA nghĩa — cấm dùng cột `ncc` để suy "đường nào đang chạy".** `Step.ncc` là
   `best_ncc`, = −1 khi **không ứng viên nào qua cổng** (xảy ra ở CẢ nhánh prefilter và nhánh lưới);
@@ -1191,15 +1195,18 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   worker thành `raise`), **đã diễn tập ĐỎ**: bỏ snapshot ⇒ **3** test đỏ; bỏ nhánh "không chấm ⇒ `{}`" ⇒ 1 đỏ;
   ghi `mat_n` thẳng ⇒ 1 đỏ.
   Kèm: `run_info` đường CLI nay có `cong_mat_hieu_luc` (`True` có model · `False` cổng **CÂM** · `None` =
-  chưa dò tới YuNet lần nào), `cong_mat_cham_n` = **số bước ĐÃ PHÁT mà cổng được HỎI** (`StampedResult.cham_cong`; cận dưới của
-  số lần `CongMat.kiem()`) và
+  chưa dò tới YuNet lần nào), `cong_mat_cham_n` = **số bước WORKER đã HỎI cổng**
+  (`InferenceWorker.cham_cong_n()` — đếm cùng nguồn với `hieu_luc`, KHÔNG đếm ở vòng hiển thị: đếm ở
+  vòng đó thì `hieu_luc = true` + `cham_n = 0` vẫn xảy ra, đúng vẻ ngoài "thoát trước khi chọn ô";
+  review 30-11 P2-1). Hệ quả phải đọc kèm: nó có thể **LỚN HƠN `processed`** (không bị chặn bởi nhịp
+  vẽ và `None` = **không có cổng / chưa đo** (KHÔNG phải "0 bước"). Còn
   `cong_mat_tat_do_o_chon` = ô CHỌN **đã từng** phủ mặt ⇒ cổng bị tắt. Đọc đúng ba khoá đó:
   `cong_mat: false/null` ⇒ cổng không bật; `true` + `cham_n = 0` ⇒ phiên thoát **trước khi chọn ô**;
   `true` + `cham_n > 0` + `hieu_luc = null` ⇒ cổng **sống nhưng chưa bước nào dò tới YuNet** (mask rỗng /
   ô suy biến — đúng ca mà ticket cũ ghi nhầm là "không thể"; chỉ xảy ra khi `chon()` **chưa chạy**, tức
   `_can_chon_cong = False` — `chon()` gọi `detect()` nên phiên chọn ô bình thường có `hieu_luc` ngay); `true` + `hieu_luc = true` + `bam_mat_n = 0`
   ⇒ **chưa gặp mặt** *hoặc* **cổng đã bị tắt vì ô chọn phủ mặt** ⇒ phải đọc `cong_mat_tat_do_o_chon` mới
-  tách được. `cham_n` là số bước **ĐÃ PHÁT** mà cổng được hỏi, **không** phải số bước dò được mặt (cấm
-  dùng làm mẫu số recall).
+  tách được. `cham_n` là số bước **worker đã HỎI cổng**, **không** phải số bước dò được mặt (cấm
+  dùng làm mẫu số recall) và **không** phải số bước vòng hiển thị đã tiêu thụ.
   Đường **headless** cho cả ba khoá `None`, không phải `0`/`False` (review 30-11, P2-C + P3 vòng 4/5).
   Log: `docs/task/30-11-2026-chot-so-cong-mat-theo-dung-buoc.md`.

@@ -155,12 +155,27 @@ def cua_so_theo_frame(rows: list, cua_so_frame: list) -> list:
             if a > len(rows) - 1 or b < 0:
                 continue            # cửa sổ nằm ngoài dữ liệu ⇒ BỎ, để nơi gọi báo lỗi
             ra.append((max(0, a), min(len(rows) - 1, b)))
-        return ra
+        return _gop_cua_so(ra)
     ra = []
     for a, b in cua_so_frame:
         dong = [i for i, fid in enumerate(ids) if int(a) <= fid <= int(b)]
         if dong:
             ra.append((dong[0], dong[-1]))
+    return _gop_cua_so(ra)
+
+
+def _gop_cua_so(cua_so: list) -> list:
+    """Gộp các cửa sổ CHỒNG NHAU thành một — nếu không, `so_buoc_vang` đếm TRÙNG.
+
+    Đo 30-11 (review vòng 2, P2): `--vang 100:200,150:250` cho `so_buoc_vang = 19` trong khi đoạn
+    vắng thật là **12** ⇒ `ti_le_nhan_lai_sai` chia sai mẫu số mà vẫn exit 0, không cảnh báo.
+    """
+    ra: list = []
+    for a, b in sorted((int(x), int(y)) for x, y in cua_so):
+        if ra and a <= ra[-1][1]:
+            ra[-1] = (ra[-1][0], max(ra[-1][1], b))
+        else:
+            ra.append((a, b))
     return ra
 
 
@@ -209,6 +224,16 @@ def tinh(rows: list, cua_so_vang: list, cho_buoc: int = CHO_BUOC) -> dict:
         })
 
     so_buoc_vang = sum(c[1] - c[0] + 1 for c in cua_so_vang)
+    # ĐƠN VỊ: mọi đại lượng "bước" ở đây đếm **DÒNG CSV** (một dòng = một bước VOS), còn cửa sổ
+    # `--vang` của người dùng viết bằng **SỐ FRAME**. Hai thứ chỉ trùng nhau khi nguồn file phát đủ
+    # frame (đường `--smooth` BỎ dòng — `buoc_seq_lech`). Vì thế artifact phải tự khai đơn vị và,
+    # khi có `frame_idx`, phải nói thêm độ dài cửa sổ theo FRAME.
+    ids = _frame_ids(rows)
+    so_frame_vang = None
+    if ids is not None:
+        so_frame_vang = 0
+        for dau, cuoi in cua_so_vang:
+            so_frame_vang += ids[cuoi] - ids[dau] + 1
     diem = [_f(rows[i].get("reid_score"), -1.0) for i in nhan_lai]
     diem = [d for d in diem if d >= 0.0]
     verify = [_f(r.get("verify_cos"), -1.0) for r in rows]
@@ -224,6 +249,7 @@ def tinh(rows: list, cua_so_vang: list, cho_buoc: int = CHO_BUOC) -> dict:
         "so_lan_nhan_lai": len(nhan_lai),
         "so_cua_so_vang": len(cua_so_vang),
         "so_buoc_vang": so_buoc_vang,
+        "so_frame_vang": so_frame_vang,
         "nhan_lai_sai_trong_vang": sai,
         "ti_le_nhan_lai_sai": (sai / so_buoc_vang) if so_buoc_vang else None,
         "phuc_hoi_thanh_cong": sum(1 for x in phuc_hoi_ok if x),
@@ -310,16 +336,28 @@ def main(argv=None) -> int:
             if not cua_so:
                 print(f"LỖI: --vang {args.vang} không phủ dòng nào của {path}", file=sys.stderr)
                 return 2
+            # Kiểm ĐƠN VỊ/PHẠM VI trước khi ra số (review vòng 2, P2): `--vang 0:9999` từng biến cả
+            # file thành "vắng" và exit 0 — bảng trông hợp lý mà sai hoàn toàn (lỗi gõ số frame:
+            # GT đánh từ 1 còn CSV từ 0 cũng rơi vào đây).
+            phu = sum(b - a + 1 for a, b in cua_so)
+            if phu >= len(rows):
+                print(f"LỖI: --vang {args.vang} phủ TOÀN BỘ {len(rows)} dòng của {path} — nhiều khả "
+                      "năng sai đơn vị (số frame vs chỉ số dòng)", file=sys.stderr)
+                return 2
+            if phu >= 0.9 * len(rows):
+                print(f"CẢNH BÁO: --vang {args.vang} phủ {phu}/{len(rows)} dòng của {path} — "
+                      "kiểm lại đơn vị trước khi trích số", file=sys.stderr)
         kq = tinh(rows, cua_so, args.cho_buoc)
         kq["csv"] = str(path)
         kq["nguon_cua_so_vang"] = nguon
         # Cửa sổ `--vang` được DỊCH từ số frame sang chỉ số dòng; tự khai đã dùng cột nào để người
-        # đọc biết cửa sổ có khớp GT/nhãn tay hay không.
+        # đọc biết cửa sổ có khớp GT/nhãn tay hay không, VÀ `*_buoc` đếm theo DÒNG (xem `so_frame_vang`).
         kq["cua_so_theo"] = "frame_idx" if _frame_ids(rows) is not None else "dong"
+        kq["don_vi_buoc"] = "DONG_CSV"
         kq.update(provenance_cua_csv(path))
         ket_qua.append(kq)
 
-    cot = ["so_buoc", "so_lan_nhan_lai", "so_cua_so_vang", "so_buoc_vang",
+    cot = ["so_buoc", "so_lan_nhan_lai", "so_cua_so_vang", "so_buoc_vang", "so_frame_vang",
            "nhan_lai_sai_trong_vang", "ti_le_nhan_lai_sai", "phuc_hoi_thanh_cong",
            "ti_le_phuc_hoi", "phuc_hoi_buoc_tb", "phuc_hoi_ms_tb", "reid_score_tb_khi_nhan_lai",
            "cand_sinh_n_tb", "cand_sinh_n_n", "cand_n_tb", "cand_n_n", "git_rev_csv"]

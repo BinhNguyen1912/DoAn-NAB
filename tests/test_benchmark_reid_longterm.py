@@ -139,6 +139,30 @@ class TestCuaSoTheoFrame:
         assert main(["--csv", str(p), "--vang", "5:x"]) == 2
         assert main(["--csv", str(p), "--vang", "9:5"]) == 2
 
+    def test_cua_so_chong_nhau_duoc_gop(self):
+        """`--vang 3:6,5:8` phải ra MỘT cửa sổ (3..8), không đếm trùng dòng.
+
+        Review vòng 2 (P2): chồng lấn từng cho `so_buoc_vang = 19` trong khi đoạn vắng thật là 12.
+        """
+        rows = [_dong(frame_idx=f) for f in range(20)]
+        assert cua_so_theo_frame(rows, [(3, 6), (5, 8)]) == [(3, 8)]
+        kq = tinh(rows, [(3, 8)], cho_buoc=30)
+        assert kq["so_buoc_vang"] == 6
+        assert kq["so_frame_vang"] == 6
+
+    def test_cua_so_phu_toan_bo_file_thi_thoat_ma_2(self, tmp_path):
+        """`--vang 0:9999` từng biến cả file thành "vắng" và exit 0 ⇒ bảng trông hợp lý mà sai."""
+        p = _ghi(tmp_path / "a.csv", _rows_mau())
+        assert main(["--csv", str(p), "--vang", "0:9999"]) == 2
+
+    def test_so_buoc_vang_theo_dong_con_so_frame_vang_theo_frame(self):
+        """Cửa sổ viết bằng FRAME, `so_buoc_vang` đếm DÒNG ⇒ phải khai cả hai (review vòng 2, P2)."""
+        rows = [_dong(frame_idx=f) for f in (0, 10, 20, 30)]
+        cua_so = cua_so_theo_frame(rows, [(10, 20)])          # 2 dòng, nhưng 11 frame
+        kq = tinh(rows, cua_so, cho_buoc=30)
+        assert kq["so_buoc_vang"] == 2
+        assert kq["so_frame_vang"] == 11
+
 
 class TestCli:
     def test_hai_file_trong_mot_bang_va_artifact_co_provenance(self, tmp_path):

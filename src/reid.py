@@ -1145,42 +1145,45 @@ class ReIdSession:
         """
         return not (self._suspicious or self._verify_left > 0)
 
-    def _tin_cay_duoc(self, frame, mask) -> bool:
+    def _tin_cay_duoc(self, cos, sig) -> bool:
         """Frame này có đủ bằng chứng để trở thành VỊ TRÍ TIN CẬY không.
 
-        Điều kiện chặt hơn `_duoc_ghi_bo_nho`: đặc trưng phải khớp **neo của phiên**
-        (`cos_voi_neo` — 3–5 mẫu, `NeoDanhTinh`) với ngưỡng cosine của chính phiên, chứ KHÔNG phải
-        khớp bộ nhớ cuốn `_obj_refs`.
+        `cos` = cosine với **neo của phiên** (`cos_voi_neo`, tính MỘT lần ở `_collect_reference`),
+        `sig` = đặc trưng vùng mask của frame (dùng cho nhánh dự phòng).
+
+        Điều kiện chặt hơn `_duoc_ghi_bo_nho`: đặc trưng phải khớp **neo của phiên** với ngưỡng
+        cosine của chính phiên, chứ KHÔNG phải khớp bộ nhớ cuốn `_obj_refs`.
 
         Vì sao đổi sang neo (review độc lập 30-11, P1): `_obj_refs` là cửa sổ 8 frame (bị thay liên
         tục) nên "khớp bộ nhớ cuốn" chỉ là **liên tục giữa hai frame liền nhau** — mẫu cũ rời khỏi
         cửa sổ sau 8 bước, sau đó cửa sổ so với chính nó. `NeoDanhTinh` khác hẳn: `thu()` **ngừng
         nạp khi đủ `max_anchors`** (khoá bằng `test_neo_khong_bi_ghi_de`) nên neo là 3–5 mẫu ĐẦU
         của phiên ⇒ cos ở đây là khoảng cách tới **mốc gốc**, không trôi theo vật.
-        (Review đo trên cảnh nền đổi: tịnh tiến 5/10/20/40 px cho cos 0,951/0,846/0,667/0,500. Fixture
-        tổng hợp của repo KHÔNG tái lập được dãy đó vì `object_signature` chuẩn hoá theo ô nên tịnh
-        tiến cứng gần như không đổi — muốn tái lập phải có nền có texture.)
+        (Review đo trên cảnh nền đổi: tịnh tiến 5/10/20/40 px cho cos **~0,95/~0,85/~0,67/~0,50**.
+        Fixture tổng hợp của repo KHÔNG tái lập được dãy đó vì `object_signature` chuẩn hoá theo ô
+        nên tịnh tiến cứng gần như không đổi — muốn tái lập phải có nền có texture.)
 
         **Giới hạn còn lại, phải nói kèm:** neo BẤT BIẾN ⇒ đổi sáng/đổi góc lớn làm cos tụt dưới
         ngưỡng và mốc tin cậy **đứng yên** (đúng ý "chỉ cập nhật sau khi xác nhận", nhưng nghĩa là
-        phiên dài có thể giữ mốc cũ); và nếu người dùng chọn ô lệch thì 3–5 mẫu neo là vùng nền —
+        phiên dài có thể giữ mốc cũ); với `--reid-obj-threshold 0,75` của bộ cờ demo, chỉ
+        **25,1 %** frame tracking của `chai_vaolai` đạt ngưỡng (đo trên `track_cos` của
+        `data/tmp_testbinh/lt_base_metrics.csv`: 230/915 dòng ≥ 0,75) ⇒ mốc nhích rất thưa — đúng
+        thiết kế nhưng phải biết trước. Và nếu người dùng chọn ô lệch thì 3–5 mẫu neo là vùng nền —
         ca đó cần nhãn người, không phải ngưỡng.
 
         Frame ĐẦU (neo chưa đủ `MIN_ANCHORS`) dùng bộ nhớ cuốn — cửa sổ đó chỉ gồm những frame người
         dùng chọn ô, còn từ frame thứ 3–5 trở đi thì neo là bằng chứng.
         """
-        if not self._duoc_ghi_bo_nho() or frame is None or mask is None or not np.any(mask):
+        if not self._duoc_ghi_bo_nho():
             return False
         if not self.neo.co_neo:
             # Chưa đủ neo (3 mẫu): cửa sổ này chỉ gồm những frame ĐẦU do người dùng chọn ô, nên
             # vẫn dùng bộ nhớ cuốn để không đóng băng mốc ngay từ frame 1.
             if not self._obj_refs:
                 return True
-            sig = object_signature(frame, mask)
             if sig is None:
                 return False
             return best_match(self._obj_refs, sig) >= float(self.obj_threshold)
-        cos = cos_voi_neo(self.neo, frame, mask)
         if cos is None:
             return False                      # "chưa đo" ≠ "khớp"
         return cos >= float(self.obj_threshold)
@@ -1243,12 +1246,13 @@ class ReIdSession:
             # `_last_center` ở trên đã nhích theo MỌI frame tracking (kể cả frame đang trôi sang
             # vùng khác), nên nó không phải bằng chứng danh tính. Tâm TIN CẬY chỉ nhích khi frame
             # này khớp NEO của phiên — xem `_tin_cay_duoc`.
-            if self._tin_cay_duoc(frame, mask):
+            # `cos` tính MỘT lần cho cả hai chỗ dùng (review 30-11, P2): gọi `cos_voi_neo` hai lần
+            # cho cùng (frame, mask, neo) là ~2 ms/frame vô ích; và phải chấm TRƯỚC khi nạp mẫu
+            # vào neo (bài học 21-11: cos trên chính mẫu vừa thêm ≈ 1,0 một cách cấu trúc).
+            cos_neo = cos_voi_neo(self.neo, frame, mask) if self.neo.co_neo else None
+            if self._tin_cay_duoc(cos_neo, sig):
                 self._trusted_center = ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
-                # Chấm TRƯỚC khi nạp mẫu này vào neo/bộ nhớ cuốn: `cos` trên chính mẫu vừa thêm
-                # luôn ≈ 1,0 một cách CẤU TRÚC (so frame với chính nó) — đúng bẫy đã ghi 21-11.
-                self.neo.cap_nhat_vi_tri(self._trusted_center,
-                                         cos_voi_neo(self.neo, frame, mask),
+                self.neo.cap_nhat_vi_tri(self._trusted_center, cos_neo,
                                          cos_min=self.obj_threshold)
             self._obj_refs.append(sig)
             # Nạp template NCC ĐỊNH KỲ (không mỗi frame — bug 29-10; không chỉ lần đầu — bug 04-11):

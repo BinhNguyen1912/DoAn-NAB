@@ -1747,10 +1747,15 @@ class TestPhase3BoNhoTinCay:
         thay liên tục — nên "khớp" chỉ có nghĩa "giống frame gần nhất". Dựng đúng ca trôi dần:
         neo = vật ĐỎ (mẫu gốc), bộ nhớ cuốn = vật XANH (8 frame gần nhất đã trôi đi) ⇒ cửa sổ "thấy"
         khớp 1,0 trong khi cos với neo thấp. Cổng cũ cho qua; cổng mới phải CHẶN.
+
+        Ô của khung XANH phải nằm ở **CHỖ KHÁC** `self.VAT`: nếu vẽ đúng chỗ cũ thì `_trusted_center`
+        ra cùng một giá trị dù cổng cho qua hay không ⇒ test XANH GIẢ (review 30-11 vòng 2 bắt đúng:
+        khôi phục hành vi cũ mà test vẫn pass).
         """
         from src.appearance import object_signature
         from src.track_identity import MIN_ANCHORS
 
+        CHO_KHAC = (200, 60, 280, 160)
         s = self._s([_obj_mask(self.VAT, self.SHAPE)] * 3)
         s.start(_obj_frame(self.VAT, shape=self.SHAPE), self.VAT)
         s.neo.xoa()
@@ -1758,12 +1763,12 @@ class TestPhase3BoNhoTinCay:
             s.neo.thu(_obj_frame(self.VAT, color=(0, 0, 220), shape=self.SHAPE),
                       _obj_mask(self.VAT, self.SHAPE), self.VAT)
         assert s.neo.co_neo
-        xanh = _obj_frame(self.VAT, color=(220, 0, 0), shape=self.SHAPE)
+        xanh = _obj_frame(CHO_KHAC, color=(220, 0, 0), shape=self.SHAPE)
         s._obj_refs.clear()
-        s._obj_refs.append(object_signature(xanh, _obj_mask(self.VAT, self.SHAPE)))
+        s._obj_refs.append(object_signature(xanh, _obj_mask(CHO_KHAC, self.SHAPE)))
         moc = s.trusted_center
-        s._collect_reference(xanh, self.VAT, _obj_mask(self.VAT, self.SHAPE))
-        assert s._last_center is not None
+        s._collect_reference(xanh, CHO_KHAC, _obj_mask(CHO_KHAC, self.SHAPE))
+        assert s._last_center == pytest.approx((240.0, 110.0)), "mốc vùng tìm phải nhích (hành vi 29-10)"
         assert s.trusted_center == moc, "cổng đang chấm với bộ nhớ cuốn, không phải với neo"
 
 
@@ -1858,7 +1863,12 @@ class TestPhase4QuyetDinhNhanLai:
         assert step.reacquired, "cổng NCC của `step` đã loại ứng viên nhánh lưới ⇒ không bao giờ nhận lại"
 
     def test_doi_cong_step_ve_cach_cu_thi_do(self, monkeypatch):
-        """ĐỐI CHỨNG: khôi phục đúng cách cũ (`ncc >= ncc_min`) ở cổng `step` ⇒ test trên phải ĐỎ."""
+        """ĐỐI CHỨNG: khôi phục luật CŨ (`cos >= cos_min and ncc >= ncc_min`) ⇒ test trên phải ĐỎ.
+
+        Lưu ý phạm vi (review vòng 2, P3): `quyet_dinh_nhan_lai` được `accept_candidate` dùng lại, nên
+        patch nó tác động **cả hai** cổng chứ không riêng `step()`. Đó vẫn là đối chứng hợp lệ cho
+        "luật cũ ⇒ không nhận lại", nhưng **không** chứng minh được cổng nào bị sửa.
+        """
         s = self._phien_ncc_min(monkeypatch)
         self._buoc_toi_lost(s)
         frame = _obj_frame(self.O_VE_LAI, shape=self.SHAPE)

@@ -81,6 +81,9 @@
 - **Gate sau khi sửa review (cây sạch, `git worktree` riêng trên `afce3c2` + 9 file của phiên):**
   `ruff check .` → **All checks passed**; `pytest -q -m "not slow"` → **RC=0, 100 % dấu chấm**.
   4 file liên quan: **185 test pass** (trước phiên, subset tương ứng 129).
+- **Gate vòng 2** (sau khi sửa 2 P1 + 3 P2 của review vòng 2): chạy lại trong `git worktree` riêng
+  trên `9c40ca4` → `ruff` xanh, `pytest -m "not slow"` **RC=0**, 4 file liên quan **188 test pass**
+  (`test_reid` 111 · `test_appearance` 34 · `test_track_identity` 23 · `test_benchmark_reid_longterm` 20).
 - **Bẫy đã gặp (ghi vào AGENTS §6):** làn nhanh chạy trong **cây chính** báo **9 test đỏ** ở
   `test_smooth_display`/`test_live_pipeline` với traceback `inspect.getsource()` trả source của hàm
   KHÁC — vì **một phiên khác đang commit + sửa chính các file đó** trong lúc pytest chạy (git log
@@ -258,7 +261,8 @@ xanh, 4 file test liên quan **171 pass**.
 | P1-a | `_tin_cay_duoc` chấm với `_obj_refs` (**cửa sổ 8 frame**) nhưng nhãn nói "khớp **neo**" ⇒ cổng chỉ là *liên tục giữa 2 frame*, không phải danh tính | `src/reid.py::_tin_cay_duoc(frame, mask)` chấm `cos_voi_neo(self.neo, …)` ≥ `obj_threshold`; fallback bộ nhớ cuốn CHỈ khi neo chưa đủ `MIN_ANCHORS`. Test mới: `test_cong_theo_NEO_chu_khong_theo_bo_nho_cuon` (dựng neo ĐỎ + bộ nhớ cuốn XANH; cửa sổ "khớp 1,0" mà cổng phải CHẶN) |
 | P1-b | Log suy "nhánh lưới LÀ đường chính" từ `ncc = -1` — đọc sai cột | đã đính chính ở 🐞 (bằng chứng đúng: `cand_n` + `cand_ncc_loai` of 274 dòng LOST) |
 | P1-c | Số đo trong docstring `spread_select` + docstring `TestPhase2LuoiPhuKhapKhung` **không tái lập được** | đo lại bằng `candidate_boxes`: vật 150×300 → 78 ô, `boxes[:20]` = **20/20 ô** tỉ lệ 112×225, `y2 ≤ 337`, **6/9 ô lưới**; vật 100×100 → **20/20 ô** 75×75, `y2 ≤ 113`, **3/9 ô lưới** |
-| P2-a | `spread_select` với `k = obj_top_k = 20` < 27 nhóm ⇒ cỡ LỚN NHẤT chỉ 2/9 ô, mất nửa phải khung | 3 lượt bốc: **phủ Ô LƯỚI → phủ CỠ Ô → luân phiên theo VÙNG**. Đo lại: `k=20` ra **9/9 ô lưới** và đủ 3 cỡ (13/4/3). Test `test_ngan_sach_san_xuat_k20_phu_du_9_o_luoi` (dùng đúng 20, không dùng 27) |
+| P2-a | `spread_select` với `k = obj_top_k = 20` < 27 nhóm ⇒ cỡ LỚN NHẤT chỉ 2/9 ô, mất nửa phải khung. **Vòng 2 bắt tiếp:** bản sửa vòng 1 luân phiên theo vùng ⇒ **18/1/1** (cỡ đúng chỉ ở 1/9 ô) | 3 lượt bốc: **phủ Ô LƯỚI → phủ CỠ Ô → luân phiên theo VÙNG + ưu tiên CỠ ÍT DÙNG của vùng**. Đo lại: `k=20` ⇒ **9/9 ô lưới, phân bố cỡ 10/9/1** (cỡ đúng ở 8/9 ô). Test `test_ngan_sach_san_xuat_k20_phu_du_9_o_luoi` (dùng đúng 20, assert cỡ đúng ở ≥ 8/9 ô) |
+| P2-a′ | Hệ quả còn lại của ô lệch cỡ: cùng vật ở 4 góc, IoU ô gần nhất **0,54/0,29/0,34/0,25** (một tỉ lệ: 0,38–0,46) | **Không sửa** — đây là giới hạn hình học của `stride_frac 0,5` × 20 suất (muốn khít phải tăng `top_k`/giảm stride, đắt tuyến tính). Đã ghi vào docstring + AGENTS §6 để phiên sau không tưởng là bất biến |
 | P2-b | Sentinel `ncc < 0` bị `calibrate_reid` đọc thành "đã có ncc" ⇒ vô hiệu hoá trục NCC của phép quét ngưỡng | `read_reacquire_events` BỎ dòng `ncc < 0` + in lý do |
 | P2-c | Harness: `cand_sinh_n_tb`/`cand_n_tb` tính cả dòng trống là 0 (4,57 vs 20,00) | `_tb_do_duoc()` chỉ lấy dòng CÓ số + thêm `cand_sinh_n_n`/`cand_n_n` vào artifact và bảng |
 | P2-d | Cửa sổ vắng tính theo **chỉ số dòng**, `--vang` người dùng viết bằng **số frame** | `cua_so_theo_frame()` dịch frame → dòng + tự khai `cua_so_theo`; `--vang` ngoài dữ liệu/sai định dạng ⇒ thoát mã 2 |
@@ -269,6 +273,24 @@ xanh, 4 file test liên quan **171 pass**.
 | P3-b | Hai nguồn sự thật cho ngưỡng: `TRUST_COS` (hằng) vs `obj_threshold` (cấu hình) | `cap_nhat_vi_tri(..., cos_min=)`; `ReIdSession` truyền `obj_threshold`; test `test_nguong_lay_tu_noi_goi_khong_dung_hang_so` |
 | P3-c | Luật NCC bị chép 2 lần (`quyet_dinh_nhan_lai` + cổng đếm) | một hàm `ncc_dat_cong()` dùng cho cả hai; `NaN` cũng không lọt cổng |
 | P3-d | `--vang 5:x` ⇒ traceback; `A > B` ⇒ số bước vang âm; `lenh` không quote | validate + `shlex.join`; test cho cả 3 ca |
+
+### Review vòng 2 (cùng reviewer, sau khi đã sửa vòng 1) — 2 P1 + 3 P2, đã sửa hết
+
+Reviewer tự khôi phục hành vi cũ trong `/tmp` rồi chạy lại để kiểm "test đối chứng có thật sự ĐỎ
+không" (không suy đoán). Kết quả vòng 2:
+
+| # | Nội dung | Sửa |
+|---|---|---|
+| P1-1 | Số **"13/4/3"** trong AGENTS §6 + log **không tái lập**: chạy helper của test ra **18/1/1** (cỡ đúng chỉ ở 1/9 ô) — vì vòng 3 chỉ luân phiên theo *vùng*, các ô đều hoà điểm nên mỗi vùng luôn nhả cỡ nhỏ nhất | Đổi thuật toán: vòng 3 ưu tiên **cỡ ít dùng của từng vùng** ⇒ đo lại **10/9/1**, cỡ đúng ở **8/9** ô. Số trong docstring/AGENTS/log đã thay; docstring ghi thêm dãy IoU 4 góc (0,54/0,29/0,34/0,25) như **giới hạn hình học**, không phải "đã khớp" |
+| P1-2 | Test đối chứng `test_cong_theo_NEO_chu_khong_theo_bo_nho_cuon` là **XANH GIẢ**: khung XANH vẽ đúng `self.VAT` nên `_trusted_center` ra cùng giá trị dù cổng cho qua hay không | Vẽ khung XANH ở **chỗ khác** `(200,60,280,160)`, assert `_last_center == (240,110)` và mốc **không** nhích. **Đã tự diễn tập ĐỎ:** khôi phục "chấm bằng `_obj_refs`" ⇒ `assert (240,110) == (80,90)` FAILED |
+| P2-1 | Mỗi frame TRACKING gọi `cos_voi_neo` **3 lần** (đo: 2,01 ms/lần ⇒ **+4 ms/frame ≈ +2,8 %** của 142 ms) | `_collect_reference` tính `cos` **một lần** rồi truyền cho `_tin_cay_duoc` + `cap_nhat_vi_tri` ⇒ còn **2 lần/frame** (một lần trong `step` cho `track_cos`) |
+| P2-2 | Hệ quả lệch cỡ: 4 góc IoU 0,21–0,25 | Cùng sửa với P1-1 (cỡ đúng ở 8/9 ô) — phần còn lại là giới hạn stride, ghi rõ |
+| P2-3 | Harness có **3 ca ra số sai mà im lặng**: cửa sổ chồng nhau (19 vs 12 bước), `--vang 0:9999` phủ cả file + exit 0, `so_buoc_vang` đếm DÒNG trong khi cửa sổ là FRAME | `_gop_cua_so()` gộp cửa sổ chồng; cửa sổ phủ **toàn bộ** file ⇒ **mã 2**, phủ ≥ 90 % ⇒ CẢNH BÁO; thêm `so_frame_vang` + `don_vi_buoc = "DONG_CSV"`. 4 test mới |
+
+P3 vòng 2 đã xử lý: p95 ghi rõ là **nearest-rank** (`#⌈0,95n⌉`, be2 = 0,856; nội suy tuyến tính cho
+0,803); dãy 5/10/20/40 px hạ xuống **"~0,95/~0,85/~0,67/~0,50"** (không có probe trong repo);
+docstring `test_doi_cong_step_ve_cach_cu_thi_do` nói rõ patch tác động **cả hai** cổng; `n_cham` tăng
+theo số lần chấm (không xuất ra CSV — thành nợ telemetry).
 
 ### Còn nợ (đã ghi thành việc, KHÔNG bỏ im lặng)
 
@@ -291,6 +313,11 @@ xanh, 4 file test liên quan **171 pass**.
       (26/39 ≥ 0,75) ⇒ thiếu precision, 25 lần nhận bừa trong vùng vắng. Hai hướng ngược nhau ⇒ phải
       làm mẫu đặc trưng mạnh hơn (DINO/CLIP/ViT) **hoặc** xác minh bằng mask thật (verified
       re-anchor/Cutie). Đây là việc > 4 h ⇒ **plan 3 ý kiến trước khi code**.
+      *Cách tính p95 (review vòng 2, P3):* **nearest-rank** `#⌈0,95·n⌉` trên các bước mất dấu được
+      chấm. Với `be2` (n = 39) nội suy tuyến tính cho **0,803** — chênh đủ lớn nên phải nêu phương
+      pháp khi trích số.
+- [ ] Cả hai clip chỉ `n = 1` mỗi lượt ⇒ câu "nút thắt là descriptor" đang là **giả thuyết mạnh
+      nhất**, chưa phải kết luận: cần **3 lần/cấu hình** mới được tuyên bố.
 - [ ] Commit `scripts/benchmark_reid_longterm.py` rồi **chạy lại 3 lần/cấu hình** để artifact đạt
       `git_dirty_code = false` và có `±` (hiện `n = 1` mỗi lượt ⇒ chưa được tuyên bố gì).
 - [ ] Quay clip "vắng ≥ 60 s" (clip hiện tại chỉ ~22–28 s vắng) + tô GT mask cho các frame mốc; TC
