@@ -1,0 +1,1028 @@
+{
+ "schema": 2,
+ "cau_hoi": "cổng MẶT ẩn bao nhiêu bước, và con số 'bỏ sót N/M bước ô phủ mặt' là lỗi LUẬT, lỗi TIÊU CHÍ (mẫu số/ngưỡng khác nhau) hay artefact mặt DÁN LẠI (`moi_buoc`)",
+ "cach_cham": "replay CHÍNH `src.face_guard.CongMat` trên CSV đã chạy + clip, nối trạng thái y `src/smooth_display.py` (`chon()` một lần; mask rỗng ⇒ `kiem(None)`); không nạp SAM 2",
+ "nguong_cong": {
+  "phu": 0.5,
+  "chua": 0.6
+ },
+ "lan_chay": [
+  {
+   "cau_hinh": "demoip-khong-reid / moi_buoc 2",
+   "moi_buoc": 2,
+   "csv": "data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 236,
+   "so_buoc_mat_moi": 118,
+   "so_buoc_mat_dan_lai": 118,
+   "dat_tho_n": 10,
+   "dat_tho_moi_n": 6,
+   "bam_mat_n": 7,
+   "bam_mat_moi_n": 4,
+   "bam_mat_buoc": [
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160
+   ],
+   "bam_mat_doan": [
+    {
+     "dau": 154,
+     "cuoi": 160,
+     "n": 7
+    }
+   ],
+   "bam_mat_doan_dai": [
+    7
+   ],
+   "bam_mat_pct": 2.19,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 14,
+     "dat_tho_moi_n": 8,
+     "buoc": [
+      140,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      161,
+      188,
+      189,
+      227,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 10,
+     "dat_tho_moi_n": 6,
+     "buoc": [
+      140,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      268
+     ]
+    }
+   ],
+   "cong_ms_trung_binh": 11.396,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi2_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 2",
+   "do_luc_rieng": "2026-11-30T04:18:29+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "demoip-khong-reid / moi_buoc 1",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 236,
+   "so_buoc_mat_moi": 236,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 10,
+   "dat_tho_moi_n": 10,
+   "bam_mat_n": 7,
+   "bam_mat_moi_n": 7,
+   "bam_mat_buoc": [
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160
+   ],
+   "bam_mat_doan": [
+    {
+     "dau": 154,
+     "cuoi": 160,
+     "n": 7
+    }
+   ],
+   "bam_mat_doan_dai": [
+    7
+   ],
+   "bam_mat_pct": 2.19,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 14,
+     "dat_tho_moi_n": 14,
+     "buoc": [
+      140,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      161,
+      188,
+      189,
+      227,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 10,
+     "dat_tho_moi_n": 10,
+     "buoc": [
+      140,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      160,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      268
+     ]
+    }
+   ],
+   "cong_ms_trung_binh": 22.313,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan9_demoip-khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:18:45+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "demoip-co-reid / moi_buoc 2",
+   "moi_buoc": 2,
+   "csv": "data/testbinh_1129_lan10_demoip-co-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 141,
+   "so_buoc_mat_moi": 70,
+   "so_buoc_mat_dan_lai": 71,
+   "dat_tho_n": 0,
+   "dat_tho_moi_n": 0,
+   "bam_mat_n": 0,
+   "bam_mat_moi_n": 0,
+   "bam_mat_buoc": [],
+   "bam_mat_doan": [],
+   "bam_mat_doan_dai": [],
+   "bam_mat_pct": 0.0,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 6.433,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-co-reid_moi2_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan10_demoip-co-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 2",
+   "do_luc_rieng": "2026-11-30T04:18:53+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "demoip-co-reid / moi_buoc 1",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan10_demoip-co-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 141,
+   "so_buoc_mat_moi": 141,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 0,
+   "dat_tho_moi_n": 0,
+   "bam_mat_n": 0,
+   "bam_mat_moi_n": 0,
+   "bam_mat_buoc": [],
+   "bam_mat_doan": [],
+   "bam_mat_doan_dai": [],
+   "bam_mat_pct": 0.0,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 13.255,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_demoip-co-reid_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan10_demoip-co-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:19:04+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan1 khong-reid",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan1_khong-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 236,
+   "so_buoc_mat_moi": 236,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 5,
+   "dat_tho_moi_n": 5,
+   "bam_mat_n": 2,
+   "bam_mat_moi_n": 2,
+   "bam_mat_buoc": [
+    155,
+    156
+   ],
+   "bam_mat_doan": [
+    {
+     "dau": 155,
+     "cuoi": 156,
+     "n": 2
+    }
+   ],
+   "bam_mat_doan_dai": [
+    2
+   ],
+   "bam_mat_pct": 0.62,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 8,
+     "dat_tho_moi_n": 8,
+     "buoc": [
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 5,
+     "dat_tho_moi_n": 5,
+     "buoc": [
+      154,
+      155,
+      156,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      232
+     ]
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 20.876,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan1_khong-reid_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan1_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:19:23+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan2 reid-object",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan2_reid-object_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 141,
+   "so_buoc_mat_moi": 141,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 0,
+   "dat_tho_moi_n": 0,
+   "bam_mat_n": 0,
+   "bam_mat_moi_n": 0,
+   "bam_mat_buoc": [],
+   "bam_mat_doan": [],
+   "bam_mat_doan_dai": [],
+   "bam_mat_pct": 0.0,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 13.198,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan2_reid-object_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan2_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:19:33+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan3 khong-reid",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan3_khong-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 236,
+   "so_buoc_mat_moi": 236,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 5,
+   "dat_tho_moi_n": 5,
+   "bam_mat_n": 2,
+   "bam_mat_moi_n": 2,
+   "bam_mat_buoc": [
+    155,
+    156
+   ],
+   "bam_mat_doan": [
+    {
+     "dau": 155,
+     "cuoi": 156,
+     "n": 2
+    }
+   ],
+   "bam_mat_doan_dai": [
+    2
+   ],
+   "bam_mat_pct": 0.62,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 8,
+     "dat_tho_moi_n": 8,
+     "buoc": [
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 5,
+     "dat_tho_moi_n": 5,
+     "buoc": [
+      154,
+      155,
+      156,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      232
+     ]
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 23.812,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan3_khong-reid_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan3_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:19:47+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan4 khong-reid",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan4_khong-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 236,
+   "so_buoc_mat_moi": 236,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 5,
+   "dat_tho_moi_n": 5,
+   "bam_mat_n": 2,
+   "bam_mat_moi_n": 2,
+   "bam_mat_buoc": [
+    155,
+    156
+   ],
+   "bam_mat_doan": [
+    {
+     "dau": 155,
+     "cuoi": 156,
+     "n": 2
+    }
+   ],
+   "bam_mat_doan_dai": [
+    2
+   ],
+   "bam_mat_pct": 0.62,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 8,
+     "dat_tho_moi_n": 8,
+     "buoc": [
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 5,
+     "dat_tho_moi_n": 5,
+     "buoc": [
+      154,
+      155,
+      156,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      232
+     ]
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 29.251,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan4_khong-reid_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan4_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:20:03+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan5 reid-object",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan5_reid-object_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 141,
+   "so_buoc_mat_moi": 141,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 0,
+   "dat_tho_moi_n": 0,
+   "bam_mat_n": 0,
+   "bam_mat_moi_n": 0,
+   "bam_mat_buoc": [],
+   "bam_mat_doan": [],
+   "bam_mat_doan_dai": [],
+   "bam_mat_pct": 0.0,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 15.595,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan5_reid-object_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan5_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:20:15+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan6 reid-object",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan6_reid-object_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 320,
+   "da_cham": 141,
+   "so_buoc_mat_moi": 141,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 0,
+   "dat_tho_moi_n": 0,
+   "bam_mat_n": 0,
+   "bam_mat_moi_n": 0,
+   "bam_mat_buoc": [],
+   "bam_mat_doan": [],
+   "bam_mat_doan_dai": [],
+   "bam_mat_pct": 0.0,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 15.188,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan6_reid-object_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan6_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:20:26+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan7 khong-reid",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan7_khong-reid_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 700,
+   "da_cham": 451,
+   "so_buoc_mat_moi": 451,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 5,
+   "dat_tho_moi_n": 5,
+   "bam_mat_n": 2,
+   "bam_mat_moi_n": 2,
+   "bam_mat_buoc": [
+    155,
+    156
+   ],
+   "bam_mat_doan": [
+    {
+     "dau": 155,
+     "cuoi": 156,
+     "n": 2
+    }
+   ],
+   "bam_mat_doan_dai": [
+    2
+   ],
+   "bam_mat_pct": 0.29,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 8,
+     "dat_tho_moi_n": 8,
+     "buoc": [
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 5,
+     "dat_tho_moi_n": 5,
+     "buoc": [
+      154,
+      155,
+      156,
+      232,
+      268
+     ]
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 1,
+     "dat_tho_moi_n": 1,
+     "buoc": [
+      232
+     ]
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 23.392,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan7_khong-reid_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan7_khong-reid_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:20:55+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  },
+  {
+   "cau_hinh": "lan8 reid-object",
+   "moi_buoc": 1,
+   "csv": "data/testbinh_1129_lan8_reid-object_metrics.csv",
+   "csv_trong_git": true,
+   "clip": "data/tmp_testbinh/chai_vaolai.mp4",
+   "clip_trong_git": false,
+   "buoc": 700,
+   "da_cham": 329,
+   "so_buoc_mat_moi": 329,
+   "so_buoc_mat_dan_lai": 0,
+   "dat_tho_n": 0,
+   "dat_tho_moi_n": 0,
+   "bam_mat_n": 0,
+   "bam_mat_moi_n": 0,
+   "bam_mat_buoc": [],
+   "bam_mat_doan": [],
+   "bam_mat_doan_dai": [],
+   "bam_mat_pct": 0.0,
+   "duong_cong_chua": [
+    {
+     "nguong_chua": 0.5,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.6,
+     "la_runtime": true,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.7,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.8,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    },
+    {
+     "nguong_chua": 0.9,
+     "la_runtime": false,
+     "dat_tho_n": 0,
+     "dat_tho_moi_n": 0,
+     "buoc": []
+    }
+   ],
+   "cong_ms_trung_binh": 16.95,
+   "nguon_tep": "data/cong_mat_moi_2026-11-30_lan8_reid-object_moi1_metrics.json",
+   "lenh_rieng": "python scripts/cham_cong_mat.py --csv data/testbinh_1129_lan8_reid-object_metrics.csv --clip data/tmp_testbinh/chai_vaolai.mp4 --o-chon 474,258,113,242 --moi-buoc 1",
+   "do_luc_rieng": "2026-11-30T04:21:20+00:00",
+   "git_rev_rieng": "6d185b5",
+   "git_dirty_code_rieng": false
+  }
+ ],
+ "doi_chieu": {
+  "buoc_o_phu_mat_n": 32,
+  "dat_luat_cong": [
+   140,
+   153,
+   154,
+   155,
+   156,
+   157,
+   158,
+   159,
+   160,
+   268
+  ],
+  "dat_luat_cong_n": 10,
+  "dat_luat_trong_trieu_chung_n": 10,
+  "bi_tieu_chi_chan_n": 22,
+  "dat_luat_le_tung_buoc": [
+   140,
+   268
+  ],
+  "cong_an": [
+   154,
+   155,
+   156,
+   157,
+   158,
+   159,
+   160
+  ],
+  "dat_luat_ma_khong_an": [
+   140,
+   153,
+   268
+  ],
+  "nguon": "data/clip_test_binh_chai_tim_2026-11-29_metrics.json · dòng demoip-khong-reid"
+ },
+ "gioi_han": [
+  "Mọi lượt là CÙNG một clip/ô chọn ⇒ không phải tỉ lệ của hệ.",
+  "`moi_buoc = 2` ⇒ nửa số bước là số DÁN LẠI; chỉ dòng `moi_buoc = 1` dùng để chấm LUẬT.",
+  "`clip_trong_git = false` nghĩa là clone sạch KHÔNG tái lập được dù `git_dirty_code = false`.",
+  "`chua` (phần MẶT trong ô) KHÁC `buoc_o_phu_mat_50` của `cham_o_tren_chai.py` (∩/diện tích MẶT)."
+ ],
+ "git_rev": "6d185b5",
+ "git_dirty": true,
+ "git_dirty_code": false,
+ "git_dirty_bo_qua": [
+  "data",
+  ".scratch"
+ ],
+ "lenh": "python scripts/gop_cong_mat_theo_buoc.py --tep data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi2_metrics.json --tep data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_demoip-co-reid_moi2_metrics.json --tep data/cong_mat_moi_2026-11-30_demoip-co-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan1_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan2_reid-object_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan3_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan4_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan5_reid-object_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan6_reid-object_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan7_khong-reid_moi1_metrics.json --tep data/cong_mat_moi_2026-11-30_lan8_reid-object_moi1_metrics.json --doi-chieu-tep data/clip_test_binh_chai_tim_2026-11-29_metrics.json --doi-chieu-cau-hinh demoip-khong-reid --doi-chieu-chi-tiet data/cong_mat_moi_2026-11-30_demoip-khong-reid_moi1_metrics.json --ghi-de --out data/cong_mat_theo_buoc_2026-11-30_metrics.json",
+ "do_luc": "2026-11-30T04:21:28+00:00",
+ "loadavg_1m": 3.84521484375
+}
