@@ -581,7 +581,9 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   (7/11 frame GT). **Cái giá phải nói kèm — chi phí TĂNG, không phải trung tính:** số lần
   `engine.start()` **26 → 38 (+46 %)** và `cho_xac_nhan` 27 → 38, vì loại ngay ở cổng nhận thì
   `_confirm`/`_confirm_box` bị reset ⇒ frame sau lại là LOST và vòng FP quay **nhanh hơn** (mỗi vòng
-  một `start()` 210–280 ms). Cổng chặn **VẼ mask sai**, không chặn vòng thử. `verify_frames` mất phần
+  một `start()` 210–280 ms). Cổng chặn **VẼ mask sai**, không chặn vòng thử — nhưng chi phí đó **đã cắt
+  còn 11 `start()`** bằng `DEFAULT_GOI_LAI_NGHI_BUOC` (bullet cuối §6), đừng trích "+46 %" như số hiện
+  hành. `verify_frames` mất phần
   lớn sức phân biệt (cùng đại lượng, cùng ngưỡng, cách nhau 1 frame) — nhưng đó là **tuyến 2 cho
   drift**, ĐỪNG bỏ vì `xac_minh_truot = 0` trên một clip.
   `mask_thap` là giá trị `ly_do` MỚI: đừng cộng nó với `xac_minh_truot` (hai thời điểm khác nhau).
@@ -605,6 +607,29 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   track) nên `ln -s` cả `data` bị bỏ qua ⇒ phải symlink từng mục (`data/tmp_testbinh`,
   `data/clip_be2.mp4`). Kiểm bằng `git_rev` trong `<csv>_run_info.json` **của từng lần chạy**, đừng tin
   nhãn thư mục.
+
+- **Nghỉ dò lại sau khi cổng NHẬN loại: −71 % `engine.start()`, `reacquired`/mIoU KHÔNG đổi — nhưng
+  biên của ca đúng chỉ 1 BƯỚC.** Đo 02-12 (2 lần/nhánh, nhánh TRƯỚC = worktree `853e220`, SAU = `0505313`,
+  `git_dirty_code=false`, artifact `data/nghi_goi_lai_2026-12-02_metrics.json`), `clip_be2` 441 frame,
+  @192, `--reid --reid-cue object`: `mask_thap` **36 → 9**, `engine_start` (ước = `mask_thap + nhan`)
+  **38 → 11**, `cho_xac_nhan` 38 → 12, `nghi_goi_lai` 0 → **54**, `reacquired` **`[338, 344]` y nguyên**,
+  mIoU **0,7793 y nguyên từng frame**, frame tracking có mask trong cửa sổ vắng **0 ở cả hai nhánh**
+  (việc CHẶN đã làm ở commit trước — đừng đọc artifact này thành "chặn được mask sai"). Chu kỳ bị loại
+  **3 → 8 bước = `DEFAULT_GOI_LAI_NGHI_BUOC` (6) + `reacquire_confirm` (2)**; muốn đọc "bao lâu mới dò
+  lại" thì cộng hai số đó, đừng chỉ đọc hằng số. **Cái giá phải nói kèm:** ca đúng `f338` cách lần bị
+  loại CUỐI `f329` đúng **9 bước > 8** ⇒ lần này không trễ, **biên đúng 1 bước**; vật quay lại ≤ 8 bước
+  sau một lần bị loại sẽ nhận lại **trễ tới 8 bước** (~1,3 s ở 6,3 bước/s) — repo **CHƯA có ca thật**
+  đó, cấm phát biểu "không mất recall" chung chung. `ly_do = nghi_goi_lai` nghĩa "**CHƯA THỬ**", KHÔNG
+  phải "đã thử mà không thấy vật" ⇒ đừng đếm nó vào mẫu số recall. Cổng đặt **SAU** cue MẶT + detector,
+  **TRƯỚC** cue vật thể (dời lên trước cue MẶT sẽ khoá luôn khả năng nhận lại bằng khuôn mặt — có test
+  khoá chỗ đặt). `goi_lai_nghi_buoc = 0` = tái lập hành vi trước 02-12. `chai_vaolai` 2 lần: `mask_thap
+  = 0`, `reacquired = [294]`, `tren_chai 206/206`, ô phủ mặt 0/196 ⇒ chỉ là kiểm **không hồi quy**.
+- **Diễn tập đột biến: backup PHẢI nằm trong repo, và phải checksum sau khi khôi phục.** `/tmp` của Git
+  Bash trên Windows **không** phải `/tmp` của WSL ⇒ `cp /tmp/x.py src/y.py` trong WSL thất bại **âm
+  thầm**, file tích luỹ đột biến qua từng vòng, và một diễn tập "ĐỎ" tiếp theo lại **xanh** vì đột biến
+  của chính nó đã bị đột biến trước che mất (gặp thật 02-12: 3/4 diễn tập ĐỎ, lần 4 xanh giả). Quy tắc:
+  `cp src/x.py .scratch/x.goc.py` → mỗi vòng `cp` lại từ bản gốc → cuối cùng `md5sum src/x.py
+  .scratch/x.goc.py` phải **trùng**, rồi mới chạy lại test để xác nhận xanh.
 
 ---
 
