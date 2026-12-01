@@ -217,12 +217,17 @@ class Step:
     # loại", **không** nói cổng NÀO giết ứng viên cuối cùng ⇒ câu "FP/FN sinh ở cosine, NCC, hình
     # học hay xác nhận" không trả lời được bằng artifact (đúng P1 của review ngoài 30-11), và không
     # chấm lại được ca "vật ở trong khung mà hệ không nhận lại".
-    # TRỐNG có BỐN nghĩa — lọc `ly_do == ""` rồi coi là "frame không tìm lại" là SAI (review 02-12):
+    # TRỐNG có NĂM nghĩa — lọc `ly_do == ""` rồi coi là "frame không tìm lại" là SAI (review 02-12):
     #   (a) frame TRACKING hoặc re-ID tắt;
     #   (b) cue MẶT (`object_on=False`) ⇒ không có vòng chấm descriptor nào;
     #   (c) detector (YOLO-World) thấy vật nhưng `_confirm` chưa đạt ⇒ `ly_do=""` dù đang tìm lại;
     #   (d) có ô mà **không cổng nào đếm được** (`object_signature(...) is None` ⇒ `continue` không
-    #       tăng bộ đếm) — đúng loại FN mà cột này sinh ra để phơi; lọc bỏ nó là bỏ sót.
+    #       tăng bộ đếm) — đúng loại FN mà cột này sinh ra để phơi; lọc bỏ nó là bỏ sót;
+    #   (e) frame ĐẦU của mỗi chuỗi LOST (frame chuyển tracking→lost: mask vừa rỗng, nhánh tracking
+    #       `return` trước khi vào vòng tìm lại) — đo 02-12 trên `clip_be2`: 2 frame như vậy
+    #       (`frame_idx` 253 và 342) nằm trong nhóm `""`. Đếm `ly_do==""` để suy "số frame đã đi qua
+    #       vòng tìm lại" thì hụt đúng số chuỗi LOST. Muốn hết lẫn phải đổi NGỮ NGHĨA cột (chưa làm:
+    #       artifact 02-12 sẽ hết so được) — xem ticket trong log.
     ly_do: Optional[str] = None
 
 
@@ -530,11 +535,13 @@ class ReIdSession:
         self.reacquire_confirm = max(1, int(reacquire_confirm))
         self.verify_frames = max(0, int(verify_frames))
         self.accept_mask_check = bool(accept_mask_check)
+        # Số ÂM bị kẹp về 0 (= dò lại ngay) — im lặng, không ném: đây là núm ĐO, không phải núm sân
+        # khấu (khác `--max-jump-ratio`, cờ đó chặn tường minh vì 0 sẽ làm MỌI bước bị nghi).
         self.goi_lai_nghi_buoc = max(0, int(goi_lai_nghi_buoc))
-        # Đếm `ly_do` theo từng lý do (`{"": số frame TRACKING, "mask_thap": …}`) — `run_info` đọc
-        # để phiên tự khai CHI PHÍ tìm lại thay vì phải đọc CSV (P2 review 02-12). Khoá `""` =
-        # frame không có lý do (TRACKING), y như cột CSV. KHÔNG reset trong `reset()`: đây là bộ đếm
-        # của cả phiên (chọn lại giữa phiên không làm mất số đã đếm).
+        # Đếm `ly_do` theo từng lý do (`{"": không có lý do, "mask_thap": …}`) — `run_info` đọc
+        # để phiên tự khai CHI PHÍ tìm lại thay vì phải đọc CSV (P2 review 02-12). Khoá `""` = frame
+        # **KHÔNG CÓ LÝ DO**, không phải "frame tracking": gồm cả frame ĐẦU của mỗi chuỗi LOST (xem
+        # 5 nghĩa của `Step.ly_do`). KHÔNG reset trong `reset()`: đây là bộ đếm của cả phiên.
         self.ly_do_dem: dict = {}
         # Số bước còn phải NGHỈ trước khi dò lại (đặt khi bị cổng nhận loại, xem `_reacquire`);
         # 0 = được dò. KHÁC `_recover_cooldown` (miễn chấm cú nhảy sau tự phục hồi) — hai đại lượng
@@ -718,11 +725,13 @@ class ReIdSession:
         tìm lại (`mask_thap`/`nghi_goi_lai`/…), không phải đọc CSV mới biết (P2 review 02-12).
         Đếm Ở ĐÂY chứ không ở vòng hiển thị: mỗi lượt `step()` ứng với một dòng CSV nên hai số bám
         nhau; đếm ở vòng vẽ thì số phụ thuộc nhịp vẽ (bài học `cong_mat_cham_n`, 30-11).
-        **Hai chỗ lệch đã đo (02-12, `clip_be2`, khoá `""`):** (a) `-1` so với CSV vì frame CHỌN Ô
-        (`engine.start()`) được ghi một dòng mà **không** đi qua `step()`; (b) `+N` nếu vòng vẽ bỏ
-        publish (vẽ chậm hơn suy luận — cùng cảnh báo `cong_mat_cham_n`). ⇒ CSV mới là nguồn sự thật
-        cho lý do TỪNG frame; bộ đếm này để `run_info` khỏi phải đọc CSV, và **không** được làm mẫu số
-        recall.
+        **Hai chỗ lệch đã đo (02-12, `clip_be2`, lần đo công bố là đường HEADLESS):**
+        (a) `-1` so với CSV vì dòng ĐẦU là frame CHỌN Ô (`engine.start()`) — có dòng CSV nhưng KHÔNG
+        đi qua `step()` (đường `--smooth` thì dòng đó cũng đi qua `step()` *trước* khi publish ⇒ offset
+        là **−1 + số lần vòng vẽ bỏ publish**, có thể bằng 0 hoặc dương; đừng coi "−1" là bất biến);
+        (b) `+N` nếu vòng vẽ bỏ publish (vẽ chậm hơn suy luận — cùng cảnh báo `cong_mat_cham_n`).
+        ⇒ CSV mới là nguồn sự thật cho lý do TỪNG frame; bộ đếm này để `run_info` khỏi phải đọc CSV,
+        và **không** được làm mẫu số recall.
         """
         step = self._xu_ly_buoc(frame)
         khoa = step.ly_do if step.ly_do is not None else ""

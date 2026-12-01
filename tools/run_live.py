@@ -803,13 +803,16 @@ def _reid_goi_lai(args):
 
 
 def _ly_do_dem(args):
-    """Đếm `ly_do` của phiên re-ID (`{"": tracking, "mask_thap": …}`) để `run_info` tự khai chi phí.
+    """Đếm `ly_do` của phiên re-ID (`{"": không có lý do, "mask_thap": …}`) để `run_info` tự khai.
 
+    Khoá `""` = frame **không có lý do**, KHÔNG phải "frame tracking": gồm cả frame ĐẦU của mỗi chuỗi
+    LOST (5 nghĩa, xem `Step.ly_do` trong `src/reid.py`).
     `None` = re-ID TẮT **hoặc** chưa dựng session ⇒ **CHƯA ĐO**; `{}` = session có mà chưa bước nào
     (**đo được 0**) — đúng luật `0/None ≠ đã đo` (AGENTS §6). Số đếm là số lượt `step()` nên KHÔNG
-    bằng số dòng CSV: **−1** vì frame CHỌN Ô (`engine.start()`) có dòng CSV mà không qua `step()`
-    (đo 02-12 trên `clip_be2`: 440 vs 441), và **+N** khi vòng vẽ bỏ publish. CSV là nguồn sự thật cho
-    lý do TỪNG frame; đừng lấy số này làm mẫu số recall.
+    bằng số dòng CSV: lần đo công bố (02-12, 441 dòng, đường **headless**) lệch **−1** vì dòng ĐẦU là
+    frame CHỌN Ô (`engine.start()`); trên `--smooth` offset là **−1 + số lần vòng vẽ bỏ publish** nên
+    có thể bằng 0 hoặc dương. CSV là nguồn sự thật cho lý do TỪNG frame; đừng lấy số này làm mẫu số
+    recall.
     """
     if not getattr(args, "reid", False):
         return None
@@ -829,6 +832,12 @@ def _write_run_info(args, metrics=None):
         return None
     _m = metrics if metrics is not None else getattr(args, "_metrics", None)
     rev = _git_rev()
+    # Gọi `git status` ĐÚNG MỘT lần cho cả cặp (P1 review vòng 4): bản cũ gọi 2 lần
+    # (`_git_dirty()[0]`, `_git_dirty()[1]`) ⇒ trần 60 s thành **120 s** ngay TRÊN ĐƯỜNG `finally`,
+    # trước `_finish_recording` — đúng chỗ mà `src/worker/record` cảnh báo "chưa đóng thì moov box
+    # chưa ghi, file còn dở" (ca 21-11 đã mất cả `run_info` lẫn H.264). Hai lần gọi còn có thể ra cặp
+    # KHÔNG NHẤT QUÁN `(True, None)` — trạng thái không có trong hợp đồng `(None, None)`.
+    _dirty = _git_dirty()
     write_run_info(
         path,
         git_rev=rev,
@@ -883,8 +892,8 @@ def _write_run_info(args, metrics=None):
         # AGENTS §6: artifact phải có `git_dirty` — số đo trên cây bẩn thì không tái lập được
         # (review vòng 3 bắt đúng: `veto_demo_21-11` ghi `git_rev ee3058a` mà CSV đã có cột `vetoed`
         # của commit sau ⇒ sinh trên cây BẨN).
-        git_dirty=_git_dirty()[0],
-        git_dirty_code=_git_dirty()[1],
+        git_dirty=_dirty[0],
+        git_dirty_code=_dirty[1],
         # 23-11-2026: ô chọn ĐẦU TIÊN (hệ x1,y1,x2,y2) + số lần chọn lại giữa phiên.
         # `./run demoip` không truyền `--bbox` (người dùng kéo chuột) nên TRƯỚC ĐÂY không file nào
         # lưu bbox ⇒ không replay được phiên nào, và video `--record` đã cháy HUD nên cũng không
@@ -1427,7 +1436,7 @@ def build_parser():
     # [338,344] y nguyên). Cờ này để (a) tái lập số TRƯỚC 02-12 bằng `0`, (b) chỉnh trên clip khác.
     ap.add_argument("--reid-goi-lai-nghi-buoc", type=int, default=None,
                     help="số bước NGHỈ dò lại sau khi bị cổng nhận loại (mặc định 6; 0 = dò lại "
-                         "ngay như trước 02-12)")
+                         "ngay như trước 02-12; số ÂM bị kẹp về 0, KHÔNG báo lỗi)")
     ap.add_argument("--dump-mask-frames", default="",
                     help='ghi mask ra PNG cho các frame này, vd "0,30,181" (chấm ./run miou)')
     ap.add_argument("--dump-mask-dir", default="",

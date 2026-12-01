@@ -16,8 +16,9 @@
     "`_lost_age` van tang trong luc nghi ⇒ ban kinh tim no trong luc co y KHONG do; tren clip nay vo hinh (LOST tu f253, f265 da `_lost_age` 13 > 12) nhung ca 'mat dau NGAN' thi so lan do trong ban kinh hep giam (tinh tay 6 -> 2) ⇒ CHUA DO.",
     "So ms trong run_info do tren may co loadavg 2,4–3,7 (nhieu agent chay song song) ⇒ chi trich theo TI LE. Frame `mask_thap` ghi `latency_ms = 0` nen `search_mean_ms` KHONG thay chi phi `engine.start()`; muc 210–280 ms/lan la so do cua cong viec truoc, khong phai cua file nay.",
     "`kiem_co_cli` là **kiểm cờ** (1 lần/cấu hình), KHÔNG thay 2 lần/nhánh của `chi_tiet`: nó chỉ chứng minh cờ đi đúng đường và tái lập đúng số, không phải một phép đo độc lập thứ ba.",
-    "`reid_ly_do_dem` trong `run_info` lệch CSV **đúng −1 dòng** ở cả hai lần: frame CHỌN Ô (`engine.start()`) có dòng CSV mà KHÔNG đi qua `ReIdSession.step()`. Đừng dùng nó làm mẫu số recall, và đừng đọc lệch −1 thành 'mất một bước'.",
-    "`git_dirty_code` ở 2 dòng này là `false`; trước khi sửa `_GIT_STATUS_TIMEOUT_S` (10 s → 60 s) nó ra `null` NGẪU NHIÊN vì `git status --porcelain` trên `/mnt/d` mất 8,7–9,7 s (đo 02-12)."
+    "`reid_ly_do_dem` trong `run_info` KHÔNG bằng số dòng CSV. Lần đo ở đây là đường **headless** (cột `buoc_seq` rỗng toàn bộ 441 dòng) nên lệch **−1**: dòng ĐẦU là frame CHỌN Ô (`engine.start()`) — có dòng CSV mà KHÔNG đi qua `ReIdSession.step()`. Đường `--smooth` thì dòng chọn ô CŨNG đi qua `step()` ⇒ offset = −1 + số lần vòng vẽ bỏ publish (0 hoặc dương). Đừng đọc lệch −1 thành 'mất một bước', và đừng lấy bộ đếm làm mẫu số recall.",
+    "Khoá `\"\"` KHÔNG phải 'số frame tracking': nó còn chứa frame ĐẦU của mỗi chuỗi LOST (đo trên chính hai CSV này: `frame_idx` 253 và 342) ⇒ lọc `ly_do == \"\"` để suy 'bao nhiêu frame đã đi qua vòng tìm lại' thì hụt đúng số chuỗi LOST.",
+    "`git_dirty_code` ở 2 dòng này là `false`; trước khi sửa `_GIT_STATUS_TIMEOUT_S` (10 s → 60 s) nó ra `null` NGẪU NHIÊN vì `git status --porcelain` trên `/mnt/d` mất 8,7–9,7 s (đo 02-12). Từ review vòng 4, `_write_run_info` gọi `git status` ĐÚNG MỘT lần cho cả cặp (bản đầu gọi 2 lần ⇒ trần 60 s thành 120 s trên đường `finally`)."
   ],
   "tong_hop": {
     "truoc": {

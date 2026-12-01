@@ -600,16 +600,26 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   **`9 / 54 / 12`**, `reacquired [338,344]` y nguyên ở cả hai ⇒ trùng khít bảng 2 lần/nhánh. `run_info`
   tự khai `reid_goi_lai_nghi_buoc` (giá trị HIỆU LỰC, `null` khi re-ID tắt) + `reid_ly_do_dem` (đếm
   theo từng `ly_do`; `{}` = đo được 0, `null` = chưa đo). **`reid_ly_do_dem` KHÔNG bằng số dòng CSV:**
-  thiếu đúng **1** vì frame CHỌN Ô (`engine.start()`) có dòng CSV mà không qua `ReIdSession.step()`
-  (đo: `""` 353 vs 354 ở cả hai lần), và **thừa N** khi vòng vẽ bỏ publish ⇒ CSV mới là nguồn sự thật
-  cho lý do TỪNG frame; **đừng** lấy bộ đếm làm mẫu số recall. Đường **web** chỉ chuyển `--reid` +
-  `--reid-cue` qua allowlist (`src/worker/command.py:91-95`) ⇒ từ web cổng nghỉ **luôn** dùng mặc định.
+  đường **headless** lệch **−1** vì dòng ĐẦU là frame CHỌN Ô (`engine.start()`), có dòng CSV mà không
+  qua `ReIdSession.step()` (đo: `""` 353 vs 354 ở cả hai lần); đường `--smooth` thì dòng đó **cũng**
+  đi qua `step()` ⇒ offset = **−1 + số lần vòng vẽ bỏ publish** (có thể 0 hoặc dương) — **đừng** coi
+  "−1" là bất biến. Khoá `""` = **"không có lý do"**, KHÔNG phải "frame tracking": gồm cả **frame đầu
+  của mỗi chuỗi LOST** (đo trên `clip_be2`: `frame_idx` 253 và 342) ⇒ lọc `ly_do==""` để suy "số frame
+  đã đi qua vòng tìm lại" thì hụt đúng số chuỗi LOST. **Đừng** lấy bộ đếm làm mẫu số recall. Đường
+  **web** chỉ chuyển `--reid` + `--reid-cue` qua allowlist (`src/worker/command.py:91-95`) ⇒ từ web
+  cổng nghỉ **luôn** dùng mặc định; `--reid-goi-lai-nghi-buoc` là núm re-ID **duy nhất** chưa có khoá
+  YAML (`config.py`/`_cfg_tu_cli`) ⇒ chưa đặt được từ `--config` (ticket, không chặn merge).
 - **Provenance tự làm mờ chính nó: `git status --porcelain` trên `/mnt/d` mất 8,7–9,7 s.**
   Đo 02-12: repo có **154** mục untracked (nhiều thư mục frame mask) ⇒ trần `timeout=10` cũ **sát đúng
   số đo**, nên **cùng một cây** mà lần chạy 1 ghi `git_dirty_code: null`, lần chạy 2 ghi `false` — đúng
   loại provenance "khi có khi không" mà `run_info` sinh ra để chống (và `null` đọc như "không phải
   repo"). Nay `_GIT_STATUS_TIMEOUT_S = 60`, test khoá "trần ≥ 30" (diễn tập ĐỎ ở 10 và 1) + "hết giờ
-  vẫn trả `(None, None)`, không ném". Kèm: `.git/index.lock` **cũ từ 01-12** làm `git commit` fail giữa
+  vẫn trả `(None, None)`, không ném". **Và `_write_run_info` phải gọi `git status` ĐÚNG MỘT lần** cho
+  cả cặp: bản đầu gọi `_git_dirty()` **hai** lần ⇒ trần 60 s thành **120 s** ngay trên đường `finally`
+  trước khi đóng file ghi (ca 21-11 đã mất cả `run_info` lẫn H.264 vì moov box chưa ghi), và hai lần
+  gọi có thể ra cặp KHÔNG NHẤT QUÁN `(True, None)` — trạng thái không có trong hợp đồng `(None, None)`
+  (review vòng 4 bắt; test `TestWriteRunInfoGitDirty` + diễn tập ĐỎ: gọi 2 lần, và đảo 2 khoá).
+  Kèm: `.git/index.lock` **cũ từ 01-12** làm `git commit` fail giữa
   phiên — gặp thì `ls -la .git/index.lock`, kiểm `ps aux | grep "[g]it "`, rồi xoá (file 0 byte, không
   tiến trình nào giữ).
 - **`_mask_cos` phải trả `None` khi cos KHÔNG HỮU HẠN**: mask 1 px làm `np.cov(ddof=0)` ra **NaN**, và

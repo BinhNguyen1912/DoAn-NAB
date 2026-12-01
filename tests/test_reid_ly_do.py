@@ -328,3 +328,36 @@ class TestDemLyDo:
         for _ in range(3):
             session.step(_obj_frame())
         assert sum(session.ly_do_dem.values()) == 3
+
+    def test_reset_khong_xoa_bo_dem(self):
+        """`reset()` (chọn lại giữa phiên) KHÔNG xoá `ly_do_dem` — bộ đếm là của CẢ phiên.
+
+        Review vòng 4: thêm `self.ly_do_dem.clear()` vào `reset()` mà 3 file test vẫn XANH ⇒ quyết định
+        "cố ý không xoá" không được test nào giữ. Cùng lớp `veto_mat_n` (`_reid_veto_n`), cũng cộng dồn
+        qua các lần chọn lại.
+        """
+        from tests.test_reid import _obj_frame
+
+        session = self._phien()
+        session.step(_obj_frame())
+        session.reset()
+        assert session.ly_do_dem == {"": 1}
+
+    def test_frame_chuyen_sang_lost_dem_vao_khoa_rong(self):
+        """Frame ĐẦU của chuỗi LOST mang `ly_do = ""` (nghĩa (e)) ⇒ đếm vào khoá `""`, không phải None.
+
+        Đo 02-12 trên `clip_be2`: 2 frame như vậy (`frame_idx` 253 và 342) nằm trong nhóm `""` ⇒ đọc
+        `""` thành "số frame tracking" là sai. Test khoá hiện trạng đó.
+        """
+        import numpy as np
+
+        from tests.test_reid import _obj_frame, FakeEngineMasks
+
+        empty = np.zeros((96, 96), bool)
+        session = ReIdSession(engine=FakeEngineMasks([empty, empty], shape=(96, 96)),
+                              embedder=None, cue="object", lost_after_frames=1, obj_threshold=0.3)
+        session.start(_obj_frame(), (20, 20, 60, 60))
+        step = session.step(_obj_frame())        # mask rỗng lần đầu: vẫn tracking, chưa có lý do
+        assert step.ly_do is None
+        assert step.state == "lost"
+        assert session.ly_do_dem == {"": 1}

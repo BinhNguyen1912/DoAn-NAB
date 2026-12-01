@@ -716,3 +716,43 @@ class TestGoiLaiNghiBuoc:
         d = json.loads((tmp_path / "c_run_info.json").read_text(encoding="utf-8"))
         assert d["reid_goi_lai_nghi_buoc"] == session.goi_lai_nghi_buoc
         assert d["reid_ly_do_dem"] == {}, "session có mà chưa bước nào ⇒ {} (đo được 0), không phải None"
+
+
+class TestWriteRunInfoGitDirty:
+    """P1 review vòng 4: `_write_run_info` gọi `_git_dirty()` **hai lần** ⇒ trần 60 s thành **120 s**.
+
+    Cửa sổ đó nằm trên đường `finally`, TRƯỚC khi đóng file ghi — đúng ca 21-11 đã làm mất cả
+    `run_info` lẫn H.264 (moov box chưa ghi). Hai lần gọi còn có thể ra cặp KHÔNG NHẤT QUÁN
+    `(True, None)`, trạng thái không có trong hợp đồng `(None, None)`.
+    """
+
+    def _args(self, tmp_path):
+        return type("A", (), {"metrics_csv": str(tmp_path / "w_metrics.csv"),
+                              "metrics_summary": str(tmp_path / "w_summary.json"),
+                              "source": "0"})()
+
+    def test_chi_goi_git_status_mot_lan(self, tmp_path, monkeypatch):
+        from tools import run_live
+
+        dem = {"n": 0}
+
+        def dirty():
+            dem["n"] += 1
+            return (True, False)
+
+        monkeypatch.setattr(run_live, "_git_dirty", dirty)
+        monkeypatch.setattr(run_live, "_git_rev", lambda: "deadbee")
+        run_live._write_run_info(self._args(tmp_path))
+        assert dem["n"] == 1, f"gọi `git status` {dem['n']} lần ⇒ cửa sổ rủi ro nhân {dem['n']}"
+
+    def test_khong_dao_hai_gia_tri_dirty(self, tmp_path, monkeypatch):
+        """Monkeypatch BẤT ĐỐI XỨNG `(True, False)`: đảo 2 khoá là JSON ra `code=true, dirty=false`."""
+        import json
+
+        from tools import run_live
+
+        monkeypatch.setattr(run_live, "_git_dirty", lambda: (True, False))
+        monkeypatch.setattr(run_live, "_git_rev", lambda: "deadbee")
+        run_live._write_run_info(self._args(tmp_path))
+        d = json.loads((tmp_path / "w_run_info.json").read_text(encoding="utf-8"))
+        assert d["git_dirty"] is True and d["git_dirty_code"] is False

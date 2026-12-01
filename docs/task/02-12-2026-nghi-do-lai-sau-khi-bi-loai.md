@@ -148,10 +148,14 @@ nhau, (c) "bị cổng nhận loại bao nhiêu lần" chỉ đọc được b�
 ⇒ trùng khít bảng 2 lần/nhánh ở §4 (36→9, 38→12, `reacquired` y nguyên) ⇒ **không cần `git worktree`
 nữa**. Artifact `data/nghi_goi_lai_2026-12-02_metrics.json` lên **schema 3**, thêm khoá `kiem_co_cli`.
 
-**`run_info` khớp CSV trừ ĐÚNG 1 dòng** (`""` 353 vs 354 ở cả hai lần): frame CHỌN Ô
-(`engine.start()`) có dòng CSV mà **không** đi qua `ReIdSession.step()`. Đã ghi vào docstring +
+**`run_info` khớp CSV trừ ĐÚNG 1 dòng** (`""` 353 vs 354 ở cả hai lần): dòng ĐẦU là frame CHỌN Ô
+(`engine.start()`) — có dòng CSV mà **không** đi qua `ReIdSession.step()`. Lần đo này chạy đường
+**headless** (kiểm bằng cột `buoc_seq` rỗng toàn bộ 441 dòng — chỉ `--smooth` mới truyền), nên offset
+là **−1**; trên `--smooth` dòng chọn ô **cũng** đi qua `step()` ⇒ offset = **−1 + số lần vòng vẽ bỏ
+publish**. Khoá `""` **không** phải "frame tracking": nó còn chứa **frame đầu của mỗi chuỗi LOST**
+(`frame_idx` 253 và 342 trên chính hai CSV này — review vòng 4 phát hiện). Đã ghi vào docstring +
 `canh_bao` của artifact: CSV là nguồn sự thật cho lý do TỪNG frame; bộ đếm **không** được làm mẫu số
-recall (và **+N** nếu vòng vẽ bỏ publish).
+recall.
 
 **Bug provenance phát hiện khi đang đo (đã sửa)**: `git status --porcelain` trên `/mnt/d` mất
 **8,7–9,7 s** (154 mục untracked, gồm thư mục mask) — sát trần `timeout=10` cũ ⇒ **cùng một cây**, lần
@@ -159,10 +163,27 @@ chạy 1 ghi `git_dirty_code: null`, lần chạy 2 ghi `false`. Nay `_GIT_STATU
 khoá ("trần ≥ 30" — diễn tập ĐỎ ở 10 và 1; "hết giờ vẫn trả `(None, None)` chứ không ném"). Cùng lúc
 thấy `.git/index.lock` **cũ từ 01-12** làm `git commit` fail ⇒ đã xoá (không phải sửa code).
 
-**Test mới + diễn tập**: `TestDemLyDo` (3) · `TestGoiLaiNghiBuoc` (4) · `TestGitDirtyBoQuaScratch` (+2).
-Diễn tập đột biến **6/6 ĐỎ**: `step()` thôi đếm · đếm ×2 · `_reid_goi_lai` đọc cờ CLI thay vì hiệu lực ·
-không gắn `args._reid_session` · trần = 10 · trần = 1. Hai test `run_info` đầu tiên gọi **git thật**
-(18 s/test trên `/mnt/d`) ⇒ đã thay bằng `_git_rev`/`_git_dirty` giả.
+**Test mới + diễn tập**: `TestDemLyDo` (5) · `TestGoiLaiNghiBuoc` (4) · `TestWriteRunInfoGitDirty` (2) ·
+`TestGitDirtyBoQuaScratch` (+2). Diễn tập đột biến **9/9 ĐỎ**: `step()` thôi đếm · đếm ×2 ·
+`_reid_goi_lai` đọc cờ CLI thay vì hiệu lực · không gắn `args._reid_session` · trần = 10 · trần = 1 ·
+gọi `_git_dirty()` 2 lần · đảo 2 khoá `git_dirty` · `reset()` xoá `ly_do_dem`. Hai test `run_info` đầu
+tiên gọi **git thật** (18 s/test trên `/mnt/d`) ⇒ đã thay bằng `_git_rev`/`_git_dirty` giả.
+
+**Review độc lập vòng 4** (child `reviewer-goilai-cli2`; lần 1 chết vì upstream 502, đã thử lại theo
+AGENTS §9.3): phán quyết **MERGE**, **1 P1** + 5 P2 + 6 P3. Đã sửa trong PR:
+- **P1 (bug thật)**: `_write_run_info` gọi `_git_dirty()` **hai lần** ⇒ trần mới 60 s thành **120 s**
+  ngay trên đường `finally` trước khi đóng file ghi, và có thể ra cặp không nhất quán `(True, None)`.
+  Nay gọi một lần (`_dirty = _git_dirty()`), test `TestWriteRunInfoGitDirty` (2 test, diễn tập ĐỎ).
+- **P2 (đã sửa)**: docstring/`AGENTS` ghi `""` = "frame TRACKING" là **SAI** (còn 2 frame đầu chuỗi
+  LOST) ⇒ đã sửa 3 chỗ + thêm 1 test khoá; danh sách "TRỐNG có BỐN nghĩa" ⇒ **NĂM** (thêm nghĩa (e));
+  câu "lệch −1" phải nói rõ đó là đường **headless** (`--smooth` = −1 + bỏ publish); `reset()` không
+  xoá `ly_do_dem` **không có test nào giữ** ⇒ thêm `test_reset_khong_xoa_bo_dem` (diễn tập ĐỎ).
+- **P3 đã sửa**: hai guard `if not args.reid` ở helper là belt-and-braces (đã ghi rõ); cờ âm bị kẹp về
+  0 **nay nói rõ** trong `help` + comment (không ném — đây là núm ĐO, khác `--max-jump-ratio`).
+- **P3 còn nợ (ticket)**: `--reid-goi-lai-nghi-buoc` chưa có khoá YAML (`config.py`/`_cfg_tu_cli`) ⇒
+  chưa đặt được từ `--config`; tên `ly_do_dem` trùng nghĩa với `scripts/ab_o_hien_thi_vs_gt.py`;
+  `engine_start` của `AGENTS` ghi 38→11 còn artifact ghi 39→12 vì artifact cộng **+1 lần chọn ô**;
+  đổi NGỮ NGHĨA cột `ly_do` cho frame chuyển LOST (sẽ làm artifact 02-12 hết so được).
 
 ## 📌 Việc cần làm tiếp (Next steps)
 
