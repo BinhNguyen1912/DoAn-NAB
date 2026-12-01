@@ -190,6 +190,34 @@ REGISTRY = [
      "`search_mean_ms` loại chúng). Số hiện hành là `search_mean_ms` 68,9–80,9 ms; lấy số cũ để nói "
      "hệ chậm hơn là so hai định nghĩa.",
      {"n": "chi_tiet.0.search_n_dinh_nghia_cu"}),
+    # ── 03-12: bộ KIỂM của re-ID (`verifier`) — mọi số phải đọc kèm CÁCH CHIA ────────────────
+    # `verifier_baseline` (14:03, `fe68b0a`) và `verifier_chiaphien` (18:52, `1301a29`) báo CÙNG
+    # `val_auc` vì chúng là **cùng một partition**: ở `fe68b0a` mặc định chia theo PHIÊN, còn
+    # `--chia-theo` (mặc định `ngay`) chỉ có từ `1301a29`. Kiểm bằng chính `nhom_cua()`/`tach()`
+    # của repo: val theo phiên = **631 mẫu / 57 âm / 574 dương / 6 phiên** — trùng khít số của cả hai.
+    ("Bộ kiểm verifier — AUC val (chia theo PHIÊN; `baseline` và `chiaphien` là CÙNG partition)",
+     "data/verifier_baseline_metrics.json",
+     "val_auc_trung_binh", "AUC (0,5 = đoán)",
+     "**CẤM đọc thành hai giao thức validation**: artifact `verifier_chiaphien` cho cùng số vì cùng "
+     "partition (631/57/574, 6 phiên), không phải \"hai cách chia ra cùng kết quả\". **CẤM trích thành "
+     "\"hệ bám đúng 76 %\"**: đây là bộ PHÂN LOẠI học từ nhãn **1 người** trên ảnh crop, và chia theo "
+     "phiên KHÔNG cách ly cảnh (6/6 phiên val có phiên CÙNG NGÀY ở train ⇒ cùng phòng/ánh sáng/vật) "
+     "⇒ là **cận trên**. Còn cách chia theo NGÀY ở `ti_le_val 0,25` cho val = **124 mẫu / 0 âm** ⇒ AUC "
+     "**không định nghĩa được**, không phải \"chưa đo\". Số cách ly cảnh nằm ở `verifier_loao_ngay`.",
+     {"std": "val_auc_std", "n": "val_phien"}),
+    ("Bộ kiểm verifier — AUC leave-one-NGÀY-out (cách ly cảnh)", "data/verifier_loao_ngay_metrics.json",
+     "auc_trung_binh", "AUC (0,5 = đoán)",
+     "Chỉ **3/9 ngày** chấm được (`nhom_cham_duoc` = 1123/1124/1125); 6 ngày bị BỎ vì **0 mẫu âm** "
+     "(ngưỡng `min_am_nhom = 15`) ⇒ **CẤM nói \"9 ngày\"**. Ba ngày chấm được vẫn **cùng một phòng** "
+     "⇒ vẫn là cận trên cho \"ngày/cảnh mới\". Ngưỡng đặc trưng sẵn có `ngong_auc_trung_binh` 0,5202 "
+     "⇒ con số chỉ nhích ~6 điểm trên ngưỡng. Seed lệch 0,4198–0,7432 (`auc_min`/`auc_max`)."),
+    ("Bộ kiểm verifier — AUC leave-one-PHIÊN-out", "data/verifier_loao_phien_metrics.json",
+     "auc_trung_binh", "AUC (0,5 = đoán)",
+     "10 phiên chấm được (`nhom_cham_duoc`); 21 phiên bị bỏ (20 phiên **0 mẫu âm**, "
+     "`demoip_1125-084425` chỉ 4 âm < ngưỡng 15) ⇒ CẤM đọc là \"trên mọi phiên\". Artifact ghi "
+     "`so_lan_chay = 30` trong khi có 31 phiên ⇒ lệch 1, **chưa truy nguyên**. Các phiên CÙNG NGÀY "
+     "vẫn nằm trong train ⇒ lạc quan về cảnh; muốn cách ly cảnh thì dùng `--nhom-theo ngay`. "
+     "Seed lệch 0,4198–0,8932."),
 ]
 
 HEADER = """# Số liệu dùng cho báo cáo — sinh tự động, đừng sửa tay

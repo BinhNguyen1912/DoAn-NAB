@@ -776,16 +776,29 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   script verifier** (số đi vào artifact) dùng `perf_counter`". **Artifact cũ:**
   `data/verifier*_metrics.json` = **6** file (26-11) nhưng chỉ **4** có khoá `giay` (`metrics`, `baseline`,
   `chiaphien`, `phien`; `loao_ngay`/`loao_phien` **không** có) và cả 4 sinh **trước** bản sửa ⇒ `giay` của
-  chúng là số của đồng hồ KHÔNG đơn điệu, chỉ dùng làm số tham khảo. Muốn công bố AUC của bộ kiểm thì phải
-  thêm dòng `REGISTRY` **và** xử lý ticket `verifier: AUC trùng khít giữa 2 cách chia` trước.
+  chúng là số của đồng hồ KHÔNG đơn điệu, chỉ dùng làm số tham khảo. **AUC của bộ kiểm NAY ĐÃ công bố
+  được** (03-12: 3 dòng `REGISTRY` + cột CẤM-trích, ticket "AUC trùng khít" đã đóng — bullet cuối §6).
   (c) Artifact mới PHẢI có dòng trong `REGISTRY` của `scripts/so_lieu_bao_cao.py`: bảng
   `docs/so-lieu-bao-cao.md` là chỗ duy nhất có cột "CẤM trích thành", thiếu dòng = con số vào báo cáo
   mà không kèm cảnh báo. **Giới hạn phải nói đúng:** `test_doc_da_commit_khop_artifact` chỉ khoá
   *doc ↔ REGISTRY* (đỏ khi thêm dòng mà không sinh lại doc) — **KHÔNG** có test nào khoá *độ phủ*
-  ("artifact mới phải có dòng"); repo đang có 177 `data/*_metrics.json` mà REGISTRY ~32 dòng. Tương
+  ("artifact mới phải có dòng"); repo đang có 177 `data/*_metrics.json` mà REGISTRY **37** dòng. Tương
   tự, `tests/test_chi_phi_bi_vu.py` nay so **TOÀN BỘ payload** (bản đầu chỉ so `chi_tiet`/`tom_tat`
   ⇒ câu `canh_bao` nói "engine đo bằng `time.time()`" sống sót qua commit đổi sang `perf_counter`
   mà test vẫn xanh — đúng bài học "test khoá hai khoá thì phần còn lại trôi").
+- **AUC của bộ kiểm `verifier` phải đọc kèm CÁCH CHIA — `baseline` và `chiaphien` là CÙNG một partition
+  (đã chốt 03-12, ticket "AUC trùng khít" ĐÓNG).** Tính lại bằng **chính** `nhom_cua()`/`tach()` của
+  `build_verifier_dataset.py` (hàm thuần theo TÊN, không cần dataset trên đĩa): val theo **phiên** =
+  **631 mẫu / 57 âm / 574 dương / 6 phiên**, trùng khít `so_mau` của cả hai artifact ⇒ `val_auc` trùng
+  khít `[0,789, 0,6987, 0,7912]` **không phải bug, không phải hai giao thức**: `verifier_baseline` chạy
+  14:03 ở `fe68b0a` khi **mặc định chia theo PHIÊN**; `--chia-theo` (mặc định `ngay`) chỉ có từ `1301a29`
+  ⇒ `verifier_chiaphien` (18:52) chỉ truyền tường minh cái mặc định cũ. Cách chia theo **NGÀY** ở
+  `ti_le_val 0,25` cho val = **124 mẫu / 0 âm** ⇒ **AUC không định nghĩa được** (≠ "chưa đo"), nên số
+  "cách ly cảnh" phải lấy từ `--loao`: `loao_ngay` **0,5846** chỉ trên **3/9 ngày** chấm được (6 ngày
+  0 mẫu âm; 3 ngày đó cùng một phòng ⇒ vẫn cận trên), `loao_phien` **0,7391** trên 10 phiên. Ba dòng
+  `REGISTRY` + cột CẤM-trích đã có trong `docs/so-lieu-bao-cao.md` (03-12) ⇒ **cấm** trích `0,7596`
+  thành "hệ bám đúng 76 %" (bộ phân loại trên ảnh crop, nhãn **1 người**, val cùng ngày với train).
+  Kèm: artifact ghi `so_lan_chay = 30` cho LOAO phiên trong khi có **31** phiên — lệch 1, chưa truy.
 
 ---
 

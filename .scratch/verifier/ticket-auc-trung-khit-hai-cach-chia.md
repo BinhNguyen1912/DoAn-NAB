@@ -42,3 +42,32 @@ tổng có hạng trung bình trên 631 mẫu). Trùng khít **cả 3 seed** g�
 - Không đăng ký `val_auc` vào `docs/so-lieu-bao-cao.md` trước khi xong bước 2 (số đang đáng ngờ).
 - Không "sửa" bằng cách chép lại số cho khớp: nếu hai cách chia thật sự cho cùng partition thì kết luận là
   **artifact `chiaphien` không dùng cách chia theo phiên** — đó là phát hiện, không phải lỗi trình bày.
+
+---
+
+## ✅ GIẢI QUYẾT (03-12, cùng ngày tạo)
+
+**Không phải bug, không phải artifact bị chép tay**: hai file là **cùng một partition, đo hai lần**.
+
+Bằng chứng — tính lại bằng **chính** `nhom_cua()`/`tach()` của repo trên 31 phiên (hàm thuần theo TÊN,
+không cần giải mã video):
+
+| phép tính | kết quả |
+|---|---|
+| `nhom_cua(p, "phien")` + `tach()` | val = 6 phiên: `demoip_1124-141352`, `demoip_1124-193026`, `fast_1029-210004`, `fast_1029-212632`, `fast_1101-153223`, `fast_1101-154036` |
+| tổng mẫu/nhãn của tập val đó | **631 mẫu / 57 âm / 574 dương** — trùng khít `so_mau` của **cả hai** artifact |
+| `nhom_cua(p, "ngay")` + `tach()` (cách chia cách ly cảnh) | val = 2 ngày ⇒ **124 mẫu / 0 âm** ⇒ **AUC không định nghĩa được** (không phải "chưa đo") |
+
+Vì sao `lenh` khác nhau mà partition giống nhau: `verifier_baseline` chạy **14:03 ở `fe68b0a`** khi mặc định
+vẫn chia **theo PHIÊN**; `--chia-theo` (mặc định `ngay`) chỉ được thêm ở **`1301a29`** (18:49) ⇒
+`verifier_chiaphien` (18:52) truyền cờ tường minh cho **đúng cái mặc định cũ**. Hai lần chạy cách 5 h nhưng
+cùng dữ liệu ⇒ cùng partition ⇒ cùng `val_auc` tới 4 chữ số.
+
+Hệ quả đã xử lý:
+
+- 3 dòng `REGISTRY` trong `scripts/so_lieu_bao_cao.py` + `docs/so-lieu-bao-cao.md`: **0,7596 ± 0,0528**
+  (chia theo phiên, có lẫn cảnh), **0,5846** (`--loao` theo ngày — chỉ **3/9 ngày** chấm được), **0,7391**
+  (`--loao` theo phiên, 10 phiên), mỗi dòng kèm cột CẤM-trích.
+- Đóng mục **"Chặn"** (đăng ký số) của ticket: số đã đăng ký, kèm cảnh báo đúng.
+- Kết luận cho báo cáo: `0,7596` **không** phải "hai giao thức cho cùng kết quả", và **không** phải
+  "hệ bám đúng 76 %" (bộ phân loại trên ảnh crop, nhãn **1 người**, val cùng ngày với train).
