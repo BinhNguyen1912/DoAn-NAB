@@ -39,7 +39,12 @@ def _p95(xs):
     return float(np.percentile(xs, 95)) if xs else None
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Dựng artifact chi phí bị vứt từ CSV đã commit.")
+    ap.add_argument("--out", default=str(OUT), help="đường dẫn artifact (mặc định: data/…)")
+    out = Path(ap.parse_args(argv).out)
     chi_tiet = []
     for n in LAN:
         rows, info = _doc(n)
@@ -164,8 +169,8 @@ def main() -> int:
              "dùng MEDIAN, và cấm trích một con số duy nhất làm hằng số."),
         ],
     }
-    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print("ghi", OUT.relative_to(REPO))
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("ghi", out)
     for r in chi_tiet:
         print(f"  lan{r['lan']}: mask_thap med {r['chi_phi_bi_vu']['median_ms']} ms "
               f"(n={r['chi_phi_bi_vu']['n']}) | search {r['search_mean_ms']} vs cũ "
