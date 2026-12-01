@@ -82,7 +82,8 @@ Nhánh **OFF** = `git worktree --detach /tmp/wt-24bc557` @ `24bc557` (symlink `m
 
 - Triệu chứng chính: **24 → 0** frame vẽ mask trên vùng sai; **không** mất ca đúng (338/344) và **không**
   đổi mIoU.
-- Cái giá phải nói kèm: `cho_xac_nhan` 27 → 38 và **36 lần `engine.start()` bị vứt** (~210–280 ms/lần)
+- Cái giá phải nói kèm: `cho_xac_nhan` 27 → 38 và **36 lần `engine.start()` bị vứt** (~210–280 ms/lần
+  — ĐÍNH CHÍNH 02-12: đo lại @192 chỉ **75–97 ms**, xem `data/chi_phi_bi_vu_2026-12-02_metrics.json`)
   ⇒ cổng chặn VẼ, không chặn chi phí; `verify_frames` mất phần lớn sức phân biệt.
 - File thay đổi:
   - `src/reid.py` — `_mask_cos`, `_reacquire(kiem_mask)`, `_abandon_reacquire(reid_score)`, hằng mới.

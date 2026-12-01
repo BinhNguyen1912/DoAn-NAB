@@ -4,7 +4,8 @@
 
 - Trả nợ lớn nhất của buổi sáng: cổng NHẬN chấm mask (commit `5d33f5f`) đã chặn được mask sai
   (24 → 0 frame) nhưng **chi phí TĂNG**: vòng dò lại chỉ dài 2 bước nên cửa sổ vật vắng 85 bước của
-  `clip_be2` tốn **36 lần `engine.start()`** (~260 ms/lần) rồi vứt.
+  `clip_be2` tốn **36 lần `engine.start()`** (~260 ms/lần — ĐÍNH CHÍNH cuối ngày: đo lại **75–97 ms**
+  ở @192, xem mục "Bổ sung 2" cuối file) rồi vứt.
 - Giảm chi phí đó **mà không đổi tiêu chí nhận**, và **đo** cả cái giá phải trả.
 
 ## 📥 Input
@@ -73,7 +74,8 @@
 - **Ba điều phải đọc kèm, kẻo hiểu sai con số:**
   1. "−71 %" là **số LẦN** `engine.start()`, không phải % chi phí tính bằng ms: frame `mask_thap` ghi
      `latency_ms = 0.0` (nó không đi qua VOS) nên `search_mean_ms` **không** thấy chúng; mức 210–280 ms
-     mỗi lần `engine.start()` là số đo của công việc trước, **không** phải số của artifact này.
+     mỗi lần `engine.start()` là số đo của công việc trước, **không** phải số của artifact này — và
+     **đã đo lại @192: 75,3–96,6 ms** (xem "Bổ sung 2" cuối file), tức số cũ sai với cấu hình demo.
   2. `engine_start` "ước tính" **không gồm** lần `engine.start()` của `start()` đầu phiên ⇒ số thật là
      39 → 12.
   3. `_lost_age` **vẫn tăng** trong lúc nghỉ ⇒ bán kính tìm nở trong lúc cố ý không dò. Trên clip này
@@ -185,9 +187,80 @@ AGENTS §9.3): phán quyết **MERGE**, **1 P1** + 5 P2 + 6 P3. Đã sửa trong
   `engine_start` của `AGENTS` ghi 38→11 còn artifact ghi 39→12 vì artifact cộng **+1 lần chọn ô**;
   đổi NGỮ NGHĨA cột `ly_do` cho frame chuyển LOST (sẽ làm artifact 02-12 hết so được).
 
+## 🔁 Bổ sung 2 — chi phí bị VỨT phải vào `elapsed_ms` (đơn vị 4)
+
+**Input** (nợ từ review vòng 4, P2): cả ngày nay mọi lập luận chi phí đều dựa vào **số LẦN**
+`engine.start()`, vì frame `mask_thap` ghi `latency_ms = 0.0` ⇒ `metrics_logger.summary` (chỉ lấy
+frame đóng băng có `latency_ms > 0`) **loại đúng những bước đắt nhất** khỏi `search_mean_ms`, còn
+`search_khong_do_n` đếm chúng là "không đo được".
+
+**Xử lý**
+- `_xu_ly_buoc` đặt `self._t0_buoc = perf_counter()` ở đầu bước; `_abandon_reacquire(elapsed_ms=None)`
+  đo từ mốc đó (chặn số âm) ⇒ **mọi dòng LOST cùng một thang**: cue MẶT + `_match_object` +
+  `engine.start()` + `engine.reset()`.
+- Nhánh hết-ứng-viên (`diem_thap`/`cho_xac_nhan`) cũng dùng `_t0_buoc` (bỏ `_t0` riêng).
+- `src/metrics_logger.py`: sửa **3 comment định nghĩa** (`FROZEN_STATES`, `is_frozen`, comment loại
+  khỏi mean) vì cả ba nói ngược ("frozen ⇒ model không chạy ⇒ 0 ms").
+- Artifact + CSV **đã commit**; dựng lại bằng `scripts/gop_chi_phi_bi_vu.py` (P2 review vòng 5: số
+  suy ra mà không có CSV trong repo thì không ai kiểm lại được).
+
+**Output** (`clip_be2` 441 frame, 2 lần, `git_rev ff3657c`, `git_dirty_code = false`,
+`loadavg_1m` 2,8–3,3, artifact `data/chi_phi_bi_vu_2026-12-02_metrics.json`):
+
+| | lần 1 | lần 2 |
+|---|---|---|
+| `mask_thap` — TRỌN bước (median, n=9) | **140,4 ms** | **123,3 ms** |
+| bước tìm lại thường (median) | 53,9 ms | 44,9 ms |
+| `search_mean_ms` (định nghĩa MỚI) | **80,9** (n=33) | **68,9** (n=33) |
+| `search_mean_ms` nếu dùng định nghĩa CŨ | 58,3 (n=24) | 48,7 (n=24) |
+| hành vi | `mask_thap 9 · nghi 54 · cho_xac_nhan 12 · diem_thap 10 · nhan 2 · reacquired 2` | y hệt |
+
+⇒ Sửa **sổ sách**, không sửa thuật toán (6 lần chạy trước/sau cho y nhau mọi bộ đếm).
+`search_mean_ms` **+41–46 %** chỉ vì trước đó bỏ 9 bước ~130 ms ra khỏi mẫu. Cổng nghỉ (36 → 11 lần
+`start()`) cứu **3,1–3,5 s/441 frame (~5 % tổng thời gian engine)** — không phải "~10 s".
+
+**ĐÍNH CHÍNH con số 210–280 ms** (AGENTS §6, log 21-11, và 2 dòng của chính file này): bench trực tiếp
+`engine.start()` bằng `perf_counter` trên `clip_be2` @192, tiny, CPU = **64,5–86,0 ms** (2 khối × 6
+mẫu, cây sạch); qua pipeline thang cũ **75–97 ms**; trọn một bước `mask_thap` **123–140 ms**. Không
+tái lập được 210–280 ms (nghi số cũ đo ở `image_size 320` hoặc lúc máy bận — AGENTS §6 đã ghi ms
+chênh 2–3× theo tải) ⇒ đã sửa tại chỗ kèm dấu ĐÍNH CHÍNH.
+
+**Review độc lập vòng 5 — MERGE-có-điều-kiện; đã xử lý hết:**
+1. **P0**: artifact đầu tiên khai `git_dirty_code: [false, false]` (LIST) ở cấp file ⇒
+   `check_artifact_provenance.py --nghiem` trả **1** (CI đỏ) mà cả file test vẫn XANH, vì **không test
+   nào quét `data/` thật**. Đã sửa (bool + `git_dirty` + `do_luc`) và thêm
+   `TestArtifactThatTrongRepo` — **đã thấy nó ĐỎ** đúng file+lỗi trước khi sửa.
+2. **P1 – hai thang trong một cột**: `mask_thap` đo riêng `engine.start()` (78–97 ms) còn dòng LOST
+   khác đo từ đầu nhánh tìm (38–44 ms) ⇒ hụt 31–45 %. Nay một mốc (`_t0_buoc`); số công bố đổi
+   96,6/78,5 → **123,3/140,4 ms** (của thang đúng).
+3. **P1 – 3 comment định nghĩa** còn nói "frozen ⇒ 0 ms": đã sửa (xem trên).
+4. P2/P3 đã sửa: "~260 ms" ở 7 chỗ **do chính commit này viết**; p95 dùng `np.percentile` (không
+   nearest-rank) + thêm `search_p95_ms`; nêu **mẫu số** cho phép tính %; cảnh báo `[kết quả] mean/FPS`
+   + `phuc_hoi_ms` cũng dịch; tách `search_mean_ms_chi_buoc_tim_lai` (bỏ 2 frame CHUYỂN-LOST — lỗi có
+   trước 02-12); test fake phân biệt `start()`/`process()`; bỏ lần gọi `_reacquire` rỗng nghĩa.
+5. Còn nợ: `visualizer._latencies` (HUD) chưa lọc frozen (P3, ghi Next steps); `tracker_engine` dùng
+   `time.time()` trong khi `reid` dùng `perf_counter` (P3); artifact chưa vào `scripts/so_lieu_bao_cao.py`
+   REGISTRY (P3); `_auto_recover` + nhánh `not enabled` vẫn 0 ms nên `search_khong_do_n` **trong lần đo
+   này** = `nghi_goi_lai` (không phải tính chất của metric).
+
 ## 📌 Việc cần làm tiếp (Next steps)
 
 - [ ] Đo ca "vật quay lại ≤ 8 bước sau lần bị loại" — hiện CHỈ suy ra từ chu kỳ, chưa có ca thật.
+- [x] Đo chi phí hai nhánh VỨT kết quả model bằng ms — xong, xem §"Bổ sung 2" (`elapsed_ms` của
+  `LostResult` + artifact `data/chi_phi_bi_vu_2026-12-02_metrics.json`).
+- [ ] `label_ui` ánh xạ bước→giây bằng CỘNG DỒN `latency_ms`; frame đóng băng nay có ms > 0 ⇒
+  `he_so_bu` của phiên `--reid` **giảm ~5 %** (3,1–3,5 s trên 39,5–57,0 s engine, artifact `tom_tat`) ⇒
+  `t_map` dịch tối đa cỡ **5 % thời lượng phiên** (dấu phụ thuộc vị trí các dòng `mask_thap`). Đo lại
+  khi cần số tuyệt đối: 1 phiên `--reid`, so `t_video` (cộng dồn + `ti_le_bu`) với mốc thật.
+- [ ] `src/visualizer.py:223` (`_latencies`) **không** lọc frozen ⇒ HUD `effective_fps`/mean nay cộng
+  cả bước `mask_thap` (P3 review vòng 5). Quyết định: lọc cho khớp `summary` hay khai "HUD đo
+  throughput gồm cả bước tìm" — chưa chọn vì chưa đo ca nào phụ thuộc.
+- [ ] `src/tracker_engine.py:349` đo `elapsed_ms` bằng `time.time()` trong khi `src/reid.py` dùng
+  `perf_counter()` — hai đồng hồ trong cùng một cột CSV (P3, không phải lỗi chức năng).
+- [ ] Artifact mới chưa có dòng trong `scripts/so_lieu_bao_cao.py` REGISTRY ⇒ bảng
+  `docs/so-lieu-bao-cao.md` (nơi có cột CẤM TRÍCH THÀNH) chưa cảnh báo cho `search_mean_ms` 68,9–80,9.
+- [ ] `_auto_recover` vẫn ghi `elapsed_ms = 0` (nó KHÔNG gọi model — đúng), nhưng nhánh `nghi_goi_lai`
+  bỏ qua chi phí YuNet của cue MẶT chạy TRƯỚC nó trong cùng bước (~5–10 ms). Cân nhắc khi nào cần.
 - [x] Cờ CLI `--reid-goi-lai-nghi-buoc` (`0` = tái lập số trước 02-12) — xong, xem §"Bổ sung".
 - [x] `mask_thap_n` / `nghi_goi_lai_n` vào `run_info` — xong, dưới dạng tổng quát hơn:
   `reid_ly_do_dem` (đếm theo TỪNG lý do) + `reid_goi_lai_nghi_buoc`.

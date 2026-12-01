@@ -581,7 +581,8 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   (7/11 frame GT). **Cái giá phải nói kèm — chi phí TĂNG, không phải trung tính:** số lần
   `engine.start()` **26 → 38 (+46 %)** và `cho_xac_nhan` 27 → 38, vì loại ngay ở cổng nhận thì
   `_confirm`/`_confirm_box` bị reset ⇒ frame sau lại là LOST và vòng FP quay **nhanh hơn** (mỗi vòng
-  một `start()` 210–280 ms). Cổng chặn **VẼ mask sai**, không chặn vòng thử — nhưng chi phí đó **đã cắt
+  một `start()` **~70–95 ms** — ĐÍNH CHÍNH 02-12: số "210–280 ms" ở đây không tái lập được ở @192,
+  xem bullet "chi phí của việc VỨT kết quả model"). Cổng chặn **VẼ mask sai**, không chặn vòng thử — nhưng chi phí đó **đã cắt
   còn 11 `start()`** bằng `DEFAULT_GOI_LAI_NGHI_BUOC` (bullet cuối §6), đừng trích "+46 %" như số hiện
   hành. `verify_frames` mất phần
   lớn sức phân biệt (cùng đại lượng, cùng ngưỡng, cách nhau 1 frame) — nhưng đó là **tuyến 2 cho
@@ -593,6 +594,31 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   thật (biên **0,0006**). Đừng làm "chặn theo vùng" mà chưa đo IoU với ca đúng.
 - **`chai_vaolai` KHÔNG chứng minh recall của cổng nhận-chấm-mask**: `mask_thap = 0` (cổng bắn **0 lần**)
   ở cả 2 nhánh, `reacquired=[294]` cả 4 lần, `tren_chai` 206/217 như nhau ⇒ chỉ là kiểm **không hồi quy**.
+- **Chi phí của việc VỨT kết quả model PHẢI vào `elapsed_ms`, và cột đó phải MỘT THANG cho mọi dòng
+  LOST.** `metrics_logger.summary` chỉ đưa frame frozen vào `search_mean_ms` khi `latency_ms > 0` ⇒
+  `_abandon_reacquire` trả `LostResult.elapsed_ms = 0.0` (dù vừa chạy `engine.start()` cho `mask_thap`
+  hay vừa vứt `engine.process()` cho `xac_minh_truot`) làm **đúng những bước ĐẮT NHẤT bị loại khỏi
+  thống kê**, còn `search_khong_do_n` đếm chúng là "không đo được". Đo 02-12 trên `clip_be2` (441
+  frame, 2 lần, `git_rev ff3657c`, `git_dirty_code=false`, `loadavg_1m` 2,8–3,3; artifact
+  `data/chi_phi_bi_vu_2026-12-02_metrics.json`, CSV đã commit + dựng lại bằng
+  `scripts/gop_chi_phi_bi_vu.py`): một bước `mask_thap` tốn **123–140 ms** (median, n = 9/lần) so với
+  **45–54 ms** của bước tìm lại thường ⇒ `search_mean_ms` **48,7–58,3 → 68,9–80,9** (+41–46 %), hành vi
+  **y nguyên** (`mask_thap 9 · nghi 54 · cho_xac_nhan 12 · diem_thap 10 · nhan 2 · reacquired 2`).
+  Ba luật đọc số: (a) **mốc là ĐẦU BƯỚC** (`self._t0_buoc`), không phải riêng `engine.start()` — bản
+  đầu đo riêng nên dòng `mask_thap` hụt 31–45 % (review vòng 5 bắt; số 96,6/78,5 ms là của thang CŨ,
+  đừng trộn); (b) **`search_mean_ms` trước/sau 02-12 KHÔNG so được** — dùng cột
+  `search_mean_ms_dinh_nghia_cu` (suy từ chính CSV đó); (c) `[kết quả] mean/FPS` của `tools/run_live.py`
+  (mọi frame) và `phuc_hoi_ms` của `scripts/benchmark_reid_longterm.py` **cũng dịch** theo, còn
+  `summary.mean_latency_ms` thì KHÔNG (nó loại frozen).
+  **ĐÍNH CHÍNH con số 210–280 ms** (AGENTS cũ + log 21-11 + 2 dòng log 02-12): `engine.start()` ở @192
+  đo trực tiếp bằng `perf_counter` (2 khối × 6 mẫu, cây sạch) = **64,5–86,0 ms**; qua pipeline
+  **75–97 ms** ở thang cũ, và **123–140 ms** cho TRỌN một bước `mask_thap` ⇒ con số 210–280 ms
+  **không tái lập được** ở cấu hình demo (có thể của `image_size 320` hoặc lúc máy bận — §6 đã đo ms
+  chênh 2–3× theo tải). Vì thế "−71 % số lần `start()`" là số **LẦN**; tính bằng ms thì cứu được
+  **3,1–3,5 s/441 frame (~5 % tổng thời gian engine, không phải "~10 s")**. **Bài học kèm:** comment cũ
+  ("vì KHÔNG gọi model") sống lâu hơn code — nhánh thêm sau vẫn gọi model rồi vứt; thêm một nhánh
+  `return` sớm thì phải hỏi lại MỌI comment nói về chi phí của nhánh đó, kể cả comment ở module khác
+  (`metrics_logger.FROZEN_STATES`/`is_frozen`/`summary` — cả ba đều nói ngược và phải sửa cùng lúc).
   Bằng chứng recall-khi-cổng-bắt là `clip_be2` f338/f344 (cổng bắn 36 lần, vẫn nhận đúng cả hai).
   **Có cờ để A/B, đừng dựng `git worktree` nữa:** `--reid-goi-lai-nghi-buoc 0` tái lập hành vi trước
   02-12 **trên cùng một cây** — đo 02-12 (`clip_be2`, 1 lần/cấu hình, `git_rev 1a36ed0`,
