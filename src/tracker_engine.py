@@ -242,7 +242,7 @@ class TrackerEngine:
         Image.fromarray(np.ascontiguousarray(rgb)).save(
             os.path.join(self._tmpdir.name, "00000.jpg")
         )
-        t0 = time.time()
+        t0 = time.perf_counter()
         self._state = self._predictor.init_state(
             self._tmpdir.name, offload_video_to_cpu=True, offload_state_to_cpu=False
         )
@@ -279,12 +279,12 @@ class TrackerEngine:
                 f"kích thước frame đổi giữa phiên: nhận {frame_bgr.shape[:2]}, kỳ vọng {self._video_hw}"
             )
         idx = self._frame_count
-        t_pre = time.time()
+        t_pre = time.perf_counter()
         self._images.append(self._to_input_tensor(frame_bgr))
-        pre_ms = (time.time() - t_pre) * 1000.0
+        pre_ms = (time.perf_counter() - t_pre) * 1000.0
         self._frame_count = len(self._images)
         self._state["num_frames"] = self._frame_count
-        t0 = time.time()
+        t0 = time.perf_counter()
         result = self._propagate_one(idx, t0)
         self._images.free(idx)  # đã xử lý xong — không còn dùng tensor gốc
         result.pre_ms = pre_ms   # KHÔNG cộng vào `elapsed_ms` (giữ tương thích số cũ)
@@ -346,7 +346,13 @@ class TrackerEngine:
 
         mask_bool, bbox = self._mask_to_bbox(video_res_masks[0], self._mask_threshold)
         score = self._object_score(frame_idx)
-        elapsed_ms = (time.time() - t0) * 1000.0
+        # `perf_counter` (đồng hồ ĐƠN ĐIỆU), không phải `time.time()`: `time.time()` nhảy theo đồng
+        # hồ hệ thống (NTP sync, đổi giờ mùa, VM suspend) nên một frame 90 ms có thể ra
+        # 3 600 000 ms — mà số đó đi vào CSV, `run_info`, HUD và mọi ngưỡng thời gian (watchdog
+        # `max(15 s, 4 × vos_ms)`, `mask_age_p95`). Vá 02-12: cả 4 phép đo trong file (2 `t0`,
+        # `t_pre`, `pre_ms`) đổi sang cùng đồng hồ; khoá bằng
+        # `tests/test_tracker_engine.py::TestDongHoDoThoiGian` (đồng hồ giả nhảy 1 h/lần gọi).
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return TrackingResult(
             frame_idx=frame_idx,
             mask=mask_bool,

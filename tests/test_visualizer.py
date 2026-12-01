@@ -1054,3 +1054,38 @@ class TestCongMat:
         frame = _frame()
         img = Visualizer().update(frame, _result(bbox=(200, 200, 220, 220)), bam_mat=False)
         assert not np.array_equal(img[150:190, 100:140], frame[150:190, 100:140])   # mask được tô
+
+
+class TestCuaSoDoTreChiGhiMauDoDuoc:
+    """`_latencies` chỉ nhận bước CÓ đo thời gian engine (`elapsed_ms > 0`) — 02-12.
+
+    Bối cảnh: từ 02-12 các bước bị cổng NHẬN loại mang chi phí THẬT (`mask_thap` median 123–140 ms)
+    nên chúng phải vào cửa sổ. Nhưng bước nghỉ dò lại (`nghi_goi_lai`) trả `elapsed_ms = 0.0` vì
+    không chạy model — gộp số 0 đó vào `mean` thì `effective_fps = 1000/mean` **tăng vọt** đúng lúc
+    hệ đang mất dấu (bẫy "0 ≠ đo được 0", AGENTS §6).
+    """
+
+    def _nghi(self, elapsed_ms=0.0):
+        from src.reid import LostResult
+        return LostResult(frame_idx=5, elapsed_ms=elapsed_ms)
+
+    def test_buoc_nghi_0ms_khong_keo_tut_mean(self):
+        viz = Visualizer()
+        viz.consume(_result(elapsed_ms=100.0))
+        viz.consume(self._nghi(0.0))            # bước nghỉ: KHÔNG chạy model
+        assert viz.mean_latency_ms == 100.0
+        assert viz.effective_fps == 10.0         # 1000/100, không phải 20 (bản cũ: 1000/50)
+
+    def test_buoc_bi_loai_CO_chi_phi_van_vao_cua_so(self):
+        viz = Visualizer()
+        viz.consume(_result(elapsed_ms=100.0))
+        viz.consume(self._nghi(130.0))           # `mask_thap`: chạy engine.start rồi vứt
+        assert viz.mean_latency_ms == 115.0       # HUD tụt là ĐÚNG: máy đang bận dò lại
+        assert viz.effective_fps == pytest.approx(1000.0 / 115.0)
+
+    def test_toan_mau_0_thi_fps_0_khong_chia_cho_0(self):
+        viz = Visualizer()
+        for _ in range(5):
+            viz.consume(self._nghi(0.0))
+        assert viz.mean_latency_ms == 0.0
+        assert viz.effective_fps == 0.0           # KHÔNG báo FPS vô cực

@@ -252,15 +252,18 @@ chênh 2–3× theo tải) ⇒ đã sửa tại chỗ kèm dấu ĐÍNH CHÍNH.
   `he_so_bu` của phiên `--reid` **giảm ~5 %** (3,1–3,5 s trên 39,5–57,0 s engine, artifact `tom_tat`) ⇒
   `t_map` dịch tối đa cỡ **5 % thời lượng phiên** (dấu phụ thuộc vị trí các dòng `mask_thap`). Đo lại
   khi cần số tuyệt đối: 1 phiên `--reid`, so `t_video` (cộng dồn + `ti_le_bu`) với mốc thật.
-- [ ] `src/visualizer.py:223` (`_latencies`) **không** lọc frozen ⇒ HUD `effective_fps`/mean nay cộng
-  cả bước `mask_thap` (P3 review vòng 5). Quyết định: lọc cho khớp `summary` hay khai "HUD đo
-  throughput gồm cả bước tìm" — chưa chọn vì chưa đo ca nào phụ thuộc.
-- [ ] `src/tracker_engine.py:349` đo `elapsed_ms` bằng `time.time()` trong khi `src/reid.py` dùng
-  `perf_counter()` — hai đồng hồ trong cùng một cột CSV (P3, không phải lỗi chức năng).
+- [x] `src/visualizer.py` (`_latencies`) **không** lọc frozen ⇒ chốt: CHỈ ghi mẫu khi `elapsed_ms > 0`.
+  Không truyền `state` vào visualizer vì `--no-reid` (mặc định `./run demoip`) không có state nào
+  (`smooth_display:481` đặt `_reid_state = None`), mà bẫy thật là chiều NGƯỢC: bước nghỉ 0,0 ms kéo
+  `mean` xuống ⇒ `effective_fps` báo FPS GIẢ đúng lúc đang mất dấu. Bước `mask_thap` vẫn vào cửa sổ.
+- [x] `src/tracker_engine.py` đo `elapsed_ms`/`pre_ms` bằng `time.time()` ⇒ đổi **cả 4** phép đo sang
+  `time.perf_counter()`; khoá bằng test đồng hồ giả nhảy 1 h (bản cũ ra 3 600 000 ms). Hết cảnh hai
+  đồng hồ trong cùng một cột CSV.
 - [x] Artifact khớp CSV: `scripts/gop_chi_phi_bi_vu.py --out` + `tests/test_chi_phi_bi_vu.py` (khoá
   "dựng lại ra đúng file đã commit"); diễn tập: sửa 1 số trong artifact ⇒ test ĐỎ.
-- [ ] Artifact mới chưa có dòng trong `scripts/so_lieu_bao_cao.py` REGISTRY ⇒ bảng
-  `docs/so-lieu-bao-cao.md` (nơi có cột CẤM TRÍCH THÀNH) chưa cảnh báo cho `search_mean_ms` 68,9–80,9.
+- [x] Artifact mới ĐÃ có **2 dòng** trong `REGISTRY` (`scripts/so_lieu_bao_cao.py`): chi phí một bước
+  bị cổng loại + định nghĩa CŨ của `search_mean_ms`; `docs/so-lieu-bao-cao.md` sinh lại
+  (`test_doc_da_commit_khop_artifact` đỏ trước khi sinh lại ⇒ đúng là có cổng).
 - [ ] `_auto_recover` vẫn ghi `elapsed_ms = 0` (nó KHÔNG gọi model — đúng), nhưng nhánh `nghi_goi_lai`
   bỏ qua chi phí YuNet của cue MẶT chạy TRƯỚC nó trong cùng bước (~5–10 ms). Cân nhắc khi nào cần.
 - [x] Cờ CLI `--reid-goi-lai-nghi-buoc` (`0` = tái lập số trước 02-12) — xong, xem §"Bổ sung".
@@ -272,6 +275,27 @@ chênh 2–3× theo tải) ⇒ đã sửa tại chỗ kèm dấu ĐÍNH CHÍNH.
 - [ ] `_verify_ok` vẫn chấm chéo mask MẶT khi `cue="both"` (cùng lớp lỗi đã sửa ở cổng NHẬN).
 - [ ] Cân nhắc `N = k × reacquire_confirm` thay vì hằng số tuyệt đối (chu kỳ thật = N + confirm).
 - [ ] Nhánh `feat/nghi-tu-ve-do` **chưa push**, chưa mở PR.
+
+## 🔁 Bổ sung 3 — trả ba nợ P3 (HUD, đồng hồ, bảng số)
+
+Ba việc rẻ, nhưng cả ba đều phải **đo được triệu chứng trước khi sửa** (không sửa theo cảm giác).
+
+| Nợ | Sửa | Bằng chứng (diễn tập) |
+|---|---|---|
+| `visualizer._latencies` cộng cả bước không chạy model | chỉ ghi mẫu `elapsed_ms > 0` | Bước nghỉ 0,0 ms kéo `mean` 100 → 50 ms ⇒ `effective_fps` **10 → 20 FPS GIẢ** đúng lúc mất dấu. `TestCuaSoDoTreChiGhiMauDoDuoc` (3 test); đột biến bỏ chốt ⇒ **ĐỎ** (`50.0 == 100.0`) |
+| `tracker_engine` đo bằng `time.time()` | cả 4 phép đo → `perf_counter()` | Đồng hồ giả nhảy 1 h/lần đọc ⇒ bản cũ trả **3 600 000 ms** cho frame 64×64 (`TestDongHoDoThoiGian`, **ĐỎ**). Đồng hồ này nuôi CSV, `run_info`, HUD và watchdog `max(15 s, 4 × vos_ms)` |
+| Artifact chưa vào bảng số báo cáo | 2 dòng `REGISTRY` + sinh lại `docs/so-lieu-bao-cao.md` | `test_doc_da_commit_khop_artifact` **đỏ** trước khi sinh lại, xanh sau |
+
+**Vì sao KHÔNG lọc theo `state`:** đường `--no-reid` (mặc định `./run demoip`) không có state để
+truyền (`smooth_display:481`: `_reid_state = None`) ⇒ lọc theo state chỉ đúng nửa đường, còn bẫy thật
+(số 0 giả) vẫn nguyên. Bước `mask_thap` mang chi phí THẬT nên **phải** vào cửa sổ — HUD tụt lúc dò lại
+là trung thực, không phải lỗi.
+
+**Không đổi hành vi bám:** không chạm `src/reid.py`; `mIoU`/`reacquired` không đổi; `elapsed_ms` chỉ
+khác GIÁ TRỊ khi đồng hồ hệ thống nhảy (hai lần chạy liền nhau cho cùng số như trước).
+
+**Kiểm chứng:** `ruff` xanh · `pytest` 146 test liên quan RC=0 · 2/2 diễn tập đột biến ĐỎ (backup
+trong repo, `md5sum` khớp sau khôi phục) · `check_artifact_provenance.py --nghiem` 0 lỗi.
 
 ## 📚 Tài liệu tham khảo
 

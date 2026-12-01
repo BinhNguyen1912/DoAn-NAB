@@ -700,6 +700,22 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   `cp src/x.py .scratch/x.goc.py` → mỗi vòng `cp` lại từ bản gốc → cuối cùng `md5sum src/x.py
   .scratch/x.goc.py` phải **trùng**, rồi mới chạy lại test để xác nhận xanh.
 
+- **Ba mẫu số của "FPS/độ trễ" không được trộn, và MỌI phép đo thời lượng phải dùng
+  `perf_counter()`.** Vá 02-12 (P3 ngay sau đơn vị "chi phí bị vứt"), cả ba đều có triệu chứng đo được:
+  (a) `Visualizer.consume` nay CHỈ ghi mẫu khi `elapsed_ms > 0`. Đo: bước nghỉ `nghi_goi_lai` trả
+  **0,0 ms** (không chạy model) ⇒ gộp số 0 giả vào cửa sổ 30 mẫu kéo `mean` 100 → 50 ms, tức
+  `effective_fps` báo **20 FPS thay vì 10** đúng lúc hệ đang MẤT DẤU (bẫy "0 ≠ đo được 0"). Ngược lại
+  bước `mask_thap` (**median 123–140 ms**) VẪN vào cửa sổ — HUD tụt lúc dò lại là trung thực. Đừng
+  "sửa" bằng cách truyền `state` vào visualizer: đường `--no-reid` **không có state nào**
+  (`smooth_display._reid_state = None`), và bẫy thật nằm ở chiều ngược lại.
+  (b) `src/tracker_engine.py` đo `elapsed_ms`/`pre_ms` bằng `time.time()` ⇒ đồng hồ hệ thống nhảy
+  (NTP/đổi giờ/VM suspend) làm một frame 90 ms ra **3 600 000 ms**, mà số đó đi vào CSV, `run_info`,
+  HUD và ngưỡng watchdog `max(15 s, 4 × vos_ms)`. Nay cả 4 phép đo dùng `perf_counter()`; khoá bằng
+  test dùng **đồng hồ giả** nhảy 1 h mỗi lần đọc (`TestDongHoDoThoiGian`, diễn tập ĐỎ: 3 600 000 ms).
+  (c) Artifact mới PHẢI có dòng trong `REGISTRY` của `scripts/so_lieu_bao_cao.py`: bảng
+  `docs/so-lieu-bao-cao.md` là chỗ duy nhất có cột "CẤM trích thành", thiếu dòng = con số vào báo cáo
+  mà không kèm cảnh báo; `test_doc_da_commit_khop_artifact` bắt đúng ca này (đỏ trước khi sinh lại).
+
 ---
 
 ## 7. Các repo/model tham khảo

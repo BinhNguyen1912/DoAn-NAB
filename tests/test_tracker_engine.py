@@ -4,6 +4,7 @@ Nguyên tắc: chỉ test hành vi công khai của engine. Đáp án quỹ đ�
 (synthetic square — nguồn độc lập), ngưỡng IoU quy định theo tiêu chí của ticket.
 Chạy chậm (build model + propagation thật) — đánh dấu `slow`.
 """
+import time
 import warnings
 
 import numpy as np
@@ -404,3 +405,71 @@ class TestXoaKalmanGiuaHaiPhien:
             assert iou_mask >= 0.999, (
                 f"frame {i}: hai phiên liên tiếp lệch (IoU {iou_mask:.4f}) ⇒ Kalman rò giữa phiên; "
                 "`start()` phải gọi `_xoa_trang_thai_kalman()`")
+
+
+class TestDongHoDoThoiGian:
+    """`elapsed_ms`/`pre_ms` đo bằng `time.perf_counter()` (đơn điệu), KHÔNG bằng `time.time()`.
+
+    Đo 02-12: cả 4 phép đo thời lượng trong `src/tracker_engine.py` dùng `time.time()`. Đồng hồ hệ
+    thống nhảy (NTP sync, đổi giờ mùa, VM suspend) ⇒ một frame 90 ms ra **3 600 000 ms**, và con số
+    đó đi vào CSV/`run_info`/HUD cùng mọi ngưỡng thời gian (watchdog `max(15 s, 4 × vos_ms)`,
+    `mask_age_p95`). Test dùng đồng hồ GIẢ: `time()` nhảy 1 h mỗi lần đọc, `perf_counter()` là thật.
+    """
+
+    class _DongHoNhay:
+        def __init__(self):
+            self._gia = 1_000_000.0
+            self._that = time.perf_counter
+
+        def time(self):
+            self._gia += 3600.0
+            return self._gia
+
+        def perf_counter(self):
+            return self._that()
+
+        def monotonic(self):
+            return time.monotonic()
+
+    def _engine(self):
+        from unittest.mock import MagicMock
+
+        import torch
+
+        from src.tracker_engine import TrackerEngine
+
+        predictor = MagicMock()
+        logits = torch.full((1, 1, 64, 64), -5.0)
+        logits[0, 0, 20:44, 20:44] = 3.0
+        state = {
+            "images": [torch.zeros((3, 64, 64))],
+            "video_height": 64,
+            "video_width": 64,
+            "output_dict": {
+                "cond_frame_outputs": {i: {"object_score_logits": [2.0]} for i in range(4)},
+                "non_cond_frame_outputs": {},
+            },
+        }
+        predictor.init_state.return_value = state
+
+        def _propagate(*args, **kwargs):
+            return iter([(kwargs.get("start_frame_idx", 0), [0], logits)])
+
+        predictor.propagate_in_video.side_effect = _propagate
+        return TrackerEngine(predictor)
+
+    def test_elapsed_va_pre_khong_phu_thuoc_dong_ho_he_thong(self, monkeypatch):
+        import src.tracker_engine as te
+
+        dong_ho = self._DongHoNhay()
+        monkeypatch.setattr(te, "time", dong_ho)
+        eng = self._engine()
+        frame = np.zeros((64, 64, 3), dtype=np.uint8)
+
+        r0 = eng.start(frame, (20, 20, 44, 44))
+        r1 = eng.process(frame)
+
+        for r in (r0, r1):
+            # Bản CŨ (time.time) cho ~3,6e6 ms ở đây.
+            assert r.elapsed_ms < 5_000, f"elapsed_ms = {r.elapsed_ms} ⇒ vẫn dùng time.time()"
+        assert r1.pre_ms is not None and r1.pre_ms < 5_000

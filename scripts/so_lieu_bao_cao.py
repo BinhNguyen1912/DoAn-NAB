@@ -173,6 +173,22 @@ REGISTRY = [
      "`mask_ngoai_gt_max_frame` + `mask_ngoai_gt_n` (mẫu số có thể < `n_cham`); frame tệ nhất ở đây là "
      "frame GT sửa tay ⇒ đọc kèm, đừng quy hết cho model.",
      {"n": "ket_qua.n_cham"}),
+    # ── 02-12: chi phí của bước bị cổng NHẬN loại (trước đó ghi 0 ms ⇒ biến mất khỏi mọi mean) ────
+    ("Chi phí MỘT bước bị cổng NHẬN loại (chạy `engine.start` rồi vứt kết quả)",
+     "data/chi_phi_bi_vu_2026-12-02_metrics.json",
+     "chi_tiet.0.chi_phi_bi_vu.median_ms", "ms/bước",
+     "Gồm TRỌN bước (tìm + `engine.start` + kiểm mask), KHÔNG phải chỉ `engine.start()` — cái đó đo "
+     "riêng 64,5–86,0 ms @192. Median 2 lần chạy 123,3 / 140,4 ms, n = 9 mỗi lần ⇒ cấm đọc thành "
+     "chi phí model; máy chậm thì số này phình (một lần loadavg 4,0 ra 223 ms). Đừng trích 210–280 ms "
+     "của log 21-11: không tái lập được ở @192.",
+     {"n": "chi_tiet.0.chi_phi_bi_vu.n"}),
+    ("Chi phí tìm lại trung bình — định nghĩa CŨ (bỏ các bước bị vứt)",
+     "data/chi_phi_bi_vu_2026-12-02_metrics.json",
+     "chi_tiet.0.search_mean_ms_dinh_nghia_cu", "ms/bước",
+     "CHỈ để so với artifact trước 02-12 (khi `_abandon_reacquire` trả `elapsed_ms = 0` nên "
+     "`search_mean_ms` loại chúng). Số hiện hành là `search_mean_ms` 68,9–80,9 ms; lấy số cũ để nói "
+     "hệ chậm hơn là so hai định nghĩa.",
+     {"n": "chi_tiet.0.search_n_dinh_nghia_cu"}),
 ]
 
 HEADER = """# Số liệu dùng cho báo cáo — sinh tự động, đừng sửa tay

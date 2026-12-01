@@ -220,7 +220,15 @@ class Visualizer:
             self._trajectory.append((int((x1 + x2) / 2), int((y1 + y2) / 2)))
             self._traj_ts.append(time.monotonic())
             self._cat_qua_khu()
-        self._latencies.append(result.elapsed_ms)
+        # CHỈ ghi mẫu khi bước này ĐO ĐƯỢC thời gian engine (`> 0`). Từ 02-12 các bước bị cổng NHẬN
+        # loại mang chi phí THẬT (`mask_thap` median 123–140 ms) nên chúng PHẢI vào cửa sổ — HUD tụt
+        # trong lúc đó là đúng (máy đang bận dò lại). Ngược lại bước nghỉ `nghi_goi_lai` báo 0,0 ms
+        # (không chạy model): gộp số 0 giả đó vào `mean` làm `effective_fps = 1000/mean` nhảy lên
+        # hàng chục FPS đúng lúc hệ ĐANG mất dấu — bẫy "0 ≠ đo được 0" (§6). Bỏ mẫu 0 ⇒ cửa sổ giữ
+        # số của lần VOS gần nhất thay vì tự pha loãng.
+        elapsed = float(getattr(result, "elapsed_ms", 0.0) or 0.0)
+        if elapsed > 0:
+            self._latencies.append(elapsed)
         if result.mask is None or not result.mask.any():
             self.lost_frames += 1
             self.consecutive_lost += 1
@@ -449,7 +457,11 @@ class Visualizer:
 
     @property
     def effective_fps(self):
-        """FPS hiệu dụng theo độ trễ trung bình trong cửa sổ trượt (trung thực ADR-0002)."""
+        """FPS hiệu dụng theo độ trễ trung bình trong cửa sổ trượt (trung thực ADR-0002).
+
+        Mẫu số là các bước **CÓ đo thời gian engine** (`consume()` bỏ mẫu `elapsed_ms = 0`: bước
+        nghỉ dò lại không chạy model, gộp vào là tự bịa ra FPS cao — xem `consume`).
+        """
         if not self._latencies:
             return 0.0
         mean_ms = float(np.mean(self._latencies))
