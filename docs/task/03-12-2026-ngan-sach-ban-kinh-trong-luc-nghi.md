@@ -65,15 +65,21 @@ cũ *"đừng nói chỉ đổi chi phí"* là **đúng**, và nay có số.
 
 | | nghỉ 6 | nghỉ 0 |
 |---|---|---|
-| tuổi `_lost_age` tại mỗi lần ARM | 13, 21, 29, …, 77 | 13, 16, 18, …, 84 |
+| tuổi `_lost_age` tại mỗi lần ARM | 12, 20, 28, …, 76 | 12, 15, 17, …, 83 |
 | `reacquired` | **[338, 344]** | **[338, 344]** |
 | `mask_thap` / `cho_xac_nhan` | **9 / 12** | **36 / 38** |
 | `diem_thap` / `nhan` | 10 / 2 | 10 / 2 |
 
-⇒ Mọi lần arm đều ở `age ≥ 13 > 12` ⇒ dải hẹp **đã mở toàn khung ở cả hai nhánh**, nên chất lượng
-(`reacquired`, `diem_thap`, `nhan`) **y nguyên**, chỉ chi phí khác 4×. Đây là lý do trung thực để
-**giữ nguyên**: trên dữ liệu hiện có câu hỏi ngân sách **không phân biệt được**, chứ không phải "đã đo
-và thấy không sao".
+⇒ `base ≈ 352 px` (trung vị ô 156×352) ⇒ `radius(age 12) = 3,5 × 352 = 1232 px ≥ đường chéo 800` ⇒
+**kẹp ⇒ quét toàn khung ngay ở lần arm ĐẦU** (từ age 13 thì nhánh `> search_grow_frames` bỏ lọc hẳn)
+⇒ dải hẹp **không còn tác dụng ở cả hai nhánh**, nên chất lượng (`reacquired`, `diem_thap`, `nhan`)
+**y nguyên**, chỉ chi phí khác 4×. Đây là lý do trung thực để **giữ nguyên**: trên dữ liệu hiện có câu
+hỏi ngân sách **không phân biệt được**, chứ không phải "đã đo và thấy không sao".
+
+> **Off-by-one đã tự bắt khi kiểm lại:** bản đầu tôi tính tuổi `i − j + 1` (ra 13, 21, …, 77) — SAI,
+> vì dòng `state = lost` ĐẦU TIÊN là bước **TRACKING** vừa phát hiện mất dấu, `_lost_age` chưa tăng ở
+> đó. Tuổi đúng là `i − j`. Con số sai 1 này suýt nữa thành "mọi lần arm đều > 12" — câu kết luận vẫn
+> đúng nhưng vì **clamp**, không phải vì ngưỡng.
 
 **Quyết định (03-12): giữ nguyên.** `_lost_age` = "đã mất dấu bao nhiêu **frame**" (đúng tên + đúng
 docstring); lật sang đếm **số lần dò** là đổi chất lượng bám mà repo **chưa có ca phân biệt được**:

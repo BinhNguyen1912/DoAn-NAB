@@ -700,9 +700,13 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   **Tiền đề phải nêu, không được bỏ:** arm sớm nhất là `age 2`, KHÔNG phải age 1 (`reacquire_confirm = 2`,
   `test_tien_de_arm_som_nhat_la_age_2`); nếu ai hạ nó xuống 1 thì bảng phải tính lại.
   **A/B trên `clip_be2` (2 lần, `git_rev ed920c7`, `git_dirty_code=false`,
-  `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** mọi lần ARM đều ở `age 13, 21, …, 77`
-  (nghỉ 6) và `13, 16, …, 84` (nghỉ 0) — **luôn > 12** ⇒ dải hẹp đã mở toàn khung ở CẢ HAI nhánh, nên
-  `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
+  `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** tuổi `_lost_age` tại mỗi lần ARM là
+  **12, 20, 28, …, 76** (nghỉ 6) và **12, 15, 17, …, 83** (nghỉ 0). **Cẩn thận off-by-one:** tuổi phải
+  tính `i − j` (dòng `state = lost` ĐẦU TIÊN là bước TRACKING vừa phát hiện mất dấu, KHÔNG phải bước
+  LOST) — bản đầu tôi tính `i − j + 1` và công bố 13/21/… (sai 1, tự bắt khi kiểm lại). Với
+  `base ≈ 352 px` (trung vị ô 156×352) thì `radius(age 12) = 3,5 × 352 = 1232 px ≥ đường chéo 800` ⇒
+  **kẹp ⇒ quét toàn khung NGAY ở lần arm đầu**, từ age 13 thì nhánh `> search_grow_frames` bỏ lọc hẳn
+  ⇒ dải hẹp **không còn tác dụng ở cả hai nhánh**, nên `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
   **9 vs 36** và `cho_xac_nhan` **12 vs 38**. ⇒ Trên clip này câu hỏi ngân sách **không phân biệt được**,
   và đó là lý do **GIỮ nguyên hành vi** (`_lost_age` đếm theo FRAME, đúng tên + docstring
   `_filter_by_radius`); lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo chưa có ca phân biệt được
