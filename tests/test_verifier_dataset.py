@@ -13,6 +13,7 @@ import importlib.util
 import json
 import pathlib
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -465,3 +466,59 @@ class TestArtifact:
         for k in ("do_luc", "lenh", "git_rev", "git_dirty", "git_dirty_code", "chiet_giai"):
             assert k in d, f"artifact thiếu `{k}` (AGENTS §6)"
         assert d["so_mau"] == 6
+
+
+class TestGiayDoBangDongHoDonDieu:
+    """`"giay"` của artifact verifier phải đo bằng `perf_counter()` (đơn điệu), KHÔNG `time.time()`.
+
+    Nợ đã ghi ở AGENTS §6 (sửa 03-12): cả hai script ghi `"giay": time.time() - t0` ⇒ đồng hồ hệ
+    thống nhảy (NTP sync, đổi giờ mùa, VM suspend) làm một lần chạy 1 phút ra **hàng giờ**, mà đó
+    là số đi vào `data/verifier_*_metrics.json`.
+
+    Test dùng đồng hồ GIẢ: `time()` VÀ `monotonic()` đều nhảy 1 h mỗi lần đọc, chỉ `perf_counter()`
+    là thật. Vì thế nó là test **HÀNH VI**: đổi lại `time.time()` (hoặc sang `monotonic()`) là
+    `giay` ra ≥ 3600 s và test đỏ — grep chuỗi trong source thì không bắt được đột biến `monotonic`.
+    """
+
+    class _DongHoNhay:
+        def __init__(self):
+            self._gia = 1_000_000.0
+            self._that = time.perf_counter
+
+        def _nhay(self):
+            self._gia += 3600.0
+            return self._gia
+
+        def time(self):
+            return self._nhay()
+
+        def monotonic(self):
+            return self._nhay()
+
+        def perf_counter(self):
+            return self._that()
+
+        def strftime(self, *a, **k):
+            return time.strftime(*a, **k)
+
+    def test_dataset_giay_don_dieu(self, fixture, monkeypatch):
+        tmp_path, _data, _nhan = fixture
+        monkeypatch.setattr(build, "time", self._DongHoNhay())
+        # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6) — không liên quan phép đo này.
+        monkeypatch.setattr(build, "git", lambda *a, **k: "")
+        art = tmp_path / "art.json"
+        monkeypatch.setattr(sys, "argv", ["build_verifier_dataset.py",
+                                          "--out", str(tmp_path / "v"), "--metrics", str(art)])
+        assert build.main() == 0
+        giay = json.loads(art.read_text(encoding="utf-8"))["giay"]
+        assert giay < 60, f"giay={giay} ⇒ `giay` đo bằng đồng hồ KHÔNG đơn điệu (phải `perf_counter`)"
+
+    def test_train_giay_don_dieu(self, monkeypatch):
+        monkeypatch.setattr(train, "time", self._DongHoNhay())
+
+        class A:
+            epochs, batch, lr = 1, 4, 1e-3
+
+        tr = [{"_anh": pathlib.Path("x"), "nhan": 1, "phien": "p"}]
+        kq = train.chay_mot_seed(tr * 4, tr * 2, A, 0)
+        assert kq["giay"] < 60, f"giay={kq['giay']} ⇒ đồng hồ KHÔNG đơn điệu (phải `perf_counter`)"

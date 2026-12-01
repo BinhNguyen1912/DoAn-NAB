@@ -752,9 +752,19 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   test dùng **đồng hồ giả** nhảy 1 h mỗi lần đọc — và `monotonic()` trong đồng hồ giả **cũng phải
   nhảy**, nếu không đột biến `perf_counter → monotonic` SỐNG SÓT (bản đầu đã bị đúng lỗi đó, review
   vòng 6 P3). Còn `time.time()` hợp lệ ở `src/api/adapters/worker_source.py` (timestamp/deadline/so
-  với `st_mtime`), và **nợ đã biết**: `scripts/build_verifier_dataset.py:350` +
-  `scripts/train_verifier.py:241` vẫn ghi `"giay": time.time() - t0` vào `data/verifier_*_metrics.json`
-  ⇒ đừng trích "giây" của các artifact đó như số đo đơn điệu.
+  với `st_mtime`). **Nợ cũ NAY ĐÃ ĐÓNG (03-12):** `scripts/build_verifier_dataset.py` +
+  `scripts/train_verifier.py` từng ghi `"giay": time.time() - t0` vào `data/verifier_*_metrics.json`;
+  nay cả hai dùng `perf_counter()`, khoá bằng
+  `tests/test_verifier_dataset.py::TestGiayDoBangDongHoDonDieu` (2 test **HÀNH VI** với đồng hồ giả
+  nhảy 1 h mỗi lần đọc; 3/3 diễn tập ĐỎ: đổi lại `time.time()` ở từng script ⇒ 1 đỏ, đổi sang
+  `monotonic()` ⇒ 1 đỏ). **Kiểm cả repo cùng ngày:** 46 chỗ gọi `time.time()` trong
+  `src/`+`scripts/`+`tools/` — chỉ **2** là đo thời lượng đi vào artifact (đã sửa); còn lại là
+  timestamp/deadline (`worker_source.py`) hoặc CLI in ra màn hình (`benchmark_sam2_realtime.py`,
+  `probe_cam_fps.py`, `make_pseudo_masks.py`, `sweep_motion_memory.py`, `check_video_source.py`,
+  `demo_tracker_frames.py`, `run_samurai_demo_cpu.py`) ⇒ **không cùng loại nợ**, nhưng đừng trích
+  "số giây" in ra từ các CLI đó như số đo đơn điệu. Sáu artifact `data/verifier_*_metrics.json`
+  (26-11) sinh **trước** bản sửa ⇒ `giay` của chúng là số của đồng hồ KHÔNG đơn điệu, đừng trích
+  như thời lượng chính xác.
   (c) Artifact mới PHẢI có dòng trong `REGISTRY` của `scripts/so_lieu_bao_cao.py`: bảng
   `docs/so-lieu-bao-cao.md` là chỗ duy nhất có cột "CẤM trích thành", thiếu dòng = con số vào báo cáo
   mà không kèm cảnh báo. **Giới hạn phải nói đúng:** `test_doc_da_commit_khop_artifact` chỉ khoá

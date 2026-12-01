@@ -335,7 +335,9 @@ def main() -> int:
     ap.add_argument("--metrics", help="file JSON artifact (mặc định: <out>_metrics.json)")
     args = ap.parse_args()
 
-    t0 = time.time()
+    # `perf_counter` (đơn điệu), KHÔNG `time.time()`: đồng hồ hệ thống nhảy (NTP sync, đổi giờ mùa,
+    # VM suspend) làm một lần chạy 1 phút ra hàng giờ, mà `giay` là số đi vào artifact (AGENTS §6).
+    t0 = time.perf_counter()
     out_dir = (ROOT / args.out) if not pathlib.Path(args.out).is_absolute() else pathlib.Path(args.out)
     kq = dung_dataset(out_dir, args.ti_le_val, args.margin, args.chia_theo)
     payload = {
@@ -347,7 +349,7 @@ def main() -> int:
         # Bẩn chỉ vì `data/` (dataset/artifact sinh ra) thì KHÔNG tính là bẩn mã — đúng quy ước
         # `git_dirty_code` của repo để số đo còn tái lập được.
         "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
-        "giay": round(time.time() - t0, 1),
+        "giay": round(time.perf_counter() - t0, 1),
         "chiet_giai": (
             "pos_sys = ô HỆ vẽ ở bước nhãn 'dung' (nhãn 1); neg_sys = ô HỆ vẽ ở bước nhãn 'sai' "
             "(nhãn 0); pos_gt = ô NGƯỜI vẽ (bbox_dung) ở bất kỳ bước nào có nó (nhãn 1 — chống mẹo "

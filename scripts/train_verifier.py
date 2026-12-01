@@ -206,7 +206,9 @@ def chay_mot_seed(tr: list[dict], va: list[dict], args, seed: int) -> dict:
 
     model = Verifier()
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
-    t0 = time.time()
+    # `perf_counter` (đơn điệu), KHÔNG `time.time()`: xem `scripts/build_verifier_dataset.py`
+    # và AGENTS §6 — `giay` là số đi vào artifact, không được đổi theo đồng hồ hệ thống.
+    t0 = time.perf_counter()
     lich = []
     for ep in range(args.epochs):
         model.train()
@@ -238,7 +240,7 @@ def chay_mot_seed(tr: list[dict], va: list[dict], args, seed: int) -> dict:
     ngong = np.array([dac_trung_ngong(m["_anh"]) for m in va])
     return {
         "seed": seed,
-        "giay": round(time.time() - t0, 1),
+        "giay": round(time.perf_counter() - t0, 1),
         "val": auc_theo_cum(yva.numpy(), p_va, nhom, seed=seed),
         "train_auc": round(float(auc(ytr.numpy(), p_tr)), 4),
         "ngong": auc_theo_cum(yva.numpy(), ngong, nhom, seed=seed),
