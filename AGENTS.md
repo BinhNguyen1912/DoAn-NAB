@@ -785,8 +785,8 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   `docs/so-lieu-bao-cao.md` là chỗ duy nhất có cột "CẤM trích thành", thiếu dòng = con số vào báo cáo
   mà không kèm cảnh báo. **Giới hạn phải nói đúng:** `test_doc_da_commit_khop_artifact` chỉ khoá
   *doc ↔ REGISTRY* (đỏ khi thêm dòng mà không sinh lại doc) — **KHÔNG** có test nào khoá *độ phủ*
-  ("artifact mới phải có dòng"); repo đang có 177 `data/*_metrics.json` mà `REGISTRY` **37** dòng chỉ trỏ
-  **24** artifact khác nhau (độ phủ **13,6 %**) — đừng đọc "37" thành "37 artifact". Tương
+  ("artifact mới phải có dòng"); repo đang có 180 `data/*_metrics.json` mà `REGISTRY` **38** dòng chỉ trỏ
+  **25** artifact khác nhau (độ phủ **13,9 %**) — đừng đọc "37" thành "37 artifact". Tương
   tự, `tests/test_chi_phi_bi_vu.py` nay so **TOÀN BỘ payload** (bản đầu chỉ so `chi_tiet`/`tom_tat`
   ⇒ câu `canh_bao` nói "engine đo bằng `time.time()`" sống sót qua commit đổi sang `perf_counter`
   mà test vẫn xanh — đúng bài học "test khoá hai khoá thì phần còn lại trôi").
@@ -812,6 +812,27 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   ảnh crop, nhãn **1 người**, val cùng ngày với train).
   `so_lan_chay` của `loao_phien` = **30 = 10 nhóm × 3 seed**, **không** phải số phiên (31) — đừng "truy
   nguyên lệch 1": log 26-11 đã ghi đúng "10 phiên, 30 lần chạy".
+  **Tái lập `0,7596` ĐÃ kiểm bằng MÁY (03-12, `git_rev 8ae46da`, `git_dirty_code = false`)** — không suy từ
+  số cũ: `build_verifier_dataset.py --out data/verifier_phien_rebuild --chia-theo phien` (vân tay
+  `6aee56341fea22ea`, 68,5 s) → `train_verifier.py --manifest … --goc …` (135,3 s) ra `val_auc`
+  `[0,789, 0,6987, 0,7912]` **trùng khít** (`data/verifier_{phien,chiaphien}_rebuild_metrics.json`).
+  `data/verifier_ngay_rebuild_metrics.json` chứng minh điều ngược lại bằng số: `theo_split_va_nhan`
+  **thiếu hẳn khoá `val/0`** (val **124 mẫu / 0 âm**) và vân tay `f6a6839a17deb27f` **trùng** `.dau_van_tay`
+  trong `data/verifier/` ⇒ cây ảnh trên đĩa là bản chia-**NGÀY** của lần build 26-11 **18:38 không log** ⇒
+  `lenh` trần của `verifier_baseline` (mặc định trỏ vào đó) **không** tái lập được; muốn tái lập phải dùng
+  đúng hai artifact `*_rebuild`. Từ 03-12 artifact train **tự khai dữ liệu ĐÃ ĐỌC**:
+  `dataset.manifest_sha256` (`9e9f1ee0…`), `so_dong_doc_duoc`, `split_nhom` (tên nhóm từng split ⇒ phân biệt
+  chia-ngày vs chia-phiên **bằng số**) và `tham_so_hieu_luc` (tham số ĐÃ PHÂN GIẢI kể cả mặc định —
+  `lenh = sys.argv` không có nó, đúng gốc của ticket provenance).
+
+- **`git_dirty_code` từ 03-12 theo MỘT định nghĩa: `src/provenance.la_code_ban` (`BO_QUA = data/ + .scratch/`).**
+  Hai script verifier từng tự loại `data/` bằng pathspec `':!data'` nên `.scratch/` bị tính là **code bẩn**:
+  cùng một cây, `measure_watchdog.py` ghi `false` còn `build_verifier_dataset.py`/`train_verifier.py` ghi
+  `true` ⇒ artifact verifier tự làm mờ provenance của chính nó. **Hệ quả khi đọc số CŨ:** artifact sinh
+  trước 03-12 có `git_dirty_code = true` **có thể chỉ vì** `.scratch/` bẩn (ticket, probe script) — đừng
+  kết luận "số không tái lập được" từ cờ đó; kiểm `git_rev` + vân tay/`manifest_sha256` thay vì tin cờ.
+  Kèm: mỗi script nay gọi `git status` **đúng một lần** cho cả cặp (8,7–9,7 s mỗi lần trên `/mnt/d`, và hai
+  lần gọi có thể ra cặp không nhất quán) và payload có `git_dirty_bo_qua` để người đọc biết vùng bỏ qua.
 
 ---
 

@@ -34,16 +34,27 @@ artifact**. Số vẫn dùng được (đó là kết quả của một lần ch
 
 ## Việc phải làm
 
-1. **Sinh artifact cho dataset chia-ngày** (`build_verifier_dataset.py --chia-theo ngay --metrics …`) để con
-   số "124 mẫu / 0 âm" trong 3 dòng `REGISTRY` thành **placeholder** khoá được (`{{so_mau.val_am}}`…) thay vì
-   số gõ tay trong câu cảnh báo. Lưu ý: build này **không** ghi đè `data/verifier` (dùng `--out` riêng) để
-   khỏi làm hỏng thêm provenance.
-2. **Mọi artifact verifier phải tự khai**: `lenh` đầy đủ (`--manifest`, `--goc`, `--chia-theo`), `dau_van_tay`
-   của dataset, và `manifest_sha256`. Hiện `verifier_loao_*` không có `giay`, `verifier_chiaphien` không có
-   `dau_van_tay`.
-3. (Tuỳ) Commit một file nhỏ `data/verifier_manifest.sha256` (chỉ hash, không dữ liệu) để clone sạch kiểm được
-   "manifest đang dùng có đúng bản đã đo".
-4. Chỉ sau (1) mới đổi câu cảnh báo "124 mẫu / 0 âm" trong `scripts/so_lieu_bao_cao.py` thành placeholder.
+1. ✅ **XONG 03-12** — artifact cho dataset chia-ngày: `data/verifier_ngay_rebuild_metrics.json`
+   (`--out data/verifier_ngay_rebuild --chia-theo ngay`, **không** ghi đè `data/verifier`). Số: `train 3106 /
+   val 124`, `theo_split_va_nhan` **thiếu hẳn khoá `val/0`** ⇒ 0 mẫu âm (đúng là số, không phải suy luận).
+   Con số này nay là **placeholder** trong dòng `REGISTRY` mới (`theo_split.val` = {{124}}, vân tay
+   `f6a6839a17deb27f` lấy từ artifact).
+2. ✅ **XONG 03-12** — `train_verifier.py` tự khai `dataset.manifest_sha256` + `so_dong_doc_duoc` +
+   `split_nhom` + `dau_van_tay_tren_dia`, và `tham_so_hieu_luc` (tham số ĐÃ PHÂN GIẢI kể cả mặc định — đúng
+   thứ `lenh` không có). Cả hai script dùng `src/provenance.la_code_ban` cho `git_dirty_code` và gọi
+   `git status` **một lần**. 5/5 diễn tập đột biến ĐỎ.
+3. ⬜ **CÒN** (tuỳ chọn) — commit file sha của manifest để clone sạch tự kiểm. Hiện artifact train đã mang
+   sha nên việc này chỉ còn giá trị "kiểm được mà không cần chạy lại".
+4. ✅ **XONG** — câu cảnh báo đã đổi sang placeholder sau khi (1) có artifact.
+   **Tái lập `0,7596` đã kiểm bằng máy** (`git_rev 8ae46da`, `git_dirty_code=false`): build
+   `--out data/verifier_phien_rebuild --chia-theo phien` → vân tay `6aee56341fea22ea` → train lại ra
+   `val_auc [0,789, 0,6987, 0,7912]` **trùng khít**; artifact mới `data/verifier_chiaphien_rebuild_metrics.json`
+   tự khai `manifest_sha256 = 9e9f1ee0…`.
+
+**Triệu chứng #4 ĐÃ giải thích bằng SỐ:** vân tay của lần build chia-ngày hôm nay (`f6a6839a17deb27f`) trùng
+đúng `.dau_van_tay` trong `data/verifier/` ⇒ cây ảnh trên đĩa chính là bản chia-ngày của lần build 26-11
+18:38 không log. `dau_van_tay(0,15; 0,25; "phien")` = `6aee56341fea22ea` ⇒ hai cách chia phân biệt được
+bằng vân tay.
 
 ## Không được làm
 

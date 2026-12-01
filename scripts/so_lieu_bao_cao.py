@@ -206,10 +206,13 @@ REGISTRY = [
      "⇒ **cận trên**. 3 seed: {{val_auc.0}} · {{val_auc.1}} · {{val_auc.2}} (std {{val_auc_std}}) — "
      "so từng seed là so nhiễu, đừng trích 1 seed. Cách chia theo NGÀY ở `ti_le_val 0,25` (tính lại "
      "bằng `nhom_cua()`/`tach()`: 124 mẫu / **0 âm**) ⇒ AUC **không định nghĩa được**, không phải "
-     "\"chưa đo\". Số cách ly cảnh nằm ở `verifier_loao_ngay`. **Tái lập:** build dataset "
-     "`--chia-theo phien` (vân tay `6aee56341fea22ea`) rồi train — lệnh trần ghi trong `lenh` của "
-     "artifact **không** tái lập được nữa vì `data/verifier/manifest.jsonl` trên đĩa nay là bản chia "
-     "NGÀY (val 124 / 0 âm ⇒ bị `kiem_tra_so` chặn); xem ticket provenance của dataset verifier."),
+     "\"chưa đo\". Số cách ly cảnh nằm ở `verifier_loao_ngay`. **Tái lập ĐÃ kiểm 03-12** "
+     "(`git_rev 8ae46da`, `git_dirty_code=false`): build `--out data/verifier_phien_rebuild "
+     "--chia-theo phien` → vân tay `6aee56341fea22ea` → train lại cho `val_auc` **trùng khít** "
+     "`[0,789, 0,6987, 0,7912]`; artifact `data/verifier_chiaphien_rebuild_metrics.json` tự khai "
+     "`dataset.manifest_sha256` = `9e9f1ee0…` + đúng 6 phiên val. Ngược lại `lenh` **trần** của "
+     "artifact `baseline` KHÔNG tái lập được: `data/verifier/manifest.jsonl` trên đĩa nay là bản chia "
+     "**NGÀY** — chứng minh bằng máy ở dòng `data/verifier_ngay_rebuild_metrics.json` bên dưới."),
     ("Bộ kiểm verifier — AUC leave-one-NGÀY-out (cách ly cảnh)", "data/verifier_loao_ngay_metrics.json",
      "auc_trung_binh", "AUC (0,5 = đoán)",
      "Chỉ **3/9 ngày** chấm được (`nhom_cham_duoc` = 1123/1124/1125); 6 ngày bị BỎ vì **0 mẫu âm** "
@@ -228,6 +231,16 @@ REGISTRY = [
      "ngày `1123` nên không rò cùng ngày) ⇒ lạc quan về cảnh; muốn cách ly cảnh thì dùng "
      "`--nhom-theo ngay`. Là **trung bình CỘNG theo phiên** (`la_trung_binh_cong_theo_ngay`), không "
      "trọng số theo mẫu. Seed lệch {{auc_min}}–{{auc_max}}."),
+    # Dòng này KHÔNG có chất lượng — nó tồn tại để con số "val 0 mẫu âm" (lý do mọi câu "cách ly cảnh"
+    # phải lấy từ `--loao`) là số ĐỌC TỪ artifact thay vì gõ tay trong câu cảnh báo của dòng trên.
+    ("Dataset verifier chia theo NGÀY (KHÔNG chấm được AUC)",
+     "data/verifier_ngay_rebuild_metrics.json",
+     "theo_split.val", "mẫu val",
+     "Đây là **số mẫu**, KHÔNG phải chất lượng. `theo_split_va_nhan` **thiếu hẳn khoá `val/0`** ⇒ val "
+     "**0 mẫu âm** ⇒ AUC **không định nghĩa được** (≠ \"chưa đo\"). Vì thế mọi câu \"cách ly cảnh\" "
+     "phải lấy từ `verifier_loao_ngay`. Vân tay `{{dau_van_tay}}` **trùng** vân tay đang có trong "
+     "`data/verifier/.dau_van_tay` ⇒ cây ảnh `data/verifier` trên đĩa chính là bản chia-NGÀY (lần build "
+     "26-11 18:38 không log) ⇒ `lenh` trần của artifact `baseline` trỏ vào đó nên không tái lập được."),
 ]
 
 HEADER = """# Số liệu dùng cho báo cáo — sinh tự động, đừng sửa tay

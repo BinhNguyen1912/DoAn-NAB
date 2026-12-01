@@ -131,3 +131,51 @@ File thay đổi:
 - `docs/task/26-11-2026-verifier-dataset-va-baseline.md` — log gốc của bộ verifier (bảng 3 tầng số + "3/9
   ngày có âm").
 - `.scratch/verifier/ticket-auc-trung-khit-hai-cach-chia.md` — ticket + mục GIẢI QUYẾT.
+
+---
+
+## ➕ Bổ sung (cùng ngày, sau ticket provenance) — tái lập `0,7596` BẰNG MÁY
+
+**Input:** ticket `.scratch/verifier/ticket-provenance-dataset-verifier.md` — artifact `baseline` có `lenh`
+**trần**, còn `data/verifier/manifest.jsonl` trên đĩa đã bị ghi đè ⇒ "cùng lệnh, khác dữ liệu".
+
+**Xử lý (3 việc):**
+
+1. **Artifact verifier tự khai dữ liệu ĐÃ ĐỌC** (`scripts/train_verifier.py`): `dataset.manifest_sha256`,
+   `dataset.so_dong_doc_duoc`, `dataset.split_nhom` (tên nhóm của từng split), `dataset.dau_van_tay_tren_dia`
+   (chỉ là trạng thái trên đĩa, có thể KHÔNG mô tả manifest đang đọc), và `tham_so_hieu_luc` — tham số ĐÃ
+   PHÂN GIẢI kể cả giá trị mặc định, đúng thứ `lenh` (= `sys.argv`) không có.
+2. **`git_dirty_code` về MỘT định nghĩa** (`src/provenance.la_code_ban`, `BO_QUA = data/ + .scratch/`) ở cả
+   `build_verifier_dataset.py` và `train_verifier.py`; `git status` gọi **đúng một lần** cho cả cặp. Đo
+   trước khi sửa: cùng một cây, `measure_watchdog` ghi `false` còn script verifier ghi `true` (pathspec chỉ
+   loại `data/`).
+3. **Dựng lại hai dataset + train lại trên cây SẠCH** (`git_rev 8ae46da`, `git_dirty_code = false`):
+
+| Việc | Lệnh | Kết quả |
+|---|---|---|
+| dataset chia **phiên** | `build_verifier_dataset.py --out data/verifier_phien_rebuild --chia-theo phien` | 3 230 mẫu · `train 2599 / val 631` (**57 âm**, 574 dương, **6 phiên**) · vân tay `6aee56341fea22ea` · 68,5 s |
+| train lại | `train_verifier.py --manifest data/verifier_phien_rebuild/manifest.jsonl --goc data/verifier_phien_rebuild` | `val_auc [0,789, 0,6987, 0,7912]` → **0,7596 ± 0,0528** = **trùng khít** artifact 26-11 · 135,3 s |
+| dataset chia **ngày** | `build_verifier_dataset.py --out data/verifier_ngay_rebuild --chia-theo ngay` | `train 3106 / val 124` · `theo_split_va_nhan` **thiếu hẳn khoá `val/0`** ⇒ **0 mẫu âm** · vân tay `f6a6839a17deb27f` · 60,4 s |
+
+**Output:**
+
+- 3 artifact mới: `data/verifier_phien_rebuild_metrics.json`, `data/verifier_chiaphien_rebuild_metrics.json`,
+  `data/verifier_ngay_rebuild_metrics.json` (mỗi file tự khai sha + nhóm + tham số hiệu lực).
+- `dataset.manifest_sha256 = 9e9f1ee0…` trong artifact train ⇒ "train trên partition NÀO" kiểm được mà
+  **không cần dataset trên đĩa** (chỉ cần manifest; sha khoá đúng bản).
+- `REGISTRY` thêm dòng *"Dataset verifier chia theo NGÀY (KHÔNG chấm được AUC)"* = **124 mẫu val**, vân tay
+  `f6a6839a17deb27f` lấy bằng placeholder từ artifact ⇒ con số "0 mẫu âm" trong câu CẤM-trích của dòng trên
+  không còn là số gõ tay. `docs/so-lieu-bao-cao.md` nay 38 dòng.
+- 6 test mới (`TestDatasetTuKhai` 4 + `TestDinhNghiaBanMa` 1 + assert trong test e2e), **5/5 diễn tập đột
+  biến ĐỎ** (bỏ block `dataset` · sha hard-code `None` · `split_nhom` đọc `phien` thay `nhom` · bỏ
+  `tham_so_hieu_luc` · `git_dirty_code` bỏ helper).
+
+**Phát hiện mới (khoá triệu chứng #4 của ticket bằng SỐ):** vân tay của lần build chia-ngày **hôm nay**
+(`f6a6839a17deb27f`) trùng đúng `.dau_van_tay` đang có trong `data/verifier/` ⇒ cây ảnh trên đĩa **chính
+là** bản chia-ngày của lần build 26-11 **18:38 không log**. Và `dau_van_tay(0,15; 0,25; "phien")` =
+`6aee56341fea22ea` ⇒ hai cách chia **phân biệt được bằng vân tay**, không phải bằng suy luận.
+
+**Còn nợ:** (a) chưa commit file sha của manifest để clone sạch tự kiểm (mục 3 của ticket, tuỳ chọn);
+(b) "train lại ra đúng số" chỉ khoá được bằng test `slow` (135 s cho 3 seed) — hiện chỉ khoá **hình dạng**
+payload; (c) `data/verifier` trên đĩa vẫn là bản chia-ngày ⇒ **đừng** chạy `train_verifier.py` trần ở đó
+(`kiem_tra_so` chặn — đúng thiết kế).
