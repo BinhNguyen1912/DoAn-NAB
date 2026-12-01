@@ -483,6 +483,37 @@ class TestArtifact:
         assert d["so_mau"] == 6
 
 
+class TestDinhNghiaBanMa:
+    """`git_dirty_code` phải theo `src.provenance.la_code_ban` (`BO_QUA = data/ + .scratch/`).
+
+    Bối cảnh thật (03-12): cùng một cây, `scripts/measure_watchdog.py` ghi `git_dirty_code = false`
+    (dùng helper) còn hai script verifier ghi `true` (tự loại `data/` bằng pathspec, nên `.scratch/`
+    bị tính là code bẩn) — đúng bẫy "provenance tự làm mờ chính nó" ở AGENTS §6. Và mỗi script gọi
+    `git status` HAI lần (8,7–9,7 s mỗi lần trên /mnt/d) cho một cặp giá trị.
+    """
+
+    def test_build_bo_qua_scratch_va_chi_goi_status_mot_lan(self, fixture, tmp_path, monkeypatch):
+        dem = {"status": 0}
+
+        def _git(*a, **k):
+            if a and a[0] == "rev-parse":
+                return "deadbee"
+            dem["status"] += 1
+            return "?? .scratch/probe.py\n?? data/tmp/x.json"
+
+        monkeypatch.setattr(build, "git", _git)
+        art = tmp_path / "m.json"
+        monkeypatch.setattr(sys, "argv", ["build_verifier_dataset.py", "--out",
+                                          str(tmp_path / "out"), "--metrics", str(art)])
+        assert build.main() == 0
+        d = json.loads(art.read_text(encoding="utf-8"))
+        assert dem["status"] == 1, f"`git status` phải gọi ĐÚNG 1 lần (đã gọi {dem['status']})"
+        assert d["git_dirty"] is True
+        assert d["git_dirty_code"] is False, \
+            "`.scratch/` bẩn KHÔNG phải code bẩn (BO_QUA của src.provenance)"
+        assert d["git_dirty_bo_qua"] == ["data", ".scratch"]
+
+
 class TestGiayDoBangDongHoDonDieu:
     """`"giay"` của artifact verifier phải đo bằng `perf_counter()` (đơn điệu), KHÔNG `time.time()`.
 
@@ -670,7 +701,16 @@ class TestDatasetTuKhai:
 
         # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6); bootstrap 1000 lần không liên quan test này;
         # `torch.optim.Adam` kéo lazy import `torch._dynamo` ~10 s ⇒ stub cả ba (như test đồng hồ).
-        monkeypatch.setattr(train, "git", lambda *a, **k: "")
+        # `git status` giả trả DỮ LIỆU bẩn CHỈ ở `.scratch/` + `data/` để kiểm định nghĩa "bẩn mã".
+        dem_status = {"n": 0}
+
+        def _git(*a, **k):
+            if a and a[0] == "rev-parse":
+                return "deadbee"
+            dem_status["n"] += 1
+            return "?? .scratch/probe.py\n?? data/tmp/x.json"
+
+        monkeypatch.setattr(train, "git", _git)
         monkeypatch.setattr(train, "auc_theo_cum",
                             lambda *a, **k: {"auc": 0.5, "n": 2, "so_nhom": 1,
                                              "so_lan_hop_le": 1, "ci95": [0.5, 0.5]})
@@ -704,3 +744,7 @@ class TestDatasetTuKhai:
         assert ts["manifest"] == str(man) and ts["epochs"] == 1 and ts["seeds"] == [0]
         assert ts["metrics"] == str(art)
         assert ts["nhom_theo"] == "ngay", "giá trị MẶC ĐỊNH cũng phải được ghi (lenh trần không có nó)"
+        # Cùng định nghĩa "bẩn mã" với `src.provenance.la_code_ban`, và chỉ MỘT lần gọi `git status`.
+        assert dem_status["n"] == 1, f"`git status` phải gọi ĐÚNG 1 lần (đã gọi {dem_status['n']})"
+        assert d["git_dirty"] is True and d["git_dirty_code"] is False
+        assert d["git_dirty_bo_qua"] == ["data", ".scratch"]

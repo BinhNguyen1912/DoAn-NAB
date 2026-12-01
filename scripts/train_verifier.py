@@ -49,6 +49,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_verifier_dataset import nhom_cua  # noqa: E402  (một định nghĩa duy nhất)
 import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
+from src.provenance import la_code_ban, mo_ta_bo_qua  # noqa: E402  (một định nghĩa "bẩn mã")
 
 
 def git(*args: str) -> str:
@@ -430,6 +431,9 @@ def main() -> int:
                "batch": args.batch, "lr": args.lr, "seeds": seeds,
                "nhom_theo": args.nhom_theo, "min_am_nhom": args.min_am_nhom,
                "metrics": args.metrics}
+    # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6) ⇒ gọi ĐÚNG MỘT lần cho cả `git_dirty` +
+    # `git_dirty_code` (bản trước gọi hai lần ⇒ 2× trần chờ, và hai lần có thể ra cặp KHÔNG NHẤT QUÁN).
+    porcelain = git("status", "--porcelain")
     if args.loao:
         loao = chay_loao(mau, args, seeds)
         payload = {
@@ -437,8 +441,9 @@ def main() -> int:
             "do_luc": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "lenh": " ".join(sys.argv),
             "git_rev": git("rev-parse", "--short", "HEAD"),
-            "git_dirty": bool(git("status", "--porcelain")),
-            "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
+            "git_dirty": bool(porcelain),
+            "git_dirty_code": la_code_ban(porcelain),
+            "git_dirty_bo_qua": mo_ta_bo_qua(),
             "epochs": args.epochs, "batch": args.batch, "lr": args.lr, "seeds": seeds,
             "min_am_nhom": args.min_am_nhom, "nhom_theo": args.nhom_theo,
             "so_mau_tong": len(mau), "so_anh_thieu": mau[0].get("_so_anh_thieu", 0) if mau else 0,
@@ -494,8 +499,9 @@ def main() -> int:
         "do_luc": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "lenh": " ".join(sys.argv),
         "git_rev": git("rev-parse", "--short", "HEAD"),
-        "git_dirty": bool(git("status", "--porcelain")),
-        "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
+        "git_dirty": bool(porcelain),
+        "git_dirty_code": la_code_ban(porcelain),
+        "git_dirty_bo_qua": mo_ta_bo_qua(),
         "epochs": args.epochs, "batch": args.batch, "lr": args.lr, "seeds": seeds,
         "so_anh_thieu": mau[0].get("_so_anh_thieu", 0),
         "tham_so_hieu_luc": tham_so,

@@ -53,6 +53,7 @@ sys.path.insert(0, str(ROOT))
 import cv2  # noqa: E402
 
 from tools import label_ui as L  # noqa: E402  (dùng CHUNG phép ánh xạ bước→frame, không viết lại)
+from src.provenance import la_code_ban, mo_ta_bo_qua  # noqa: E402  (một định nghĩa "bẩn mã")
 
 DATA = ROOT / "data"
 NHAN = DATA / "nhan"
@@ -344,15 +345,19 @@ def main() -> int:
     t0 = time.perf_counter()
     kq = dung_dataset(out_dir, args.ti_le_val, args.margin, args.chia_theo)
     giay = round(time.perf_counter() - t0, 1)
+    # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6) ⇒ gọi ĐÚNG MỘT lần cho cả cặp.
+    porcelain = git("status", "--porcelain")
     payload = {
         "schema": 1,
         "do_luc": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "lenh": " ".join(sys.argv),
         "git_rev": git("rev-parse", "--short", "HEAD"),
-        "git_dirty": bool(git("status", "--porcelain")),
-        # Bẩn chỉ vì `data/` (dataset/artifact sinh ra) thì KHÔNG tính là bẩn mã — đúng quy ước
-        # `git_dirty_code` của repo để số đo còn tái lập được.
-        "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
+        # Ngưỡng "bẩn mã" lấy từ `src.provenance.la_code_ban` (`BO_QUA = data/ + .scratch/`). TRƯỚC
+        # 03-12 script này tự loại `data/` bằng pathspec nên `.scratch/` bị tính là code bẩn ⇒ cùng một
+        # cây, `measure_watchdog` ghi `false` còn script này ghi `true`.
+        "git_dirty": bool(porcelain),
+        "git_dirty_code": la_code_ban(porcelain),
+        "git_dirty_bo_qua": mo_ta_bo_qua(),
         "chiet_giai": (
             "pos_sys = ô HỆ vẽ ở bước nhãn 'dung' (nhãn 1); neg_sys = ô HỆ vẽ ở bước nhãn 'sai' "
             "(nhãn 0); pos_gt = ô NGƯỜI vẽ (bbox_dung) ở bất kỳ bước nào có nó (nhãn 1 — chống mẹo "
