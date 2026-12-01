@@ -12,21 +12,26 @@ và mở toàn khung khi `_lost_age > search_grow_frames` (12). Với ô 100 px 
 
 | | nghỉ 6 bước | không nghỉ |
 |---|---|---|
-| `_lost_age` khi dò lần đầu | **8** | **2** |
-| bán kính lần dò đầu | **250 px (2,5×)** | **100 px (1,0×)** |
-| số lần dò trong dải hẹp (age ≤ 12) | **5** | **11** |
+| lần dò ĐẦU khi arm ở `age 2` (sớm nhất có thể) | age **9** → **275 px** (2,75×) | age **3** → 125 px (1,25×) |
+| số lần dò trong dải hẹp (age ≤ 12) | **4** | **10** |
+| arm ở `age 12` = mốc ĐO ĐƯỢC | lần dò đầu age 19 ⇒ toàn khung | age 13 ⇒ toàn khung |
 
-250 px **đã vượt** cú nhảy 216–295 px mà dải hẹp sinh ra để chặn (đo 29-10, xem docstring
-`_filter_by_radius`) ⇒ đây **không** phải "chỉ đổi chi phí": cổng nghỉ làm yếu đúng lớp bảo vệ chống
-"nhận lại vùng sai ở góc phòng".
+275 px **nuốt trọn** cú nhảy 216 px và **93 %** cú 295 px mà dải hẹp sinh ra để chặn (đo 29-10, xem
+docstring `_filter_by_radius`) ⇒ đây **không** phải "chỉ đổi chi phí": cổng nghỉ làm yếu đúng lớp bảo
+vệ chống "nhận lại vùng sai ở góc phòng". Tiền đề `age 2` là bắt buộc: `reacquire_confirm = 2` nên
+`age 1` không thể arm (xem `test_tien_de_arm_som_nhat_la_age_2`).
 
 ## Vì sao CHƯA sửa (quyết định 03-12)
 
 1. `_lost_age` = "đã mất dấu bao nhiêu **frame**" — đúng tên và đúng docstring hiện hành; bước nghỉ vẫn
    là frame trôi qua, nên cộng vào là nhất quán. Sửa thành "bao nhiêu **lần dò**" là đổi ngữ nghĩa.
-2. Đổi ngữ nghĩa đó **đổi chất lượng bám**, mà repo chưa có ca đo được: mọi clip sẵn có đều mất dấu
-   **DÀI** (`clip_be2` f253→338, `chai_vaolai` bước 115→292) ⇒ lúc cổng nghỉ hoạt động thì `_lost_age`
-   đã > 12, hai cách cho **cùng** kết quả. Đo trên chúng sẽ ra "không đổi gì" một cách vô nghĩa.
+2. Đổi ngữ nghĩa đó **đổi chất lượng bám**, mà repo chưa có ca **phân biệt được**: A/B thật
+   (`nghi_buoc 6` vs `0` trên `clip_be2`, `git_dirty_code = false` (rev trong `_run_info.json`), CSV
+   `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`) cho **mọi lần arm ở age ≥ 13 > 12** ⇒ dải
+   hẹp đã mở toàn khung ở **cả hai** nhánh ⇒ `reacquired` **y nguyên [338, 344]**, `diem_thap 10 = 10`,
+   `nhan 2 = 2`; chỉ `mask_thap`/`cho_xac_nhan` khác (**9/12** vs **36/38**). `clip_be2` **có** 23/24
+   đoạn LOST ≤ 5 frame (24 lần `reacquired` rác reset `_lost_age`), nhưng những lần arm ở đó cũng ≥ 13
+   ⇒ cần ca **mất dấu ngắn MÀ arm bên trong dải hẹp**.
 3. Hành vi hiện tại đã được khoá bằng `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi` ⇒ không ai
    lật được nó một cách vô tình.
 

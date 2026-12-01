@@ -686,22 +686,29 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   đừng bỏ tham số đó khi thêm cue mới. `goi_lai_nghi_buoc = 0` = tái lập hành vi trước 02-12.
   `chai_vaolai` 2 lần: `mask_thap = 0`, `reacquired = [294]`, `tren_chai 206/206`, ô phủ mặt 0/196 ⇒ chỉ
   là kiểm **không hồi quy**.
-- **Cổng nghỉ KHÔNG hoàn toàn "không đổi gì khác" — nó tiêu ngân sách bán kính tìm.** `_lost_age` vẫn
-  `+1` ở mọi bước nghỉ, mà `_filter_by_radius` dùng `_lost_age > search_grow_frames` (12) để mở toàn
-  khung. Trên `clip_be2` việc này **vô hình** (LOST từ f253 ⇒ f265 đã `_lost_age` = 13 > 12, cả hai
-  nhánh đều quét toàn khung), nhưng ca **mất dấu NGẮN + vùng nền giống vật** thì số lần dò còn trong
-  bán kính hẹp giảm ⇒ **đừng nói "chỉ đổi chi phí"**. **ĐÃ CÓ SỐ + QUYẾT ĐỊNH 03-12:** bước nghỉ vẫn
-  `+1` ⇒ lần dò ĐẦU sau 6 bước nghỉ rơi vào `_lost_age` **8** với bán kính **250 px (2,5×)** thay vì
-  **age 2 / 100 px (1,0×)**, và số lần dò còn trong dải hẹp (age ≤ 12) là **5 thay vì 11** ⇒ 250 px ĐÃ
-  vượt cú nhảy 216–295 px mà dải hẹp sinh ra để chặn. **GIỮ nguyên hành vi**: `_lost_age` là "đã mất
-  dấu bao nhiêu FRAME" (đúng tên + docstring `_filter_by_radius`), còn lật sang đếm-SỐ-LẦN-DÒ là đổi
-  chất lượng bám mà repo **chưa có ca đo được** — mọi clip sẵn có đều mất dấu DÀI (`clip_be2` f253→338,
-  `chai_vaolai` 115→292) nên `_lost_age` đã > 12, hai cách cho CÙNG kết quả. Khoá bằng
-  `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi` (3 test; diễn tập ĐỎ: chèn `_lost_age -= 1` vào
-  nhánh nghỉ ⇒ 1 đỏ, `search_grow_step` 0,25→0,5 ⇒ 1 đỏ, `search_grow_frames` 12→10 ⇒ 1 đỏ). Muốn lật
-  quyết định thì phải có clip mất-dấu-NGẮN + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
-  Kèm đính chính: docstring cũ ghi "nở 0,5×/frame" là **SAI** — hằng số là **0,25** (age 12 ⇒ 3,5×, không
-  phải 6,25×); đã sửa cùng commit.
+- **Cổng nghỉ KHÔNG hoàn toàn "không đổi gì khác" — nó tiêu ngân sách bán kính tìm (ĐÃ CÓ SỐ + A/B
+  03-12).** `_lost_age` vẫn `+1` ở mọi bước nghỉ, mà `_filter_by_radius` dùng `_lost_age > search_grow_frames`
+  (12) để mở toàn khung. Số của cơ chế (ô 100 px, `search_grow_step` 0,25):
+  arm ở `age 2` (sớm nhất có thể) ⇒ lần dò ĐẦU ở **age 9 / bán kính 275 px (2,75×)** và chỉ còn **4** lần
+  dò trong dải hẹp, so với **age 3 / 125 px / 10** khi không nghỉ ⇒ 275 px nuốt trọn cú nhảy **216 px** và
+  **93 %** cú **295 px** mà dải hẹp sinh ra để chặn (đo 29-10) ⇒ **đừng nói "chỉ đổi chi phí"**.
+  **Tiền đề phải nêu, không được bỏ:** arm sớm nhất là `age 2`, KHÔNG phải age 1 (`reacquire_confirm = 2`,
+  `test_tien_de_arm_som_nhat_la_age_2`); nếu ai hạ nó xuống 1 thì bảng phải tính lại.
+  **A/B trên `clip_be2` (2 lần, `git_dirty_code=false` — rev ghi trong `_run_info.json` của chính CSV,
+  `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** mọi lần ARM đều ở `age 13, 21, …, 77`
+  (nghỉ 6) và `13, 16, …, 84` (nghỉ 0) — **luôn > 12** ⇒ dải hẹp đã mở toàn khung ở CẢ HAI nhánh, nên
+  `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
+  **9 vs 36** và `cho_xac_nhan` **12 vs 38**. ⇒ Trên clip này câu hỏi ngân sách **không phân biệt được**,
+  và đó là lý do **GIỮ nguyên hành vi** (`_lost_age` đếm theo FRAME, đúng tên + docstring
+  `_filter_by_radius`); lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo chưa có ca phân biệt được
+  (2/125 CSV có `nghi_goi_lai`; `clip_be2` CÓ 23/24 đoạn LOST ≤ 5 frame nhưng các lần arm ở đó cũng ≥ 13).
+  Khoá bằng `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi` (**4 test**; 5 diễn tập ĐỎ: chèn
+  `_lost_age -= 1` vào nhánh nghỉ ⇒ 1, `search_grow_step` 0,25→0,5 ⇒ 1, `search_grow_frames` 12→10 ⇒ 1,
+  bỏ clamp đường chéo ⇒ 1, `DEFAULT_REACQUIRE_CONFIRM` 2→1 ⇒ 1). Muốn lật quyết định thì phải có clip
+  mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
+  Kèm 3 đính chính công thức (đều đã sửa): docstring cũ ghi "nở 0,5×/frame" — hằng số là **0,25** (age 12
+  ⇒ 3,5×, không phải 6,25×); `src/reid.py:76` + `src/config.py:74` thiếu `− 1`; và `0,75 ×` là **bán kính**
+  (hộp tìm rộng gấp đôi), không phải "vùng tìm rộng 0,75×".
 
 - **Diễn tập đột biến: backup PHẢI nằm trong repo, và phải checksum sau khi khôi phục.** `/tmp` của Git
   Bash trên Windows **không** phải `/tmp` của WSL ⇒ `cp /tmp/x.py src/y.py` trong WSL thất bại **âm

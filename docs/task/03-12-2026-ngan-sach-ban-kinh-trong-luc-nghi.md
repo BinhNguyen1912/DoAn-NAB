@@ -19,46 +19,77 @@ khi đọc code: hai comment trong `src/reid.py` đang nói **sai công thức**
 1. **Đọc đường đi thật của bước nghỉ** (`_xu_ly_buoc`): `self._lost_age += 1` nằm **trước** cổng nghỉ ⇒
    bước nghỉ **vẫn** cộng `_lost_age`, mà `_filter_by_radius` dùng chính nó để nở bán kính (và mở toàn
    khung khi `> 12`). Xác nhận bằng đọc code, không suy diễn.
-2. **Tính bảng số của cơ chế** (ô 100 px, `step 0,25`): bước nghỉ ăn 6 frame ⇒ lần dò ĐẦU sau nghỉ rơi
-   vào `_lost_age = 8`, bán kính **250 px (2,5×)**; nếu không nghỉ thì lần dò đầu ở `age 2`, bán kính
-   **100 px (1,0×)**. Số lần dò còn trong dải hẹp (`age ≤ 12`): **5** thay vì **11**.
-3. **Viết 3 test khoá cơ chế** — `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi`:
+2. **Tính bảng số của cơ chế** (ô 100 px, `step 0,25`), với tiền đề arm sớm nhất `age 2`: bước nghỉ ăn
+   6 frame ⇒ lần dò ĐẦU rơi vào `_lost_age = 9`, bán kính **275 px (2,75×)**; nếu không nghỉ thì lần dò
+   đầu ở `age 3`, bán kính **125 px (1,25×)**. Số lần dò còn trong dải hẹp (`age ≤ 12`): **4** thay vì
+   **10**. (Bản đầu tôi lấy mốc `age 1` ⇒ ra 250 px / 5-vs-11: **sai tiền đề**, review vòng 7 bắt.)
+3. **Viết 4 test khoá cơ chế** — `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi`:
    - `test_ban_kinh_theo_lost_age`: khoá công thức `base × (0,75 + 0,25 × (age − 1))` ở 9 mốc
-     (age 1/2/7/12/13, mỗi mốc 1 ca trong + 1 ca ngoài).
+     (age 1/2/7/12/13, mỗi mốc 1 ca trong + 1 ca ngoài) **+ ca clamp đường chéo** (bỏ clamp ⇒ đỏ).
+   - `test_tien_de_arm_som_nhat_la_age_2`: `reacquire_confirm = 2` ⇒ `_confirm` sai ở lần 1, đúng ở
+     lần 2 ⇒ arm sớm nhất là age 2 (hạ hằng số xuống 1 ⇒ đỏ).
    - `test_nghi_6_buoc_thi_van_tieu_ngan_sach`: 6 bước nghỉ ⇒ `ly_do = nghi_goi_lai` × 6, **0 lần dò**,
      `_lost_age = 7`; bước thứ 7 dò ở `age 8`.
    - `test_doi_chung_khong_nghi_thi_do_tu_age_2`: `goi_lai_nghi_buoc = 0` ⇒ 6 bước đó dò thật ở
      `age 2,3,4,5,6,7`.
 4. **Quyết định: GIỮ hành vi** (đếm theo FRAME). Lý do + điều kiện lật lại: ticket
    `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`.
-5. **Sửa hai comment sai**: docstring `_filter_by_radius` ghi *"nở 0,5×/frame"* ⇒ thực tế hằng số là
-   **0,25** (age 12 ⇒ 3,5×, không phải 6,25×); comment *"12 frame đầu bán kính chỉ ~0,75–1,75 lần"* ⇒
-   đúng cho **age 1–5**, không phải 12.
+5. **Sửa ba comment sai**: (a) docstring `_filter_by_radius` ghi *"nở 0,5×/frame"* ⇒ hằng số là
+   **0,25** (age 12 ⇒ 3,5×, không phải 6,25×); (b) comment *"12 frame đầu bán kính chỉ ~0,75–1,75 lần"*
+   ⇒ đúng cho **age 1–5**, không phải 12; (c) `src/reid.py:76` + `src/config.py:74` (bản xuất ra
+   `configs/`) ghi công thức **thiếu `− 1`** ⇒ theo comment age 12 là 3,75×, thực tế 3,5×. Kèm:
+   `0,75 ×` là **BÁN KÍNH**, hộp tìm rộng gấp đôi — gọi nó là "vùng tìm rộng 0,75×" là sai 2 lần.
 6. **Cập nhật `AGENTS.md` §6**: thay "chưa chọn vì chưa có số" bằng số + quyết định + đường dẫn test và
    ticket.
 
 ## 📤 Output / Kết quả
 
+Số của **cơ chế** (ô 100 px, `search_grow_step` 0,25). Tiền đề bắt buộc phải nêu: **arm sớm nhất là
+`age 2`**, không phải age 1 — `reacquire_confirm = 2` nên bước đầu chỉ là `cho_xac_nhan` (review vòng 7
+bắt đúng; đã có test khoá).
+
 | | nghỉ 6 bước | không nghỉ |
 |---|---|---|
-| `_lost_age` khi dò lần đầu | **8** | **2** |
-| bán kính lần dò đầu (ô 100 px) | **250 px (2,5×)** | **100 px (1,0×)** |
-| số lần dò trong dải hẹp (`age ≤ 12`) | **5** | **11** |
+| lần dò ĐẦU khi arm ở `age 2` | age **9** → **275 px** (2,75×) | age **3** → 125 px (1,25×) |
+| số lần dò trong dải hẹp (`age ≤ 12`) | **4** | **10** |
+| arm ở `age 12` (**mốc ĐO ĐƯỢC** trên CSV) | lần dò đầu age 19 ⇒ toàn khung | age 13 ⇒ toàn khung |
 
-⇒ 250 px **đã vượt** cú nhảy 216–295 px mà dải hẹp sinh ra để chặn ⇒ khẳng định cũ *"đừng nói chỉ đổi
-chi phí"* là **đúng**, và nay có số.
+⇒ 275 px nuốt trọn cú nhảy **216 px** và **93 %** cú **295 px** mà dải hẹp sinh ra để chặn ⇒ khẳng định
+cũ *"đừng nói chỉ đổi chi phí"* là **đúng**, và nay có số.
+
+### A/B thật trên `clip_be2` (2 lần, `git_dirty_code=false` (rev trong `_run_info.json`))
+
+`tools/run_live.py --source data/clip_be2.mp4 --bbox 197,136,134,254 --max-frames 441 --image-size 192
+--mask-threshold -1.0 --reid --reid-cue object --reid-obj-ncc-min 0.40 --reid-obj-threshold 0.75
+--reid-goi-lai-nghi-buoc {6,0}` ⇒ `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`.
+
+| | nghỉ 6 | nghỉ 0 |
+|---|---|---|
+| tuổi `_lost_age` tại mỗi lần ARM | 13, 21, 29, …, 77 | 13, 16, 18, …, 84 |
+| `reacquired` | **[338, 344]** | **[338, 344]** |
+| `mask_thap` / `cho_xac_nhan` | **9 / 12** | **36 / 38** |
+| `diem_thap` / `nhan` | 10 / 2 | 10 / 2 |
+
+⇒ Mọi lần arm đều ở `age ≥ 13 > 12` ⇒ dải hẹp **đã mở toàn khung ở cả hai nhánh**, nên chất lượng
+(`reacquired`, `diem_thap`, `nhan`) **y nguyên**, chỉ chi phí khác 4×. Đây là lý do trung thực để
+**giữ nguyên**: trên dữ liệu hiện có câu hỏi ngân sách **không phân biệt được**, chứ không phải "đã đo
+và thấy không sao".
 
 **Quyết định (03-12): giữ nguyên.** `_lost_age` = "đã mất dấu bao nhiêu **frame**" (đúng tên + đúng
-docstring); lật sang đếm **số lần dò** là đổi chất lượng bám mà repo **chưa có ca đo được** — mọi clip
-sẵn có đều mất dấu **DÀI** (`clip_be2` f253→338, `chai_vaolai` bước 115→292), lúc đó `_lost_age` đã
-> 12 nên hai cách cho **cùng** kết quả, đo sẽ ra "không đổi gì" một cách vô nghĩa.
+docstring); lật sang đếm **số lần dò** là đổi chất lượng bám mà repo **chưa có ca phân biệt được**:
+`grep -l nghi_goi_lai data/*_metrics.csv` = **2/125 file**, arm ở age 13…84. (`clip_be2` **có** 23/24
+đoạn LOST ≤ 5 frame nhờ 24 lần `reacquired` rác reset `_lost_age` — nhưng các lần arm ở đó cũng ≥ 13,
+nên "mọi clip đều mất dấu dài" là câu SAI và đã bị review vòng 7 bác.)
 
 File thay đổi:
 
-- `src/reid.py` — 2 comment (docstring `_filter_by_radius` + comment về tốc độ nở), không đổi hành vi
-- `tests/test_reid.py` — class `TestNganSachBanKinhTrongLucNghi` (3 test)
-- `AGENTS.md` — §6 bullet: số + quyết định + đường dẫn test/ticket
+- `src/reid.py` — 3 comment (docstring `_filter_by_radius`, comment tốc độ nở, comment hằng số `:76`),
+  không đổi hành vi
+- `src/config.py` — cùng comment off-by-one ở bản xuất ra `configs/`
+- `tests/test_reid.py` — class `TestNganSachBanKinhTrongLucNghi` (**4 test**)
+- `AGENTS.md` — §6 bullet: bảng số + A/B + quyết định + đường dẫn test/ticket
 - `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md` — ticket (cần clip mới + cách chấm)
+- `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv` + `_run_info.json` — bằng chứng A/B
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
