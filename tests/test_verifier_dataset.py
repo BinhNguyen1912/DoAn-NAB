@@ -481,21 +481,35 @@ class TestGiayDoBangDongHoDonDieu:
     """
 
     class _DongHoNhay:
+        """Đồng hồ giả + ĐẾM lời gọi.
+
+        Đếm là bắt buộc (review vòng 10, P1): assert một chiều `giay < 60` chỉ bắt ca "đồng hồ nhảy
+        LÊN". Đột biến NỬA VỜI — chỉ đổi `t0 = time.time()` mà giữ `giay = perf_counter() - t0` — cho
+        `giay` **ÂM** (vì hai đồng hồ khác gốc) nên vẫn `< 60` và test **XANH**. Vì thế phải kiểm cả
+        hai đầu (`0 <= giay`) và kiểm phép đo có đi qua `perf_counter` thật hay không.
+        """
+
         def __init__(self):
             self._gia = 1_000_000.0
             self._that = time.perf_counter
+            self.so_lan_perf = 0
+            self.so_lan_time = 0
+            self.so_lan_monotonic = 0
 
         def _nhay(self):
             self._gia += 3600.0
             return self._gia
 
         def time(self):
+            self.so_lan_time += 1
             return self._nhay()
 
         def monotonic(self):
+            self.so_lan_monotonic += 1
             return self._nhay()
 
         def perf_counter(self):
+            self.so_lan_perf += 1
             return self._that()
 
         def strftime(self, *a, **k):
@@ -503,7 +517,8 @@ class TestGiayDoBangDongHoDonDieu:
 
     def test_dataset_giay_don_dieu(self, fixture, monkeypatch):
         tmp_path, _data, _nhan = fixture
-        monkeypatch.setattr(build, "time", self._DongHoNhay())
+        dh = self._DongHoNhay()
+        monkeypatch.setattr(build, "time", dh)
         # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6) — không liên quan phép đo này.
         monkeypatch.setattr(build, "git", lambda *a, **k: "")
         art = tmp_path / "art.json"
@@ -511,14 +526,43 @@ class TestGiayDoBangDongHoDonDieu:
                                           "--out", str(tmp_path / "v"), "--metrics", str(art)])
         assert build.main() == 0
         giay = json.loads(art.read_text(encoding="utf-8"))["giay"]
-        assert giay < 60, f"giay={giay} ⇒ `giay` đo bằng đồng hồ KHÔNG đơn điệu (phải `perf_counter`)"
+        assert 0 <= giay < 60, \
+            f"giay={giay} ⇒ `giay` phải đo bằng `perf_counter` (ÂM = trộn hai đồng hồ khác gốc)"
+        assert dh.so_lan_perf >= 2, "phép đo phải đi qua `perf_counter` (>=2 lần: mốc đầu + mốc cuối)"
+        assert dh.so_lan_time == 0, "`main()` không được đọc `time.time()` cho thời lượng"
+        assert dh.so_lan_monotonic == 0, "repo chốt `perf_counter`, không `monotonic`"
 
     def test_train_giay_don_dieu(self, monkeypatch):
-        monkeypatch.setattr(train, "time", self._DongHoNhay())
+        dh = self._DongHoNhay()
+        monkeypatch.setattr(train, "time", dh)
+        # Bootstrap AUC (1000 lần × từng nhóm) tốn ~20 s mà KHÔNG liên quan phép đo thời lượng này;
+        # stub để test còn chạy nổi trong làn nhanh (review vòng 10, P3: nó từng là test chậm nhất).
+        monkeypatch.setattr(train, "auc_theo_cum",
+                            lambda *a, **k: {"auc": 0.5, "n": 1, "so_nhom": 1,
+                                             "so_lan_hop_le": 1, "ci95": [0.5, 0.5]})
+        monkeypatch.setattr(train, "auc_tung_phien", lambda *a, **k: {})
+        # `torch.optim.Adam.__init__` kéo theo lazy import `torch._dynamo` = **10 s** đo trên máy này
+        # (cProfile 03-12), và không test nào khác trong repo trả chi phí đó. Thay optimizer bằng stub:
+        # đường huấn luyện vẫn chạy đủ, chỉ bỏ phần import — test này khoá ĐỒNG HỒ, không khoá optimizer.
+        class _OptGia:
+            def __init__(self, *a, **k):
+                pass
+
+            def zero_grad(self, *a, **k):
+                pass
+
+            def step(self, *a, **k):
+                pass
+
+        monkeypatch.setattr(train.torch.optim, "Adam", _OptGia)
 
         class A:
             epochs, batch, lr = 1, 4, 1e-3
 
         tr = [{"_anh": pathlib.Path("x"), "nhan": 1, "phien": "p"}]
         kq = train.chay_mot_seed(tr * 4, tr * 2, A, 0)
-        assert kq["giay"] < 60, f"giay={kq['giay']} ⇒ đồng hồ KHÔNG đơn điệu (phải `perf_counter`)"
+        assert 0 <= kq["giay"] < 60, \
+            f"giay={kq['giay']} ⇒ phải đo bằng `perf_counter` (ÂM = trộn hai đồng hồ khác gốc)"
+        assert dh.so_lan_perf >= 2, "phép đo phải đi qua `perf_counter` (>=2 lần: mốc đầu + mốc cuối)"
+        assert dh.so_lan_time == 0, "`chay_mot_seed` không được đọc `time.time()` cho thời lượng"
+        assert dh.so_lan_monotonic == 0, "repo chốt `perf_counter`, không `monotonic`"

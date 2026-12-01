@@ -16,36 +16,54 @@
 - `scripts/bang_cau_hinh.py:61` — mẫu đã đúng: `began = time.perf_counter()` rồi `elapsed = ... - began`.
 
 ## 🔨 Công việc đã thực hiện
-1. **Kiểm cả repo** (`grep -rn "time\.time()" --include=*.py src/ scripts/ tools/`): **46** chỗ gọi. Phân loại:
-   - **timestamp / deadline / so với `st_mtime`** (`src/api/adapters/worker_source.py:338,361,362,395,396,406`)
-     — `time.time()` ở đây là ĐÚNG (cần đồng hồ wall-clock), giữ nguyên.
-   - **đo thời lượng ghi vào ARTIFACT**: chỉ **2** — `scripts/build_verifier_dataset.py:338+350`,
-     `scripts/train_verifier.py:209+241` (`"giay"`). Đây là nợ thật ⇒ sửa.
-   - **đo thời lượng nhưng chỉ `print` ra màn hình** (7 file CLI: `benchmark_sam2_realtime.py`,
-     `probe_cam_fps.py`, `make_pseudo_masks.py`, `sweep_motion_memory.py`, `check_video_source.py`,
-     `demo_tracker_frames.py`, `run_samurai_demo_cpu.py`) — không ghi artifact ⇒ **không sửa** (ngoài
-     phạm vi, và đổi 14 chỗ không chạy được trong phiên này thì không kiểm chứng được), nhưng ghi vào
-     AGENTS là "đừng trích số giây của các CLI đó như số đo đơn điệu".
-2. **Sửa 2 script**: `t0 = time.perf_counter()` và `"giay": round(time.perf_counter() - t0, 1)`, kèm
-   comment nêu lý do (đồng hồ nhảy ⇒ số vào artifact sai).
+1. **Kiểm cả repo** (`git grep -n "time\.time()" 43e0e4b -- src scripts tools`): **46 dòng**, nhưng chỉ
+   **44 lời gọi** — 1 dòng là comment (`src/tracker_engine.py:349`), 1 dòng là chuỗi cảnh báo
+   (`scripts/gop_chi_phi_bi_vu.py:162`). Phân loại:
+   - **timestamp / deadline / so với `st_mtime`** — **6** ở `src/api/adapters/worker_source.py`
+     (`:335` ts của `confirm.json`, `:361-362` + `:395-396` hai vòng deadline, `:406`
+     `time.time() - st_mtime` **phải** wall-clock) **+ 11** deadline loop của script đo
+     (`measure_live_relay.py` 6, `measure_watchdog.py` 4, `run_live.py:83` `updated_at`) — ĐÚNG, giữ.
+   - **đo thời lượng ghi vào ARTIFACT**: chỉ **4 lời gọi / 2 file** —
+     `scripts/build_verifier_dataset.py` (`t0` + `giay`), `scripts/train_verifier.py` (`t0` + `giay`).
+     Đây là nợ thật ⇒ sửa.
+   - **đo thời lượng nhưng chỉ `print` ra màn hình**: **23** lời gọi trong 7 file CLI
+     (`benchmark_sam2_realtime.py` 9 — file **chưa track**, nên `git grep` theo rev không thấy;
+     `probe_cam_fps.py` 3, `run_samurai_demo_cpu.py` 3, `make_pseudo_masks.py` 2, `sweep_motion_memory.py` 2,
+     `check_video_source.py` 2, `demo_tracker_frames.py` 2) — không ghi artifact ⇒ **không sửa** (đổi 23
+     chỗ mà không chạy kiểm chứng được trong phiên này là sửa mù), nhưng ghi vào AGENTS là "đừng trích số
+     giây của các CLI đó như số đo đơn điệu". Phép cộng: **4 + 6 + 11 + 23 = 44**.
+2. **Sửa 2 script**: `t0 = time.perf_counter()` và `giay = round(time.perf_counter() - t0, 1)` (build) /
+   `"giay": round(time.perf_counter() - t0, 1)` (train), kèm comment nêu lý do (đồng hồ nhảy ⇒ số vào
+   artifact sai). Hai chỉnh thêm từ review vòng 10: (a) mốc `t0` dời xuống **sát `dung_dataset()`** để
+   `giay` không gồm ~17 s `git status`; (b) khoá `giay` đặt **SAU `**kq`** để nếu `dung_dataset()` sau này
+   trả `giay` thì phép đo ở đây thắng, không bị ghi đè im lặng.
 3. **Khoá bằng test HÀNH VI** (không grep source — bài học 26-11: "test grep chuỗi trong source ⇒ luôn
    xanh"): `tests/test_verifier_dataset.py::TestGiayDoBangDongHoDonDieu`, đồng hồ giả `time()` **và**
-   `monotonic()` cùng nhảy 1 h mỗi lần đọc, chỉ `perf_counter()` là thật:
+   `monotonic()` cùng nhảy 1 h mỗi lần đọc, chỉ `perf_counter()` là thật, **và đếm số lần đọc từng đồng hồ**:
    - `test_dataset_giay_don_dieu`: dựng dataset bằng `fixture` sẵn có (2 phiên/6 mẫu, `build.git` được
      stub để không mất 9 s cho `git status` trên `/mnt/d`) rồi `build.main()` ⇒ đọc `giay` của artifact.
    - `test_train_giay_don_dieu`: `train.chay_mot_seed` với 4+2 mẫu tổng hợp (mẫu `_anh` không tồn tại
      ⇒ `nap_anh` trả ảnh 0, đúng như test sẵn có vẫn làm).
-4. **Diễn tập đột biến** (`.scratch/dien_tap_dong_ho.sh`, backup trong repo `.scratch/bk/`, md5 kiểm lại):
+   - Assert **hai đầu**: `0 <= giay < 60` (một chiều `giay < 60` để lọt đột biến nửa vời — xem mục 🐞),
+     `so_lan_perf >= 2`, `so_lan_time == 0`, `so_lan_monotonic == 0`.
+   - Tốc độ: `test_train_giay_don_dieu` từng tốn **21,7 s** (cProfile: `torch.optim.Adam.__init__` kéo
+     lazy import `torch._dynamo` = **10 s**, cộng bootstrap AUC) ⇒ stub `Adam` + `auc_theo_cum` +
+     `auc_tung_phien`: còn **0,39 s**.
+4. **Diễn tập đột biến** (`.scratch/dien_tap_dong_ho.sh`, backup trong repo `.scratch/bk/`, cuối script
+   `diff -q` với backup):
    - D11 `build` `giay` → `time.time()` ⇒ `test_dataset_giay_don_dieu` **ĐỎ**.
    - D12 `train` `giay` → `time.time()` ⇒ `test_train_giay_don_dieu` **ĐỎ**.
    - D13 `build` `giay` → `monotonic()` ⇒ **ĐỎ** (đột biến mà test-grep không bắt được: `monotonic` cũng
      đơn điệu nhưng repo chốt `perf_counter`).
+   - **D14/D15** (thêm sau review vòng 10, P1): CHỈ đổi `t0 = perf_counter()` → `time.time()`, giữ `giay`
+     bằng `perf_counter` ⇒ **ĐỎ cả hai** (bản cũ **XANH** ở đúng hai ca này vì `giay` ÂM mà assert chỉ
+     kiểm `giay < 60`).
    - Khôi phục xong: md5 **trùng** bản gốc, chạy lại **XANH** (2/2).
 
 ## 📤 Output / Kết quả
 - Hai artifact verifier sinh từ nay đo thời lượng bằng đồng hồ đơn điệu ⇒ `giay` không còn phụ thuộc
   đồng hồ hệ thống.
-- Bảng phân loại 46 chỗ `time.time()` đã vào AGENTS §6 (nợ **đóng**, kèm 6 artifact cũ 26-11 phải
+- Bảng phân loại 44 lời gọi `time.time()` đã vào AGENTS §6 (nợ **đóng**, kèm 6 artifact cũ 26-11 phải
   đọc kèm cảnh báo).
 - Test: 2 test mới xanh; 3/3 diễn tập đột biến ĐỎ; md5 khôi phục khớp.
 
@@ -53,7 +71,8 @@ File thay đổi:
 - `scripts/build_verifier_dataset.py` — `t0`/`giay` dùng `perf_counter()` + comment lý do
 - `scripts/train_verifier.py` — như trên
 - `tests/test_verifier_dataset.py` — lớp `TestGiayDoBangDongHoDonDieu` (2 test hành vi, đồng hồ giả)
-- `AGENTS.md` — §6: bỏ clause "nợ đã biết", thay bằng trạng thái đã đóng + bảng phân loại 46 chỗ
+- `AGENTS.md` — §6: bỏ clause "nợ đã biết", thay bằng trạng thái đã đóng + phân loại **44 lời gọi**
+  (phép cộng 4 + 6 + 11 + 23) + cảnh báo 4/6 artifact verifier có `giay` sinh trước bản sửa
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 - **Test đầu tiên tôi viết ĐỎ vì lý do khác** (`assert build.main() == 0` → `1`): `main()` cố ý trả **1**
@@ -62,13 +81,60 @@ File thay đổi:
   **dòng assert nào** đỏ, đừng sửa mù.
 - **`python` trong Git Bash là alias Microsoft Store** ⇒ mọi lệnh đo phải chạy qua
   `wsl -e bash -lc "cd /mnt/d/DOAN-NAB && .venv/bin/python …"`. Ghi ở đây vì đã mất một lượt.
-- **16 s cho `main()` với nhãn rỗng** hoá ra là **3 lần `git status`** trên `/mnt/d` (đúng số đã đo
-  8,7–9,7 s/lần ở §6), không phải việc dựng dataset ⇒ trong test phải stub `build.git`.
+- **`main()` với nhãn rỗng tốn 17,6 s** — con số này là **`giay` do chính artifact ghi**, không phải
+  phép đo của probe (probe `.scratch/probe_build_rong.py` không bấm giờ; nó chỉ in `giay` của artifact).
+  Thủ phạm: **2 lần `git status` + 1 `rev-parse`** trên `/mnt/d` (8,7–9,7 s mỗi lần `git status`, AGENTS §6),
+  và `t0` khi đó nằm **trước** chúng ⇒ `giay` là "dựng dataset + git". Đã sửa: đo `giay` **sát
+  `dung_dataset()`**, nên từ nay `giay` đúng là thời gian dựng dataset.
+- **"46 chỗ gọi" của bản nháp là SAI đơn vị**: đó là số **DÒNG** khớp của `grep`, trong đó 1 dòng là
+  comment và 1 dòng là chuỗi cảnh báo ⇒ thực chất **44 lời gọi** (sau bản sửa còn **40**). Cùng họ với
+  bài học "0/None ≠ đã đo": **đại lượng phải được đếm đúng thứ nó là**. Khi đếm bằng grep, ghi kèm
+  **lệnh + rev** để người sau đếm lại ra cùng số.
+- **Đếm bằng grep còn bỏ sót file CHƯA TRACK**: `tools/benchmark_sam2_realtime.py` có **9** lời gọi nhưng
+  `git grep <rev>` không thấy vì file untracked ⇒ bảng phân loại đầu tiên của tôi thiếu hẳn 3 file
+  (`measure_live_relay.py` 6, `measure_watchdog.py` 4, `run_live.py` 1 nữa) = **11/44 (25 %)**. Review
+  vòng 10 bắt. Bài học: `grep` trên **working tree** để đếm, `git grep` chỉ để so **theo rev** — và phải
+  kiểm phép cộng có ra đúng tổng không.
+
+## 🔍 Review độc lập (vòng 10)
+
+Reviewer độc lập (chỉ đọc) tự chạy lại cổng + tự đếm bằng AST. Kết quả: **0 P0**, **2 P1**, **4 P2**,
+**5 P3** — và **P1 đầu tiên là lỗ THẬT của test tôi vừa viết**:
+
+- **P1 — assert MỘT CHIỀU để lọt đột biến nửa vời.** `giay < 60` chỉ bắt "đồng hồ nhảy LÊN". Đột biến chỉ
+  đổi `t0 = time.time()` (giữ `giay` = `perf_counter - t0`) cho `giay` **ÂM** (≈ −988 748) ⇒ vẫn `< 60` ⇒
+  **XANH**. Reviewer tự mô phỏng đúng phép đo để chứng minh, và chỉ ra `.scratch/dien_tap_dong_ho.sh` chỉ
+  `sed` dòng `giay` nên **không lần nào** chạm dòng `t0` ⇒ diễn tập của tôi không phủ ca đó.
+  **Đã sửa:** assert hai đầu (`0 <= giay < 60`) + **đếm lời gọi** trên đồng hồ giả
+  (`so_lan_perf >= 2`, `so_lan_time == 0`, `so_lan_monotonic == 0`) + thêm **D14/D15** (`sed` đúng dòng
+  `t0`) ⇒ cả 5 diễn tập **ĐỎ**, `diff -q` với backup sạch.
+- **P1 — con số trong tài liệu đã commit sai đơn vị** ("46 chỗ gọi" = số DÒNG grep). Sửa thành "46 dòng /
+  44 lời gọi / còn 40" — nhưng bản sửa **chưa commit** ở thời điểm review, nên reviewer nói đúng: tại
+  commit `1fed1b6` câu sai vẫn là bản được ghi. Đã commit kèm đính chính này.
+- **P2/P3 đã sửa:** bảng phân loại thiếu **11/44** lời gọi (`measure_live_relay.py` 6,
+  `measure_watchdog.py` 4, `run_live.py` 1 — reviewer kiểm là deadline/timestamp ĐÚNG); "5 file khớp glob"
+  vs 6 file và **chỉ 4 có `giay`**; "đổi 14 chỗ" → **23**; "17,6 s đo bằng probe" (probe **không** bấm giờ —
+  đó là `giay` của artifact) và "3 lần `git status`" → **2 `git status` + 1 `rev-parse`**; cảnh báo CẤM-TRÍCH
+  nằm ngoài bảng `docs/so-lieu-bao-cao.md` (nay: hạ xuống "số tham khảo" + ticket đăng ký REGISTRY);
+  `giay` gồm cả ~17 s git (đã dời mốc); `giay` đặt trước `**kq` (đã đảo); test chậm nhất làn nhanh 21,7 s
+  (đã còn 0,39 s); script diễn tập kiểm md5 "bằng mắt" (đã `diff -q`).
+- **Phát hiện mới khi kiểm dòng "6 artifact verifier":** `verifier_baseline` (chia theo NGÀY) và
+  `verifier_chiaphien` (chia theo PHIÊN) ra `val_auc` **y hệt** ⇒ ticket, chưa đăng ký số vào báo cáo.
 
 ## 📌 Việc cần làm tiếp (Next steps)
-- [ ] 7 CLI còn đo thời lượng bằng `time.time()` (chỉ `print`) — nếu sau này số của chúng được đưa vào
-      báo cáo thì sửa; hiện đã ghi cảnh báo trong AGENTS §6.
-- [ ] Sáu `data/verifier_*_metrics.json` (26-11) sinh trước bản sửa: muốn trích `giay` thì sinh lại.
+- [ ] 7 CLI còn đo thời lượng bằng `time.time()` (**23** lời gọi, chỉ `print`) — nếu sau này số của chúng
+      được đưa vào báo cáo thì sửa; hiện đã ghi cảnh báo trong AGENTS §6.
+- [ ] Lệch **quy ước** (không phải bug): `src/visualizer.py:590` đo `wall_s` bằng `time.monotonic()`;
+      `monotonic` cũng **đơn điệu** nên không cùng lỗi với `time.time()`, nhưng repo đã chốt
+      `perf_counter` — đồng bộ khi có dịp đụng file đó.
+- [ ] `data/verifier*_metrics.json`: **6** file (26-11) nhưng chỉ **4** có khoá `giay`, và cả 4 sinh trước
+      bản sửa ⇒ muốn trích `giay` thì sinh lại.
+- [ ] **6 artifact verifier chưa có dòng `REGISTRY`** trong `scripts/so_lieu_bao_cao.py` ⇒ số của bộ kiểm
+      chưa được đăng ký vào `docs/so-lieu-bao-cao.md`. Trước khi đăng ký phải xử lý ticket mới:
+      **`verifier: AUC trùng khít giữa 2 cách chia`** — `verifier_baseline` (chia theo NGÀY) và
+      `verifier_chiaphien` (chia theo PHIÊN) ra `val_auc` **y hệt** `[0,789, 0,6987, 0,7912]` và cùng
+      `so_mau {train 2599, val 631}`, dù `lenh` khác manifest ⇒ hoặc hai cách chia cho cùng một partition
+      (đáng ngờ), hoặc một artifact được sinh lại từ dataset cũ. Chưa đăng ký số đáng ngờ.
 - [ ] Nợ còn từ các phiên trước: `visualizer._latencies` không có mốc thời gian; chưa có test khoá
       **độ phủ** REGISTRY của `scripts/so_lieu_bao_cao.py`; nhánh `feat/nghi-tu-ve-do` **chưa push/PR**.
 

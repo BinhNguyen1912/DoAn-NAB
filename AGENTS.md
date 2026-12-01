@@ -757,14 +757,21 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   nay cả hai dùng `perf_counter()`, khoá bằng
   `tests/test_verifier_dataset.py::TestGiayDoBangDongHoDonDieu` (2 test **HÀNH VI** với đồng hồ giả
   nhảy 1 h mỗi lần đọc; 3/3 diễn tập ĐỎ: đổi lại `time.time()` ở từng script ⇒ 1 đỏ, đổi sang
-  `monotonic()` ⇒ 1 đỏ). **Kiểm cả repo cùng ngày:** 46 chỗ gọi `time.time()` trong
-  `src/`+`scripts/`+`tools/` — chỉ **2** là đo thời lượng đi vào artifact (đã sửa); còn lại là
-  timestamp/deadline (`worker_source.py`) hoặc CLI in ra màn hình (`benchmark_sam2_realtime.py`,
-  `probe_cam_fps.py`, `make_pseudo_masks.py`, `sweep_motion_memory.py`, `check_video_source.py`,
-  `demo_tracker_frames.py`, `run_samurai_demo_cpu.py`) ⇒ **không cùng loại nợ**, nhưng đừng trích
-  "số giây" in ra từ các CLI đó như số đo đơn điệu. Sáu artifact `data/verifier_*_metrics.json`
-  (26-11) sinh **trước** bản sửa ⇒ `giay` của chúng là số của đồng hồ KHÔNG đơn điệu, đừng trích
-  như thời lượng chính xác.
+  `monotonic()` ⇒ 1 đỏ). **Kiểm cả repo cùng ngày:** `git grep -n 'time\.time()' 43e0e4b -- src scripts
+  tools` = **46 dòng** nhưng chỉ **44 lời gọi** — 1 dòng là comment (`tracker_engine.py:349`), 1 là chuỗi
+  cảnh báo (`gop_chi_phi_bi_vu.py:162`); bản sửa bỏ **4** lời gọi ⇒ còn **40**. Phép cộng phải khớp:
+  **4** đo thời lượng ĐI VÀO ARTIFACT (2 file verifier — ĐÃ sửa) + **6** timestamp/deadline
+  (`worker_source.py`: ts của `confirm.json`, 2 vòng deadline, `time.time() - st_mtime` — phép này **phải**
+  wall-clock) + **11** deadline loop của script đo (`measure_live_relay.py` 6, `measure_watchdog.py` 4,
+  `run_live.py:83` `updated_at`) + **23** CLI chỉ `print` (`benchmark_sam2_realtime.py` 9,
+  `probe_cam_fps.py` 3, `run_samurai_demo_cpu.py` 3, `make_pseudo_masks.py` 2, `sweep_motion_memory.py` 2,
+  `check_video_source.py` 2, `demo_tracker_frames.py` 2). Ba nhóm sau **đã kiểm là đúng loại** (phần đo
+  thời lượng của 3 script đo đã dùng `perf_counter`; 23 chỗ là `print`) ⇒ **không cùng loại nợ**, nhưng
+  đừng trích "số giây" in ra từ các CLI đó như số đo đơn điệu. **Artifact cũ:**
+  `data/verifier*_metrics.json` = **6** file (26-11) nhưng chỉ **4** có khoá `giay` (`metrics`, `baseline`,
+  `chiaphien`, `phien`; `loao_ngay`/`loao_phien` **không** có) và cả 4 sinh **trước** bản sửa ⇒ `giay` của
+  chúng là số của đồng hồ KHÔNG đơn điệu, chỉ dùng làm số tham khảo. Muốn công bố AUC của bộ kiểm thì phải
+  thêm dòng `REGISTRY` **và** xử lý ticket `verifier: AUC trùng khít giữa 2 cách chia` trước.
   (c) Artifact mới PHẢI có dòng trong `REGISTRY` của `scripts/so_lieu_bao_cao.py`: bảng
   `docs/so-lieu-bao-cao.md` là chỗ duy nhất có cột "CẤM trích thành", thiếu dòng = con số vào báo cáo
   mà không kèm cảnh báo. **Giới hạn phải nói đúng:** `test_doc_da_commit_khop_artifact` chỉ khoá

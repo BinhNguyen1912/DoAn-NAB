@@ -337,9 +337,13 @@ def main() -> int:
 
     # `perf_counter` (đơn điệu), KHÔNG `time.time()`: đồng hồ hệ thống nhảy (NTP sync, đổi giờ mùa,
     # VM suspend) làm một lần chạy 1 phút ra hàng giờ, mà `giay` là số đi vào artifact (AGENTS §6).
-    t0 = time.perf_counter()
+    # Mốc đặt SÁT `dung_dataset()`: 3 lệnh `git` bên dưới tốn 8,7–9,7 s MỖI lần `git status` trên
+    # `/mnt/d` (AGENTS §6), nên nếu để `t0` trước chúng thì `giay` là "dựng dataset + git", không phải
+    # thời gian dựng dataset.
     out_dir = (ROOT / args.out) if not pathlib.Path(args.out).is_absolute() else pathlib.Path(args.out)
+    t0 = time.perf_counter()
     kq = dung_dataset(out_dir, args.ti_le_val, args.margin, args.chia_theo)
+    giay = round(time.perf_counter() - t0, 1)
     payload = {
         "schema": 1,
         "do_luc": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -349,7 +353,6 @@ def main() -> int:
         # Bẩn chỉ vì `data/` (dataset/artifact sinh ra) thì KHÔNG tính là bẩn mã — đúng quy ước
         # `git_dirty_code` của repo để số đo còn tái lập được.
         "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
-        "giay": round(time.perf_counter() - t0, 1),
         "chiet_giai": (
             "pos_sys = ô HỆ vẽ ở bước nhãn 'dung' (nhãn 1); neg_sys = ô HỆ vẽ ở bước nhãn 'sai' "
             "(nhãn 0); pos_gt = ô NGƯỜI vẽ (bbox_dung) ở bất kỳ bước nào có nó (nhãn 1 — chống mẹo "
@@ -357,6 +360,9 @@ def main() -> int:
             "hệt, và cùng một phiên không nằm ở cả hai phía. Nhãn là phán quyết của MỘT người "
             "(`binh`) cho CẢ bước, không phải mask — hạn chế này phải nêu khi trích số."),
         **kq,
+        # Đặt SAU `**kq` (review vòng 10, P3): nếu `dung_dataset()` sau này trả khoá `giay` thì phép đo
+        # ở đây phải THẮNG, không bị ghi đè im lặng.
+        "giay": giay,
     }
     p = pathlib.Path(args.metrics) if args.metrics else out_dir.with_name(out_dir.name + "_metrics.json")
     p.parent.mkdir(parents=True, exist_ok=True)
