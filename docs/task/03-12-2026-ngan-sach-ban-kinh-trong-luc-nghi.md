@@ -51,11 +51,16 @@ bắt đúng; đã có test khoá).
 | | nghỉ 6 bước | không nghỉ |
 |---|---|---|
 | lần dò ĐẦU khi arm ở `age 2` | age **9** → **275 px** (2,75×) | age **3** → 125 px (1,25×) |
-| số lần dò trong dải hẹp (`age ≤ 12`) | **4** | **10** |
-| arm ở `age 12` (**mốc ĐO ĐƯỢC** trên CSV) | lần dò đầu age 19 ⇒ toàn khung | age 13 ⇒ toàn khung |
+| số **lần ARM** còn trong dải hẹp (`age ≤ 12`) | **2** (age 2, 10) | **6** (age 2, 4, …, 12) |
+| arm bị loại ở `age 12` (**mốc ĐO ĐƯỢC** trên CSV) | lần dò kế age 19 ⇒ **bỏ lọc** | age 13 ⇒ **bỏ lọc** |
+
+Đếm **lần ARM** chứ không đếm "số frame chấm ứng viên": cách sau phụ thuộc mốc bắt đầu nên hai cột dễ
+thành hai thước đo (bản trước ghi "4 thay vì 10" — review vòng 8 bắt đúng). Vòng arm cách nhau 8 bước
+(1 `mask_thap` + 6 nghỉ + 1 xác nhận) ⇒ nghỉ 6: arm ở `2, 10, 18, …`; không nghỉ: `2, 4, …, 12`.
 
 ⇒ 275 px nuốt trọn cú nhảy **216 px** và **93 %** cú **295 px** mà dải hẹp sinh ra để chặn ⇒ khẳng định
-cũ *"đừng nói chỉ đổi chi phí"* là **đúng**, và nay có số.
+cũ *"đừng nói chỉ đổi chi phí"* là **đúng**, và nay có số. (Số **216–295 px** là đo 29-10, chỉ nằm trong
+comment/test — **không có artifact trong `data/`**, đừng trích như số tái lập được.)
 
 ### A/B thật trên `clip_be2` (2 lần, `git_rev ed920c7`, `git_dirty_code=false`)
 
@@ -65,16 +70,25 @@ cũ *"đừng nói chỉ đổi chi phí"* là **đúng**, và nay có số.
 
 | | nghỉ 6 | nghỉ 0 |
 |---|---|---|
-| tuổi `_lost_age` tại mỗi lần ARM | 12, 20, 28, …, 76 | 12, 15, 17, …, 83 |
+| tuổi `_lost_age` tại mỗi lần ARM **bị `mask_thap`** | 12, 20, 28, …, 76 | 12, 15, 17, …, 83 |
 | `reacquired` | **[338, 344]** | **[338, 344]** |
 | `mask_thap` / `cho_xac_nhan` | **9 / 12** | **36 / 38** |
 | `diem_thap` / `nhan` | 10 / 2 | 10 / 2 |
 
-⇒ Hệ quả **không phụ thuộc `base`**: arm ở tuổi ≥ 12 ⇒ lần dò kế tiếp ở tuổi **13** (nghỉ 0) hoặc
-**19** (nghỉ 6), cả hai **> `search_grow_frames` (12)** ⇒ `_filter_by_radius` trả nguyên `pairs` ở **cả
-hai nhánh** ⇒ chất lượng (`reacquired`, `diem_thap`, `nhan`) **y nguyên**, chỉ chi phí khác 4×. Đây là
-lý do trung thực để **giữ nguyên**: trên dữ liệu hiện có câu hỏi ngân sách **không phân biệt được**,
-chứ không phải "đã đo và thấy không sao".
+⇒ Với các arm **bị loại** đó (tuổi ≥ 12), lần dò kế tiếp ở tuổi **13** (nghỉ 0) hoặc **19** (nghỉ 6), cả
+hai **> `search_grow_frames` (12)** ⇒ `_filter_by_radius` trả nguyên `pairs` ở **cả hai nhánh** (không phụ
+thuộc `base`) ⇒ chất lượng (`reacquired`, `diem_thap`, `nhan`) **y nguyên**.
+
+**Cái giá thật (không được nói "chỉ 4×"):** số lần arm **9 vs 36 (4×)**, nhưng tổng thời gian clip chỉ
+**39 360 → 47 450 ms (+21 %)**, và riêng cửa sổ LOST 253–344 là **3,2×** (2 820 → 8 911 ms).
+
+**Chỗ KHÔNG được phổ quát hoá (review vòng 8 bắt):** `clip_be2` có **f344 = arm THÀNH CÔNG ở `age 2`**,
+tức nằm trong dải hẹp, mà hai nhánh vẫn trùng nhau — vì arm thành công ở **f338** đã reset
+`_nghi_goi_lai = 0` ⇒ **không bước nghỉ nào bị tiêu**, chứ không phải vì ngân sách bán kính. Đây là ca
+**gần phân biệt** duy nhất trong dữ liệu hiện có.
+
+Đây là lý do trung thực để **giữ nguyên**: trên dữ liệu hiện có câu hỏi ngân sách **không phân biệt
+được**, chứ không phải "đã đo và thấy không sao".
 
 > **Off-by-one đã tự bắt khi kiểm lại:** bản đầu tôi tính tuổi `i − j + 1` (ra 13, 21, …, 77) — SAI,
 > vì dòng `state = lost` ĐẦU TIÊN là bước **TRACKING** vừa phát hiện mất dấu, `_lost_age` chưa tăng ở
@@ -82,9 +96,11 @@ chứ không phải "đã đo và thấy không sao".
 
 **Quyết định (03-12): giữ nguyên.** `_lost_age` = "đã mất dấu bao nhiêu **frame**" (đúng tên + đúng
 docstring); lật sang đếm **số lần dò** là đổi chất lượng bám mà repo **chưa có ca phân biệt được**:
-`grep -l nghi_goi_lai data/*_metrics.csv` = **2/125 file**, arm ở age 13…84. (`clip_be2` **có** 23/24
-đoạn LOST ≤ 5 frame nhờ 24 lần `reacquired` rác reset `_lost_age` — nhưng các lần arm ở đó cũng ≥ 13,
-nên "mọi clip đều mất dấu dài" là câu SAI và đã bị review vòng 7 bác.)
+`grep -l nghi_goi_lai data/*_metrics.csv` = **3/107 file đã track** (2 phiên, 2 rev `ff3657c` + `ed920c7`),
+các lần arm **bị `mask_thap`** ở tuổi 12, 20, …, 76 / 12, 15, …, 83. (`clip_be2` **có** 23/24 đoạn LOST
+≤ 5 frame nhờ 24 lần `reacquired` rác reset `_lost_age` — câu "mọi clip đều mất dấu dài" là SAI, đã bị
+review vòng 7 bác; nhưng những đoạn ngắn đó **arm thành công** ở tuổi 2 với `_nghi_goi_lai = 0`, nên
+cũng không phân biệt được — review vòng 8 bổ sung.)
 
 File thay đổi:
 
@@ -117,9 +133,11 @@ File thay đổi:
 
 ## 📌 Việc cần làm tiếp (Next steps)
 
+- [x] A/B `--reid-goi-lai-nghi-buoc 6` vs `0` trên `clip_be2` (2 lần, cây sạch, CSV đã commit) ⇒ chất
+      lượng **y nguyên**, chi phí +21 %; **không** phân biệt được ngân sách bán kính (lý do trong ticket).
 - [ ] Ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`: quay clip **mất dấu NGẮN (2–5 frame)**
-      + **vật mồi cùng tông cách 200–300 px**, chạy 3 lần/nhánh, chấm `mIoU`/`cham_o_tren_chai` +
-      `reacquired` trước khi quyết định lật.
+      + **vật mồi cùng tông cách 200–300 px**, và **arm bị loại nằm trong dải hẹp** (vật nhỏ ⇒ `base` nhỏ),
+      chạy 3 lần/nhánh, chấm `mIoU`/`cham_o_tren_chai` + `reacquired` trước khi quyết định lật.
 - [ ] Ba nợ P3 đã ghi ở log `02-12-2026-nghi-do-lai-sau-khi-bi-loai.md` (HUD không có mốc thời gian;
       chưa có test độ phủ REGISTRY; `scripts/build_verifier_dataset.py` ghi `"giay"` bằng `time.time()`).
 - [ ] Nhánh `feat/nghi-tu-ve-do` **chưa push, chưa mở PR** — cần người phụ trách quyết.

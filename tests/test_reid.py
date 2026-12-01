@@ -2244,17 +2244,27 @@ class TestNganSachBanKinhTrongLucNghi:
     | | nghỉ 6 bước | không nghỉ |
     |---|---|---|
     | lần dò ĐẦU khi arm SỚM NHẤT có thể (age 2) | age **9** → **275 px** (2,75×) | age **3** → 125 px (1,25×) |
-    | số lần dò trong dải hẹp (`age ≤ 12`) | **4** | **10** |
-    | arm ở age **12** — mốc ĐO ĐƯỢC trên CSV | lần dò đầu age 19 ⇒ **toàn khung** | age 13 ⇒ **toàn khung** |
+    | số lần ARM bị loại nằm trong dải hẹp (`age ≤ 12`) | **2** (age 2, 10) | **6** (age 2, 4, …, 12) |
+    | arm bị loại ở `age 12` — mốc ĐO ĐƯỢC trên CSV | lần dò kế ở age 19 ⇒ `> 12` ⇒ **bỏ lọc** | age 13 ⇒ **bỏ lọc** |
+
+    Dòng thứ hai đếm **lần ARM** (sự kiện rời rạc), không đếm "số frame chấm ứng viên" — cách đếm frame
+    phụ thuộc mốc bắt đầu nên hai cột dễ ra hai thước đo khác nhau (review vòng 8 bắt đúng lỗi đó:
+    bản trước ghi "4 thay vì 10"). Với vòng arm cách nhau 8 bước (1 `mask_thap` + 6 nghỉ + 1 xác nhận)
+    thì arm ở `2, 10, 18, …`; không nghỉ thì `2, 4, 6, …, 12`.
 
     Hai dòng đầu phải nêu **tiền đề age 2**: `reacquire_confirm = 2` nên `_lost_age = 1` KHÔNG THỂ vào
     `_reacquire` (khoá bằng `test_tien_de_arm_som_nhat_la_age_2`). Dòng thứ ba mới là mốc **đo được**:
-    `grep -l nghi_goi_lai data/*_metrics.csv` = **2/125 file** (cùng một phiên), arm ở age 12, 20, …,
-    84 ⇒ trên dữ liệu hiện có **hai cách cho CÙNG kết quả** — đó chính là lý do chưa lật được quyết
-    định bằng số, không phải vì "chưa ai đo".
+    `grep -l nghi_goi_lai data/*_metrics.csv` = **3/107 file đã track** (2 phiên, 2 rev) và các lần arm
+    **bị cổng NHẬN loại** trong cửa sổ 253–337 đều ở tuổi 12, 20, … ⇒ trên dữ liệu hiện có **hai cách
+    cho CÙNG kết quả** ở những lần đó — đó chính là lý do chưa lật được quyết định bằng số.
+
+    **Ca GẦN phân biệt duy nhất trong dữ liệu:** f344 của `clip_be2` là lần arm **THÀNH CÔNG** ở `age 2`
+    (nằm trong dải hẹp) mà hai nhánh vẫn trùng nhau — vì arm thành công ở f338 đã reset
+    `_nghi_goi_lai = 0` ⇒ **không có bước nghỉ nào bị tiêu**, chứ không phải vì ngân sách bán kính.
 
     ⇒ KHÔNG phải "chỉ đổi chi phí": 275 px nuốt trọn cú nhảy **216 px** và **93 %** cú **295 px** mà
-    dải hẹp sinh ra để chặn (đo 29-10, xem docstring `_filter_by_radius`).
+    dải hẹp sinh ra để chặn (đo 29-10, xem docstring `_filter_by_radius` — **số 216–295 px chỉ có trong
+    comment/test, không có artifact trong `data/`**, đừng trích như số đo tái lập được).
 
     **Quyết định 03-12: GIỮ hành vi** (`_lost_age` đếm theo FRAME, đúng tên + docstring của
     `_filter_by_radius`). Lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo **chưa có ca phân biệt
@@ -2338,19 +2348,23 @@ class TestNganSachBanKinhTrongLucNghi:
         assert s._confirm(self._o_cach(10)) is True, "age 2: đủ 2 frame ⇒ mới vào được `_reacquire`"
 
     def test_nghi_6_buoc_thi_van_tieu_ngan_sach(self):
-        """6 bước nghỉ KHÔNG dò lần nào, nhưng `_lost_age` +6 ⇒ lần dò đầu rơi vào age 8."""
+        """Arm ở `age 2` (sớm nhất) rồi nghỉ 6: KHÔNG dò lần nào, `_lost_age` +6 ⇒ dò đầu ở `age 9`."""
         s = self._phien(6)
+        s._lost_age = 2                      # = tuổi ARM sớm nhất (xem test ngay dưới)
         buoc = self._buoc(s, 6)
         assert [b.ly_do for b in buoc] == [LY_DO_NGHI_GOI_LAI] * 6
-        assert s._lost_age == 7, "bước nghỉ vẫn cộng `_lost_age` (đếm theo FRAME, không theo lần dò)"
+        assert s._lost_age == 8, "bước nghỉ vẫn cộng `_lost_age` (đếm theo FRAME, không theo lần dò)"
         assert self.da_do == [], "6 bước nghỉ: KHÔNG lần dò nào chạy"
         self._buoc(s, 1)
-        assert self.da_do == [8], "lần dò ĐẦU sau nghỉ chạy ở age 8 ⇒ bán kính 2,5× (250 px)"
+        assert self.da_do == [9], "lần dò ĐẦU sau nghỉ ở age 9 ⇒ bán kính 2,75× = 275 px (ô 100 px)"
+        assert s._filter_by_radius([(self._o_cach(275), -1.0)], self.SHAPE), "275 = đúng bán kính age 9"
+        assert not s._filter_by_radius([(self._o_cach(276), -1.0)], self.SHAPE), "276 > 275"
 
-    def test_doi_chung_khong_nghi_thi_do_tu_age_2(self):
-        """`goi_lai_nghi_buoc = 0` (hành vi trước 02-12): 6 bước đó ĐỀU dò, bắt đầu ở age 2 (1,0×)."""
+    def test_doi_chung_khong_nghi_thi_do_som_hon(self):
+        """`goi_lai_nghi_buoc = 0` (trước 02-12): cùng mốc arm, 6 bước đó ĐỀU dò, từ `age 3` (1,25×)."""
         s = self._phien(0)
+        s._lost_age = 2
         buoc = self._buoc(s, 6)
         assert LY_DO_NGHI_GOI_LAI not in [b.ly_do for b in buoc]
-        assert self.da_do == [2, 3, 4, 5, 6, 7]
-        assert s._lost_age == 7
+        assert self.da_do == [3, 4, 5, 6, 7, 8]
+        assert s._lost_age == 8

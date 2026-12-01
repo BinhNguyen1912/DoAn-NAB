@@ -694,27 +694,34 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
 - **Cổng nghỉ KHÔNG hoàn toàn "không đổi gì khác" — nó tiêu ngân sách bán kính tìm (ĐÃ CÓ SỐ + A/B
   03-12).** `_lost_age` vẫn `+1` ở mọi bước nghỉ, mà `_filter_by_radius` dùng `_lost_age > search_grow_frames`
   (12) để mở toàn khung. Số của cơ chế (ô 100 px, `search_grow_step` 0,25):
-  arm ở `age 2` (sớm nhất có thể) ⇒ lần dò ĐẦU ở **age 9 / bán kính 275 px (2,75×)** và chỉ còn **4** lần
-  dò trong dải hẹp, so với **age 3 / 125 px / 10** khi không nghỉ ⇒ 275 px nuốt trọn cú nhảy **216 px** và
-  **93 %** cú **295 px** mà dải hẹp sinh ra để chặn (đo 29-10) ⇒ **đừng nói "chỉ đổi chi phí"**.
+  arm ở `age 2` (sớm nhất có thể) ⇒ lần dò ĐẦU ở **age 9 / bán kính 275 px (2,75×)**, và số **lần ARM**
+  còn nằm trong dải hẹp (`age ≤ 12`) là **2** (age 2, 10) thay vì **6** (age 2, 4, …, 12) khi không nghỉ
+  ⇒ 275 px nuốt trọn cú nhảy **216 px** và **93 %** cú **295 px** mà dải hẹp sinh ra để chặn ⇒ **đừng
+  nói "chỉ đổi chi phí"**. (Đếm **lần ARM**, KHÔNG đếm "số frame chấm ứng viên": cách sau phụ thuộc mốc
+  bắt đầu nên hai cột dễ thành hai thước đo — review vòng 8 bắt đúng.)
   **Tiền đề phải nêu, không được bỏ:** arm sớm nhất là `age 2`, KHÔNG phải age 1 (`reacquire_confirm = 2`,
   `test_tien_de_arm_som_nhat_la_age_2`); nếu ai hạ nó xuống 1 thì bảng phải tính lại.
   **A/B trên `clip_be2` (2 lần, `git_rev ed920c7`, `git_dirty_code=false`,
-  `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** tuổi `_lost_age` tại mỗi lần ARM là
-  **12, 20, 28, …, 76** (nghỉ 6) và **12, 15, 17, …, 83** (nghỉ 0). **Cẩn thận off-by-one:** tuổi phải
-  tính `i − j` (dòng `state = lost` ĐẦU TIÊN là bước TRACKING vừa phát hiện mất dấu, KHÔNG phải bước
-  LOST) — bản đầu tôi tính `i − j + 1` và công bố 13/21/… (sai 1, tự bắt khi kiểm lại). Hệ quả **không
-  phụ thuộc `base`**: arm ở tuổi ≥ 12 ⇒ lần dò kế tiếp ở tuổi **13** (nghỉ 0) hoặc **19** (nghỉ 6), cả
-  hai **> `search_grow_frames` (12)** ⇒ `_filter_by_radius` trả nguyên `pairs` ở **CẢ HAI nhánh**, nên
-  `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
-  **9 vs 36** và `cho_xac_nhan` **12 vs 38**. ⇒ Trên clip này câu hỏi ngân sách **không phân biệt được**,
-  và đó là lý do **GIỮ nguyên hành vi** (`_lost_age` đếm theo FRAME, đúng tên + docstring
-  `_filter_by_radius`); lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo chưa có ca phân biệt được
-  (2/125 CSV có `nghi_goi_lai`; `clip_be2` CÓ 23/24 đoạn LOST ≤ 5 frame nhưng các lần arm ở đó cũng ≥ 13).
+  `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** tuổi `_lost_age` tại mỗi lần ARM **bị
+  `mask_thap`** là **12, 20, 28, …, 76** (nghỉ 6) và **12, 15, 17, …, 83** (nghỉ 0). **Cẩn thận
+  off-by-one:** tuổi phải tính `i − j` (dòng `state = lost` ĐẦU TIÊN là bước TRACKING vừa phát hiện mất
+  dấu, KHÔNG phải bước LOST) — bản đầu tôi tính `i − j + 1` và công bố 13/21/… (sai 1, tự bắt khi kiểm
+  lại). Với các arm **bị loại** đó: lần dò kế tiếp ở tuổi **13** (nghỉ 0) hoặc **19** (nghỉ 6), cả hai
+  **> 12** ⇒ `_filter_by_radius` trả nguyên `pairs` ở **CẢ HAI nhánh** (không phụ thuộc `base`).
+  **NHƯNG đừng phổ quát hoá thành "mọi lần arm"** (review vòng 8 bắt): `clip_be2` có **f344 = arm THÀNH
+  CÔNG ở `age 2`**, tức nằm trong dải hẹp, mà hai nhánh vẫn trùng nhau — vì arm thành công ở **f338** đã
+  reset `_nghi_goi_lai = 0` ⇒ **không bước nghỉ nào bị tiêu**, không phải vì ngân sách bán kính. Đó là
+  ca **gần phân biệt** duy nhất trong dữ liệu.
+  Kết quả: `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi số lần
+  arm **9 vs 36 (4×)** và `cho_xac_nhan` **12 vs 38**. Cái giá THẬT (không nói "chỉ 4×"): tổng thời gian
+  clip **39 360 → 47 450 ms (+21 %)**, riêng cửa sổ LOST 253–344 **3,2×**. ⇒ Trên clip này câu hỏi ngân
+  sách **không phân biệt được**, và đó là lý do **GIỮ nguyên hành vi** (`_lost_age` đếm theo FRAME, đúng
+  tên + docstring `_filter_by_radius`); lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo chưa có ca
+  phân biệt được (3/107 CSV đã track có `nghi_goi_lai`, 2 phiên/2 rev).
   Khoá bằng `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi` (**4 test**; 5 diễn tập ĐỎ: chèn
   `_lost_age -= 1` vào nhánh nghỉ ⇒ 1, `search_grow_step` 0,25→0,5 ⇒ 1, `search_grow_frames` 12→10 ⇒ 1,
   bỏ clamp đường chéo ⇒ 1, `DEFAULT_REACQUIRE_CONFIRM` 2→1 ⇒ 1). Muốn lật quyết định thì phải có clip
-  mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
+mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
   Kèm 3 đính chính công thức (đều đã sửa): docstring cũ ghi "nở 0,5×/frame" — hằng số là **0,25** (age 12
   ⇒ 3,5×, không phải 6,25×); `src/reid.py:76` + `src/config.py:74` thiếu `− 1`; và `0,75 ×` là **bán kính**
   (hộp tìm rộng gấp đôi), không phải "vùng tìm rộng 0,75×".

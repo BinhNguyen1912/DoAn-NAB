@@ -13,13 +13,13 @@ và mở toàn khung khi `_lost_age > search_grow_frames` (12). Với ô 100 px 
 | | nghỉ 6 bước | không nghỉ |
 |---|---|---|
 | lần dò ĐẦU khi arm ở `age 2` (sớm nhất có thể) | age **9** → **275 px** (2,75×) | age **3** → 125 px (1,25×) |
-| số lần dò trong dải hẹp (age ≤ 12) | **4** | **10** |
-| arm ở `age 12` = mốc ĐO ĐƯỢC | lần dò đầu age 19 ⇒ toàn khung | age 13 ⇒ toàn khung |
+| số **lần ARM** còn trong dải hẹp (age ≤ 12) | **2** (age 2, 10) | **6** (age 2, 4, …, 12) |
+| arm bị loại ở `age 12` = mốc ĐO ĐƯỢC | lần dò kế age 19 ⇒ bỏ lọc | age 13 ⇒ bỏ lọc |
 
-275 px **nuốt trọn** cú nhảy 216 px và **93 %** cú 295 px mà dải hẹp sinh ra để chặn (đo 29-10, xem
-docstring `_filter_by_radius`) ⇒ đây **không** phải "chỉ đổi chi phí": cổng nghỉ làm yếu đúng lớp bảo
-vệ chống "nhận lại vùng sai ở góc phòng". Tiền đề `age 2` là bắt buộc: `reacquire_confirm = 2` nên
-`age 1` không thể arm (xem `test_tien_de_arm_som_nhat_la_age_2`).
+275 px **nuốt trọn** cú nhảy 216 px và **93 %** cú 295 px mà dải hẹp sinh ra để chặn (đo 29-10 — số này
+chỉ có trong comment/test, **không có artifact trong `data/`**) ⇒ đây **không** phải "chỉ đổi chi phí":
+cổng nghỉ làm yếu đúng lớp bảo vệ chống "nhận lại vùng sai ở góc phòng". Tiền đề `age 2` là bắt buộc:
+`reacquire_confirm = 2` nên `age 1` không thể arm (xem `test_tien_de_arm_som_nhat_la_age_2`).
 
 ## Vì sao CHƯA sửa (quyết định 03-12)
 
@@ -28,12 +28,15 @@ vệ chống "nhận lại vùng sai ở góc phòng". Tiền đề `age 2` là 
 2. Đổi ngữ nghĩa đó **đổi chất lượng bám**, mà repo chưa có ca **phân biệt được**: A/B thật
    (`nghi_buoc 6` vs `0` trên `clip_be2`, `git_rev ed920c7`, `git_dirty_code = false`, CSV
    `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`) cho tuổi ARM **12, 20, …, 76** (nghỉ 6) và
-   **12, 15, …, 83** (nghỉ 0); arm ở tuổi ≥ 12 ⇒ lần dò kế tiếp ở tuổi **13** / **19**, cả hai **> 12**
-   ⇒ `_filter_by_radius` trả nguyên `pairs` ở **cả hai** nhánh (không phụ thuộc `base`) ⇒ `reacquired`
-   **y nguyên [338, 344]**, `diem_thap 10 = 10`, `nhan 2 = 2`; chỉ `mask_thap`/`cho_xac_nhan` khác
-   (**9/12** vs **36/38**). (Tuổi phải tính `i − j`, không phải `i − j + 1` — bản đầu của tôi sai 1.)
-   `clip_be2` **có** 23/24 đoạn LOST ≤ 5 frame (24 lần `reacquired` rác reset `_lost_age`), nhưng những
-   lần arm ở đó vẫn ở tuổi 12 ⇒ cần ca **mất dấu ngắn MÀ arm bên trong dải hẹp** (vật nhỏ, `base` nhỏ).
+   **12, 15, …, 83** (nghỉ 0) — đây là các arm **bị `mask_thap`**; với chúng, lần dò kế tiếp ở tuổi
+   **13** / **19**, cả hai **> 12** ⇒ `_filter_by_radius` trả nguyên `pairs` ở **cả hai** nhánh (không
+   phụ thuộc `base`) ⇒ `reacquired` **y nguyên [338, 344]**, `diem_thap 10 = 10`, `nhan 2 = 2`; số lần arm
+   **9 vs 36** và `cho_xac_nhan` **12 vs 38**; tổng thời gian clip **39,4 → 47,5 s (+21 %)**, cửa sổ LOST
+   253–344 **3,2×**. (Tuổi phải tính `i − j`, không phải `i − j + 1` — bản đầu của tôi sai 1.)
+   **Không được phổ quát hoá:** f344 là arm **THÀNH CÔNG ở tuổi 2** (trong dải hẹp) mà hai nhánh vẫn
+   trùng — vì arm thành công f338 reset `_nghi_goi_lai = 0`, không có bước nghỉ nào bị tiêu. Đó là ca
+   gần-phân-biệt duy nhất; muốn có ca phân biệt thật thì cần **mất dấu ngắn + arm bị loại trong dải hẹp**
+   (vật nhỏ ⇒ `base` nhỏ ⇒ bán kính chưa chạm đường chéo).
 3. Hành vi hiện tại đã được khoá bằng `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi` ⇒ không ai
    lật được nó một cách vô tình.
 
