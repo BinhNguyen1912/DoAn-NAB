@@ -21,17 +21,20 @@ khi đọc code: hai comment trong `src/reid.py` đang nói **sai công thức**
    khung khi `> 12`). Xác nhận bằng đọc code, không suy diễn.
 2. **Tính bảng số của cơ chế** (ô 100 px, `step 0,25`), với tiền đề arm sớm nhất `age 2`: bước nghỉ ăn
    6 frame ⇒ lần dò ĐẦU rơi vào `_lost_age = 9`, bán kính **275 px (2,75×)**; nếu không nghỉ thì lần dò
-   đầu ở `age 3`, bán kính **125 px (1,25×)**. Số lần dò còn trong dải hẹp (`age ≤ 12`): **4** thay vì
-   **10**. (Bản đầu tôi lấy mốc `age 1` ⇒ ra 250 px / 5-vs-11: **sai tiền đề**, review vòng 7 bắt.)
+   đầu ở `age 3`, bán kính **125 px (1,25×)**. Số **lần ARM** còn trong dải hẹp (`age ≤ 12`): **2** thay
+   vì **6**. (Bản đầu tôi lấy mốc `age 1` ⇒ ra 250 px / "5-vs-11": **sai tiền đề**, review vòng 7 bắt;
+   bản hai tôi đếm "số frame chấm ứng viên" ⇒ ra 4-vs-10: **hai thước đo**, review vòng 8 bắt.)
 3. **Viết 4 test khoá cơ chế** — `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi`:
    - `test_ban_kinh_theo_lost_age`: khoá công thức `base × (0,75 + 0,25 × (age − 1))` ở 9 mốc
      (age 1/2/7/12/13, mỗi mốc 1 ca trong + 1 ca ngoài) **+ ca clamp đường chéo** (bỏ clamp ⇒ đỏ).
    - `test_tien_de_arm_som_nhat_la_age_2`: `reacquire_confirm = 2` ⇒ `_confirm` sai ở lần 1, đúng ở
      lần 2 ⇒ arm sớm nhất là age 2 (hạ hằng số xuống 1 ⇒ đỏ).
-   - `test_nghi_6_buoc_thi_van_tieu_ngan_sach`: 6 bước nghỉ ⇒ `ly_do = nghi_goi_lai` × 6, **0 lần dò**,
-     `_lost_age = 7`; bước thứ 7 dò ở `age 8`.
-   - `test_doi_chung_khong_nghi_thi_do_tu_age_2`: `goi_lai_nghi_buoc = 0` ⇒ 6 bước đó dò thật ở
-     `age 2,3,4,5,6,7`.
+   - `test_nghi_6_buoc_thi_van_tieu_ngan_sach`: arm ở `age 2` rồi 6 bước nghỉ ⇒ `ly_do = nghi_goi_lai`
+     × 6, **0 lần dò**, `_lost_age = 8`; bước thứ 7 dò ở `age 9` và **khoá bán kính 275 px** (276 px bị
+     loại) — trước bản sửa, con số 275 px chỉ nằm trong docstring nên đổi hằng số là bảng sai mà test vẫn
+     xanh (review vòng 8 bắt).
+   - `test_doi_chung_khong_nghi_thi_do_som_hon`: cùng mốc arm, `goi_lai_nghi_buoc = 0` ⇒ 6 bước đó dò
+     thật ở `age 3,4,5,6,7,8`.
 4. **Quyết định: GIỮ hành vi** (đếm theo FRAME). Lý do + điều kiện lật lại: ticket
    `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`.
 5. **Sửa ba comment sai**: (a) docstring `_filter_by_radius` ghi *"nở 0,5×/frame"* ⇒ hằng số là
