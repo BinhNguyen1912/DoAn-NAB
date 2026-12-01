@@ -302,11 +302,15 @@ class MetricsLogger:
         # "thêm bước thử ứng viên có làm chậm phiên không" trả lời được bằng artifact.
         #
         # P1 review độc lập 23-11: CHỈ lấy frame có `latency_ms > 0` (tức bước tìm THẬT SỰ chạy).
-        # Frame `lost`/bail-out (`_auto_recover`, `_abandon_reacquire`) trả `LostResult.elapsed_ms =
-        # 0.0` vì KHÔNG gọi model — gộp 0,0 vào đây làm `search_mean_ms` bị PHA LOÃNG: càng thêm cờ
-        # nghi (⇒ càng nhiều frame bail-out) thì "chi phí tìm lại" càng **giảm** — đúng chiều ngược
-        # của sự thật. Số frame đóng băng mà KHÔNG đo được đếm riêng ở `search_khong_do_n` (bẫy
-        # "0/None ≠ đã đo").
+        # Gộp 0,0 vào đây làm `search_mean_ms` bị PHA LOÃNG: càng thêm cờ nghi (⇒ càng nhiều frame
+        # bail-out) thì "chi phí tìm lại" càng **giảm** — đúng chiều ngược của sự thật. Số frame đóng
+        # băng mà KHÔNG đo được đếm riêng ở `search_khong_do_n` (bẫy "0/None ≠ đã đo").
+        #
+        # 02-12: `_abandon_reacquire` NAY mang chi phí thật (`engine.start()` ~260 ms bị vứt, hoặc
+        # `engine.process()` của frame xác minh trượt) ⇒ `latency_ms = 0` chỉ còn nghĩa "KHÔNG gọi
+        # model" cho `_auto_recover` + bước nghỉ `nghi_goi_lai`. Hệ quả khi ĐỌC số: `search_mean_ms`
+        # của phiên `--reid` trước 02-12 **không so được** với sau 02-12 (trước đó nó loại đúng
+        # những frame đắt nhất), và `search_khong_do_n` tụt theo.
         frozen_do = [r for r in frozen if r.latency_ms and r.latency_ms > 0.0]
         search_lat = np.array([r.latency_ms for r in frozen_do], dtype=float)
         if latencies.size == 0:

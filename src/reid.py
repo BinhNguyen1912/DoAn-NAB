@@ -783,7 +783,10 @@ class ReIdSession:
                         self._verify_left -= 1
                         verify_cos = self._last_verify_cos
                     else:
-                        return self._abandon_reacquire()
+                        # Vứt kết quả của `engine.process()` vừa chạy ⇒ chi phí đó phải vào
+                        # `elapsed_ms`, nếu không dòng CSV ghi 0 ms cho một bước đã chạy model.
+                        return self._abandon_reacquire(
+                            elapsed_ms=float(getattr(result, "elapsed_ms", 0.0) or 0.0))
                 if self.enabled and self._verify_left == 0:
                     self._collect_reference(frame, result.bbox, getattr(result, "mask", None))
             track_cos = None
@@ -1114,6 +1117,10 @@ class ReIdSession:
         (đo được trong review 02-12: `cue="both"` ⇒ ứng viên MẶT bị loại ở đây với `mask_thap`).
         """
         pts, lbls = generate_contrast_points(bbox, frame.shape[:2])
+        # Chi phí của lần nhận này: `engine.start()` (~260 ms) + `_mask_cos`. Nếu cổng loại ngay thì
+        # con số này là chi phí THẬT của một bước `mask_thap`, phải đi vào `elapsed_ms` (xem
+        # `_abandon_reacquire`); nhánh nhận thành công thì `elapsed_ms` vẫn là số của engine.
+        _t0 = time.perf_counter()
         try:
             result = self.engine.start(frame, bbox, points=pts, labels=lbls)
         except TypeError:
@@ -1146,7 +1153,9 @@ class ReIdSession:
                 # (đo 02-12: `_match_object` 59 lần → 2 lần / 60 bước) — P1 review vòng 3.
                 if nguon == "object":
                     self._nghi_goi_lai = self.goi_lai_nghi_buoc
-                return self._abandon_reacquire(LY_DO_MASK_THAP, reid_score=score)
+                return self._abandon_reacquire(
+                    LY_DO_MASK_THAP, reid_score=score,
+                    elapsed_ms=(time.perf_counter() - _t0) * 1000.0)
         self._state = STATE_TRACKING
         self._lost_streak = 0
         self._nghi_goi_lai = 0            # nhận được rồi ⇒ hết nghỉ (không rò sang lần mất dấu sau)
@@ -1263,12 +1272,19 @@ class ReIdSession:
         return cos >= self.obj_threshold
 
     def _abandon_reacquire(self, ly_do: str = LY_DO_XAC_MINH_TRUOT,
-                           reid_score: float = -1.0) -> Step:
+                           reid_score: float = -1.0,
+                           elapsed_ms: float = 0.0) -> Step:
         """Bỏ lần nhận lại sai: reset engine + về LOST để tìm tiếp (không kẹt trên vùng nhầm).
 
         `reid_score` = `box_cos` của ứng viên VỪA BỊ BỎ (mặc định -1.0 = không có ứng viên). Phải
         truyền vào cho nhánh loại-ở-frame-`start()`: bản đầu trả cứng -1.0, làm chính luận điểm
         "hai thang" (box_cos 0,78 vs mask-cos 0,66) không đọc lại được từ artifact — review 02-12.
+
+        `elapsed_ms` = chi phí THẬT của công việc vừa bị VỨT (`engine.start()` ~260 ms, hay
+        `engine.process()` của frame xác minh trượt). Bản đầu để mặc định 0.0, mà
+        `metrics_logger.summary` chỉ đưa frame frozen vào `search_mean_ms` khi `latency_ms > 0`
+        ⇒ **đúng những frame đắt nhất bị loại khỏi thống kê chi phí tìm lại**, và comment ở đó
+        ("vì KHÔNG gọi model") thành sai: hai nhánh này CÓ gọi model rồi vứt kết quả.
         """
         try:
             self.engine.reset()
@@ -1283,7 +1299,11 @@ class ReIdSession:
         # không mang cos ⇒ CSV trống đúng ở ca cần soi ("cổng xác minh có chặn được vùng sai không").
         cos = self._last_verify_cos
         self._last_verify_cos = None
-        return Step(result=self._lost_result(), state=self._state, reid_score=reid_score,
+        lost = self._lost_result()
+        # Chi phí của việc vừa bị vứt — vào `latency_ms` của dòng CSV để `search_mean_ms` đếm được
+        # (xem docstring). `LostResult.elapsed_ms` mặc định 0.0 = "không gọi model", KHÔNG đúng ở đây.
+        lost.elapsed_ms = max(0.0, float(elapsed_ms))
+        return Step(result=lost, state=self._state, reid_score=reid_score,
                     verify_cos=cos, ly_do=ly_do)
 
     def _match_object(self, frame):

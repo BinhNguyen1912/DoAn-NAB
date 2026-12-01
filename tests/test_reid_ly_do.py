@@ -361,3 +361,76 @@ class TestDemLyDo:
         assert step.ly_do is None
         assert step.state == "lost"
         assert session.ly_do_dem == {"": 1}
+
+
+class TestChiPhiBiVu:
+    """02-12 (nợ từ review vòng 4): hai nhánh VỨT kết quả của model phải khai chi phí THẬT.
+
+    `_abandon_reacquire` trả `LostResult` với `elapsed_ms = 0.0` ⇒ `metrics_logger.summary` chỉ đưa
+    frame frozen vào `search_mean_ms` khi `latency_ms > 0`, nên **đúng những bước đắt nhất**
+    (`engine.start()` ~260 ms bị vứt vì `mask_thap`, hay `engine.process()` của frame xác minh trượt)
+    bị loại khỏi thống kê chi phí tìm lại — và comment "vì KHÔNG gọi model" ở đó thành sai.
+    """
+
+    def _phien(self, eng=None, **kw):
+        from tests.test_reid import FakeEngineMasks
+
+        session = ReIdSession(engine=eng or FakeEngineMasks([], shape=(96, 96)), embedder=None,
+                              cue="object", lost_after_frames=1, obj_threshold=0.3, **kw)
+        return session
+
+    def test_mask_thap_mang_chi_phi_engine_start(self):
+        """Nhánh `mask_thap`: `elapsed_ms` = thời gian `engine.start()` + chấm mask, KHÔNG phải 0."""
+        import time
+
+        from tests.test_reid import FakeEngineMasks, _obj_frame
+
+        eng = FakeEngineMasks([], shape=(96, 96))
+        goc = eng.start
+
+        def start_cham(frame, bbox, **kw):
+            time.sleep(0.012)                 # đóng vai `engine.start()` thật (~260 ms, rút ngắn)
+            return goc(frame, bbox)
+
+        eng.start = start_cham
+        session = self._phien(eng)
+        session._mask_cos = lambda *a, **k: 0.0      # < obj_threshold ⇒ cổng NHẬN loại
+        step = session._reacquire(_obj_frame(), (20, 20, 60, 60), 0.9)
+        assert step.ly_do == "mask_thap"
+        assert step.result.elapsed_ms >= 8.0, (
+            f"chi phí bị vứt phải vào elapsed_ms, đang là {step.result.elapsed_ms}")
+
+    def test_nhan_lai_thanh_cong_giu_elapsed_cua_engine(self):
+        """Đường THÀNH CÔNG không được ghi đè `elapsed_ms` bằng số đo của `_reacquire`."""
+        from tests.test_reid import FakeEngineMasks, _obj_frame
+
+        session = self._phien(FakeEngineMasks([], shape=(96, 96)), accept_mask_check=False)
+        session._reacquire(_obj_frame(), (20, 20, 60, 60), 0.9)      # học mẫu trước
+        step = session._reacquire(_obj_frame(), (20, 20, 60, 60), 0.9)
+        assert step.reacquired and step.result.elapsed_ms == 1.0, (
+            "elapsed của engine (1.0 ở fake) phải giữ nguyên, không bị thay bằng chi phí tìm lại")
+
+    def test_xac_minh_truot_mang_chi_phi_process(self):
+        """Nhánh xác minh trượt: `elapsed_ms` = chi phí `engine.process()` vừa bị vứt (140 ms)."""
+        from tests.test_reid import FakeEngineMasks, _obj_frame
+
+        eng = FakeEngineMasks([], shape=(96, 96))
+        eng._result = lambda mask, bbox, score=1.0: type(
+            "R", (), {"frame_idx": 0, "mask": mask, "bbox": bbox,
+                      "score": float(score), "elapsed_ms": 140.0})()
+        session = self._phien(eng)
+        session.start(_obj_frame(), (20, 20, 60, 60))
+        session._verify_left = 1
+        session._verify_ok = lambda *a, **k: False
+        step = session.step(_obj_frame())
+        assert step.ly_do == "xac_minh_truot"
+        assert step.result.elapsed_ms == 140.0, (
+            f"phải mang chi phí process() bị vứt, đang là {step.result.elapsed_ms}")
+
+    def test_elapsed_am_khong_duoc_ghi_am(self):
+        """CSV không được có `latency_ms` âm (đồng hồ lệch / giá trị truyền tay)."""
+        from tests.test_reid import FakeEngineMasks
+
+        session = self._phien(FakeEngineMasks([], shape=(96, 96)))
+        step = session._abandon_reacquire(elapsed_ms=-9.0)
+        assert step.result.elapsed_ms == 0.0

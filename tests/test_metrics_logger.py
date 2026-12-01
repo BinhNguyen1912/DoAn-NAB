@@ -497,6 +497,22 @@ class TestChiPhiTimLai:
         assert s["search_mean_ms"] == 400.0, "0,0 không được kéo mean xuống"
         assert s["search_khong_do_n"] == 2, "phải khai riêng số frame đóng băng KHÔNG đo được"
 
+    def test_frame_bi_vu_sau_engine_start_vao_search_mean(self):
+        """02-12: `_abandon_reacquire` NAY mang chi phí thật ⇒ frame `mask_thap` phải vào mẫu.
+
+        Trước đó nhánh này trả `elapsed_ms = 0.0` dù vừa chạy `engine.start()` ~260 ms ⇒ đúng những
+        bước ĐẮT NHẤT bị `latency_ms > 0` loại khỏi `search_mean_ms`, và "cổng nghỉ có làm phiên chậm
+        không" không trả lời được bằng artifact. Test này khoá chiều đó: frozen + 260 ms ⇒ VÀO mẫu.
+        """
+        lg = MetricsLogger()
+        lg.log(self._rec(0, 100.0, "tracking"))
+        lg.log(self._rec(1, 260.0, "lost"))        # `mask_thap`: vừa chạy engine.start() rồi vứt
+        lg.log(self._rec(2, 0.0, "lost"))          # `nghi_goi_lai`: nghỉ, KHÔNG gọi model
+        s = lg.summary()
+        assert s["search_n"] == 1 and s["search_mean_ms"] == 260.0
+        assert s["search_khong_do_n"] == 1, "chỉ frame 0 ms mới là 'không đo được'"
+        assert s["mean_latency_ms"] == 100.0, "frame đóng băng vẫn KHÔNG được vào mean của phiên"
+
 
 class TestCotChanDoanTran:
     """Plan 24-11 việc 4 — `bbox_area_ratio` là cột CUỐI của CSV, TRỐNG = chưa đo.
