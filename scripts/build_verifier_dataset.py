@@ -243,7 +243,7 @@ def dung_dataset(out_dir: pathlib.Path, ti_le_val: float, margin: float,
 
     # Cắt ảnh TẦN TỰ dưới một khoá: OpenCV/FFmpeg không thread-safe cho một VideoCapture
     # (AGENTS §6: prefetch song song từng làm `Assertion fctx->async_lock failed` và abort tiến trình).
-    da_cat, loi_cat = 0, 0
+    da_cat, loi_cat, dung_lai = 0, 0, 0
     for m in mong_doi:
         mo = L._mo_video(m["phien"])
         if not mo:
@@ -256,6 +256,7 @@ def dung_dataset(out_dir: pathlib.Path, ti_le_val: float, margin: float,
         m["anh"] = str(dich.relative_to(out_dir))
         if dich.is_file() and dich.stat().st_size > 0:
             da_cat += 1
+            dung_lai += 1
             continue
         with L._CAP_LOCK:
             if not cap.set(cv2.CAP_PROP_POS_FRAMES, m["frame_idx"]):
@@ -328,9 +329,10 @@ def dung_dataset(out_dir: pathlib.Path, ti_le_val: float, margin: float,
         # nhãn — review độc lập vòng 13, P2).
         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         # Số ảnh cắt ĐƯỢC TÁI DÙNG từ lần chạy trước: `giay` thấp bất thường thường là do số này > 0,
-        # không phải do lần chạy nhanh hơn (review vòng 13, P1: một artifact ghi `giay = 26,8` vì trúng
-        # cache trong khi lần chạy nguội mất 68,5 s — chênh 2,5×).
-        "so_anh_dung_lai": da_cat,
+        # không phải do lần chạy nhanh hơn (review vòng 13, P1: artifact ghi `giay = 26,8` vì trúng cache
+        # trong khi lần chạy nguội mất gấp ~2,5× chừng đó). `so_anh_moi_cat` là phần thật sự đi giải mã.
+        "so_anh_dung_lai": dung_lai,
+        "so_anh_moi_cat": da_cat - dung_lai,
     }
 
 

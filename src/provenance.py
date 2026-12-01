@@ -25,10 +25,19 @@ def cac_duong(dong: str) -> list[str]:
 
     Hai dạng khó đã gặp thật: rename `R  old -> new` (phải xét CẢ HAI path — `data/a -> src/b` lẫn
     `src/b -> data/a` đều là code bẩn) và path có khoảng trắng bị git bọc quote (`?? "data/a b.json"`).
+
+    Dạng thứ BA (đo 03-12): người gọi `.strip()` cả khối `git status --porcelain` — thao tác đó chỉ ăn
+    ký tự ĐẦU của **dòng đầu**, biến `" M data/x"` thành `"M data/x"`; bản cũ cắt cứng `dong[3:]` nên
+    đọc ra `"ata/x"` ⇒ mất tiền tố `data/` ⇒ **báo "code bẩn" OAN** (đã xảy ra thật: hai artifact
+    verifier ghi `git_dirty_code = true` trên một cây chỉ bẩn ở `data/` + `.scratch/`). Vì thế nay đọc
+    theo `XY` (2 ký tự) rồi bỏ ĐÚNG MỘT dấu cách — đúng cho cả dòng còn và mất ký tự đầu.
     """
     if len(dong) < 4:
         return []
-    return [p.strip().strip('"') for p in dong[3:].split(" -> ")]
+    phan = dong[2:]
+    if phan.startswith(" "):
+        phan = phan[1:]
+    return [p.strip().strip('"') for p in phan.split(" -> ")]
 
 
 def la_code_ban(porcelain: str) -> bool:

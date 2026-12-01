@@ -45,6 +45,12 @@ class TestPhanLoai:
         # nhiều dòng: một dòng code là đủ
         ("?? data/a.json\n?? .scratch/b.md\n M run\n", True),
         ("?? data/a.json\n?? .scratch/b.md\n", False),
+        # Người gọi `.strip()` cả khối ⇒ DÒNG ĐẦU mất 1 ký tự. Bản cũ cắt cứng `dong[3:]` nên đọc ra
+        # "ata/..." và báo "code bẩn" OAN (đo 03-12: artifact verifier ghi `git_dirty_code = true`
+        # trên một cây chỉ bẩn ở `data/` + `.scratch/`).
+        ("M data/a.json", False),
+        ("M src/a.py", True),
+        ("?? .scratch/a.md\nM data/a.json", False),
     ])
     def test_phan_loai(self, porcelain, la_code):
         assert la_code_ban(porcelain) is la_code
@@ -53,6 +59,9 @@ class TestPhanLoai:
         assert cac_duong("R  data/a.json -> src/b.py") == ["data/a.json", "src/b.py"]
         assert cac_duong('?? "data/a b.json"') == ["data/a b.json"]
         assert cac_duong("") == []
+        # Dòng đầu bị `.strip()` ăn mất dấu cách: vẫn phải ra ĐÚNG path (không phải "ata/...").
+        assert cac_duong("M data/a.json") == ["data/a.json"]
+        assert cac_duong("R data/a.json -> src/b.py") == ["data/a.json", "src/b.py"]
 
 
 NHAP = "?? .scratch/cham_chai.py\n"
