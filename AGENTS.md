@@ -755,9 +755,10 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   với `st_mtime`). **Nợ cũ NAY ĐÃ ĐÓNG (03-12):** `scripts/build_verifier_dataset.py` +
   `scripts/train_verifier.py` từng ghi `"giay": time.time() - t0` vào `data/verifier_*_metrics.json`;
   nay cả hai dùng `perf_counter()`, khoá bằng
-  `tests/test_verifier_dataset.py::TestGiayDoBangDongHoDonDieu` (2 test **HÀNH VI** với đồng hồ giả
-  nhảy 1 h mỗi lần đọc; 3/3 diễn tập ĐỎ: đổi lại `time.time()` ở từng script ⇒ 1 đỏ, đổi sang
-  `monotonic()` ⇒ 1 đỏ). **Kiểm cả repo cùng ngày:** `git grep -n 'time\.time()' 43e0e4b -- src scripts
+  `tests/test_verifier_dataset.py::TestGiayDoBangDongHoDonDieu` (2 test **HÀNH VI**: đồng hồ giả cho
+  `time()`/`monotonic()` nhảy 1 h mỗi lần đọc, còn `perf_counter` là **sentinel** nhảy 0,25 s mỗi lần
+  đọc ⇒ `giay` phải bằng đúng 0,2 và phải đọc `perf_counter` **đúng 2 lần**; 5 diễn tập ĐỎ D11–D15 gồm
+  ca **nửa vời** "chỉ đổi `t0`" cho `giay` ÂM, cộng ca hard-code `giay = 0.0`). **Kiểm cả repo cùng ngày:** `git grep -n 'time\.time()' 43e0e4b -- src scripts
   tools` = **46 dòng** nhưng chỉ **44 lời gọi** — 1 dòng là comment (`tracker_engine.py:349`), 1 là chuỗi
   cảnh báo (`gop_chi_phi_bi_vu.py:162`); bản sửa bỏ **4** lời gọi ⇒ còn **40**. Phép cộng phải khớp:
   **4** đo thời lượng ĐI VÀO ARTIFACT (2 file verifier — ĐÃ sửa) + **6** timestamp/deadline
@@ -765,9 +766,14 @@ mất-dấu-NGẮN **+ arm bên trong dải hẹp** + vật mồi (ticket `.scra
   wall-clock) + **11** deadline loop của script đo (`measure_live_relay.py` 6, `measure_watchdog.py` 4,
   `run_live.py:83` `updated_at`) + **23** CLI chỉ `print` (`benchmark_sam2_realtime.py` 9,
   `probe_cam_fps.py` 3, `run_samurai_demo_cpu.py` 3, `make_pseudo_masks.py` 2, `sweep_motion_memory.py` 2,
-  `check_video_source.py` 2, `demo_tracker_frames.py` 2). Ba nhóm sau **đã kiểm là đúng loại** (phần đo
-  thời lượng của 3 script đo đã dùng `perf_counter`; 23 chỗ là `print`) ⇒ **không cùng loại nợ**, nhưng
-  đừng trích "số giây" in ra từ các CLI đó như số đo đơn điệu. **Artifact cũ:**
+  `check_video_source.py` 2, `demo_tracker_frames.py` 2). Ba nhóm sau **đã kiểm là đúng loại**: phần đo
+  thời lượng **đi vào artifact** của 3 script đo (`measure_live_relay`, `measure_watchdog`) và của
+  `make_pseudo_masks.py` (`giay_tong`/`ms_moi_mask`) đã dùng `perf_counter`; 23 chỗ còn lại là `print`
+  ra màn hình ⇒ **không cùng loại nợ**, nhưng đừng trích "số giây" in ra từ các CLI đó như số đo đơn
+  điệu. **Đừng nói "repo chốt `perf_counter`" cho MỌI số đo**: `src/` dùng `time.monotonic()` ở ~20 chỗ
+  (`source_probe.py:248`, `smooth_display.py:773`, `api/live.py:361`, `api/adapters/opencv_source.py:153`,
+  `visualizer.py:590`…) — `monotonic` cũng **đơn điệu** nên không cùng lỗi; câu đúng phải là "**hai
+  script verifier** (số đi vào artifact) dùng `perf_counter`". **Artifact cũ:**
   `data/verifier*_metrics.json` = **6** file (26-11) nhưng chỉ **4** có khoá `giay` (`metrics`, `baseline`,
   `chiaphien`, `phien`; `loao_ngay`/`loao_phien` **không** có) và cả 4 sinh **trước** bản sửa ⇒ `giay` của
   chúng là số của đồng hồ KHÔNG đơn điệu, chỉ dùng làm số tham khảo. Muốn công bố AUC của bộ kiểm thì phải

@@ -156,6 +156,20 @@ class TestAuc:
                 return super().forward(x) + goi["n"] * 1e-3
 
         monkeypatch.setattr(train, "Verifier", LuaDao)
+        # Cùng lý do như `TestGiayDoBangDongHoDonDieu`: `torch.optim.Adam.__init__` kéo lazy import
+        # `torch._dynamo` = 10 s, mà test này không kiểm optimizer (review vòng 11, P3: nó là test
+        # chậm nhất cả file — 22,6 s — chỉ vì chi phí import đó).
+        class _OptGia:
+            def __init__(self, *a, **k):
+                pass
+
+            def zero_grad(self, *a, **k):
+                pass
+
+            def step(self, *a, **k):
+                pass
+
+        monkeypatch.setattr(train.torch.optim, "Adam", _OptGia)
 
         class A:
             epochs, batch, lr = 1, 4, 1e-3
@@ -481,24 +495,29 @@ class TestGiayDoBangDongHoDonDieu:
     """
 
     class _DongHoNhay:
-        """Đồng hồ giả + ĐẾM lời gọi.
+        """Đồng hồ giả + ĐẾM lời gọi; `perf_counter` là ĐỒNG HỒ SENTINEL (nhảy 0,25 s mỗi lần đọc).
 
-        Đếm là bắt buộc (review vòng 10, P1): assert một chiều `giay < 60` chỉ bắt ca "đồng hồ nhảy
+        Vì sao phải đếm (review vòng 10, P1): assert một chiều `giay < 60` chỉ bắt ca "đồng hồ nhảy
         LÊN". Đột biến NỬA VỜI — chỉ đổi `t0 = time.time()` mà giữ `giay = perf_counter() - t0` — cho
-        `giay` **ÂM** (vì hai đồng hồ khác gốc) nên vẫn `< 60` và test **XANH**. Vì thế phải kiểm cả
-        hai đầu (`0 <= giay`) và kiểm phép đo có đi qua `perf_counter` thật hay không.
+        `giay` **ÂM** (hai đồng hồ khác gốc) nên vẫn `< 60` và test XANH.
+
+        Vì sao phải là SENTINEL chứ không phải `perf_counter` thật (review vòng 11, P3): ca "2 lời gọi
+        đúng + ghi `giay` từ nguồn khác" (vd hard-code `0.0`) vẫn lọt nếu chỉ kiểm khoảng. Sentinel
+        cho `giay` một giá trị ĐÚNG BẰNG hiệu hai lần đọc (0,25 s ⇒ `0,2` sau `round(..., 1)`) nên
+        kiểm được **nguồn của con số**, không chỉ khoảng.
         """
 
+        BUOC = 0.25
+
         def __init__(self):
-            self._gia = 1_000_000.0
-            self._that = time.perf_counter
+            self._goc = 1_000_000.0
             self.so_lan_perf = 0
             self.so_lan_time = 0
             self.so_lan_monotonic = 0
 
         def _nhay(self):
-            self._gia += 3600.0
-            return self._gia
+            self._goc += 3600.0
+            return self._goc
 
         def time(self):
             self.so_lan_time += 1
@@ -510,7 +529,7 @@ class TestGiayDoBangDongHoDonDieu:
 
         def perf_counter(self):
             self.so_lan_perf += 1
-            return self._that()
+            return 1_000_000.0 + self.BUOC * self.so_lan_perf
 
         def strftime(self, *a, **k):
             return time.strftime(*a, **k)
@@ -526,11 +545,13 @@ class TestGiayDoBangDongHoDonDieu:
                                           "--out", str(tmp_path / "v"), "--metrics", str(art)])
         assert build.main() == 0
         giay = json.loads(art.read_text(encoding="utf-8"))["giay"]
-        assert 0 <= giay < 60, \
-            f"giay={giay} ⇒ `giay` phải đo bằng `perf_counter` (ÂM = trộn hai đồng hồ khác gốc)"
-        assert dh.so_lan_perf >= 2, "phép đo phải đi qua `perf_counter` (>=2 lần: mốc đầu + mốc cuối)"
-        assert dh.so_lan_time == 0, "`main()` không được đọc `time.time()` cho thời lượng"
-        assert dh.so_lan_monotonic == 0, "repo chốt `perf_counter`, không `monotonic`"
+        # Sentinel: hiệu hai lần đọc = 0,25 s ⇒ `giay` PHẢI là 0,2 (sau `round(..., 1)`). Kiểm ĐÚNG
+        # NGUỒN của con số, không chỉ khoảng: hard-code `"giay": 0.0` cũng bị bắt.
+        assert giay == pytest.approx(0.2, abs=0.05), \
+            f"giay={giay} ⇒ `giay` phải là HIỆU hai lần đọc `perf_counter` (ÂM = trộn hai đồng hồ khác gốc)"
+        assert dh.so_lan_perf == 2, f"phải đúng 2 lần đọc `perf_counter` (được {dh.so_lan_perf})"
+        assert dh.so_lan_time == 0, "`main()` không được đọc `time.time()`"
+        assert dh.so_lan_monotonic == 0, "`main()` không được đọc `monotonic()`"
 
     def test_train_giay_don_dieu(self, monkeypatch):
         dh = self._DongHoNhay()
@@ -561,8 +582,8 @@ class TestGiayDoBangDongHoDonDieu:
 
         tr = [{"_anh": pathlib.Path("x"), "nhan": 1, "phien": "p"}]
         kq = train.chay_mot_seed(tr * 4, tr * 2, A, 0)
-        assert 0 <= kq["giay"] < 60, \
-            f"giay={kq['giay']} ⇒ phải đo bằng `perf_counter` (ÂM = trộn hai đồng hồ khác gốc)"
-        assert dh.so_lan_perf >= 2, "phép đo phải đi qua `perf_counter` (>=2 lần: mốc đầu + mốc cuối)"
-        assert dh.so_lan_time == 0, "`chay_mot_seed` không được đọc `time.time()` cho thời lượng"
-        assert dh.so_lan_monotonic == 0, "repo chốt `perf_counter`, không `monotonic`"
+        assert kq["giay"] == pytest.approx(0.2, abs=0.05), \
+            f"giay={kq['giay']} ⇒ phải là HIỆU hai lần đọc `perf_counter` (ÂM = trộn hai đồng hồ khác gốc)"
+        assert dh.so_lan_perf == 2, f"phải đúng 2 lần đọc `perf_counter` (được {dh.so_lan_perf})"
+        assert dh.so_lan_time == 0, "`chay_mot_seed` không được đọc `time.time()`"
+        assert dh.so_lan_monotonic == 0, "`chay_mot_seed` không được đọc `monotonic()`"

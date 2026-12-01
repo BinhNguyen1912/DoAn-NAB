@@ -20,14 +20,15 @@
    **44 lời gọi** — 1 dòng là comment (`src/tracker_engine.py:349`), 1 dòng là chuỗi cảnh báo
    (`scripts/gop_chi_phi_bi_vu.py:162`). Phân loại:
    - **timestamp / deadline / so với `st_mtime`** — **6** ở `src/api/adapters/worker_source.py`
-     (`:335` ts của `confirm.json`, `:361-362` + `:395-396` hai vòng deadline, `:406`
+     (`:338` ts của `confirm.json`, `:361-362` + `:395-396` hai vòng deadline, `:406`
      `time.time() - st_mtime` **phải** wall-clock) **+ 11** deadline loop của script đo
      (`measure_live_relay.py` 6, `measure_watchdog.py` 4, `run_live.py:83` `updated_at`) — ĐÚNG, giữ.
    - **đo thời lượng ghi vào ARTIFACT**: chỉ **4 lời gọi / 2 file** —
      `scripts/build_verifier_dataset.py` (`t0` + `giay`), `scripts/train_verifier.py` (`t0` + `giay`).
      Đây là nợ thật ⇒ sửa.
    - **đo thời lượng nhưng chỉ `print` ra màn hình**: **23** lời gọi trong 7 file CLI
-     (`benchmark_sam2_realtime.py` 9 — file **chưa track**, nên `git grep` theo rev không thấy;
+     (`benchmark_sam2_realtime.py` 9 — **có** track, `git grep -c 43e0e4b -- …` ra đúng `9`; lần đầu tôi
+     bỏ sót vì **đọc danh sách grep bằng mắt mà không kiểm phép cộng**, xem mục 🐞;
      `probe_cam_fps.py` 3, `run_samurai_demo_cpu.py` 3, `make_pseudo_masks.py` 2, `sweep_motion_memory.py` 2,
      `check_video_source.py` 2, `demo_tracker_frames.py` 2) — không ghi artifact ⇒ **không sửa** (đổi 23
      chỗ mà không chạy kiểm chứng được trong phiên này là sửa mù), nhưng ghi vào AGENTS là "đừng trích số
@@ -58,14 +59,18 @@
    - **D14/D15** (thêm sau review vòng 10, P1): CHỈ đổi `t0 = perf_counter()` → `time.time()`, giữ `giay`
      bằng `perf_counter` ⇒ **ĐỎ cả hai** (bản cũ **XANH** ở đúng hai ca này vì `giay` ÂM mà assert chỉ
      kiểm `giay < 60`).
-   - Khôi phục xong: md5 **trùng** bản gốc, chạy lại **XANH** (2/2).
+   - Khôi phục xong: `diff -q` với bản backup **khớp**, chạy lại **XANH**.
 
 ## 📤 Output / Kết quả
 - Hai artifact verifier sinh từ nay đo thời lượng bằng đồng hồ đơn điệu ⇒ `giay` không còn phụ thuộc
   đồng hồ hệ thống.
 - Bảng phân loại 44 lời gọi `time.time()` đã vào AGENTS §6 (nợ **đóng**, kèm 6 artifact cũ 26-11 phải
   đọc kèm cảnh báo).
-- Test: 2 test mới xanh; 3/3 diễn tập đột biến ĐỎ; md5 khôi phục khớp.
+- Test: 2 test mới xanh; **5/5** diễn tập đột biến ĐỎ (D11–D15, gồm 2 ca "chỉ đổi `t0`" ⇒ `giay` ÂM) +
+  ca hard-code `giay = 0.0` cũng ĐỎ; khôi phục `diff -q` khớp.
+- **Cổng (03-12, WSL `.venv`)**: `ruff check .` = `All checks passed!`;
+  `pytest tests/test_verifier_dataset.py` = **35 passed**, test chậm nhất cả file **2,16 s**
+  (`TestArtifact`), riêng test mới **0,13–0,39 s**; làn nhanh **4/4 lô RC=0** trên `bdea915`.
 
 File thay đổi:
 - `scripts/build_verifier_dataset.py` — `t0`/`giay` dùng `perf_counter()` + comment lý do
@@ -81,20 +86,22 @@ File thay đổi:
   **dòng assert nào** đỏ, đừng sửa mù.
 - **`python` trong Git Bash là alias Microsoft Store** ⇒ mọi lệnh đo phải chạy qua
   `wsl -e bash -lc "cd /mnt/d/DOAN-NAB && .venv/bin/python …"`. Ghi ở đây vì đã mất một lượt.
-- **`main()` với nhãn rỗng tốn 17,6 s** — con số này là **`giay` do chính artifact ghi**, không phải
-  phép đo của probe (probe `.scratch/probe_build_rong.py` không bấm giờ; nó chỉ in `giay` của artifact).
-  Thủ phạm: **2 lần `git status` + 1 `rev-parse`** trên `/mnt/d` (8,7–9,7 s mỗi lần `git status`, AGENTS §6),
-  và `t0` khi đó nằm **trước** chúng ⇒ `giay` là "dựng dataset + git". Đã sửa: đo `giay` **sát
-  `dung_dataset()`**, nên từ nay `giay` đúng là thời gian dựng dataset.
+- **`giay` của `build_verifier_dataset` từng GỒM cả 3 lệnh `git`** (2 `status` + 1 `rev-parse`): `t0` nằm
+  trước chúng, mà mỗi `git status` trên `/mnt/d` đo được **8,7–9,7 s** (AGENTS §6) hôm đó — nên `giay`
+  là "dựng dataset + git", không phải thời gian dựng dataset. Một lần chạy nhãn rỗng để lại `giay`
+  trong artifact; **con số đó không tái lập được hôm nay** (đo lại cuối 03-12: `git status` **1,50 +
+  1,54 s**, `rev-parse` 0,07 s ⇒ `giay` nhãn rỗng **1,7 s**), nên đừng trích nó như số đo cố định — chỉ
+  nêu **cơ chế**. Đã sửa: `t0` dời xuống **sát `dung_dataset()`** ⇒ `giay` đúng là thời gian dựng
+  dataset (đo lại: **0,0 s** với nhãn rỗng).
 - **"46 chỗ gọi" của bản nháp là SAI đơn vị**: đó là số **DÒNG** khớp của `grep`, trong đó 1 dòng là
   comment và 1 dòng là chuỗi cảnh báo ⇒ thực chất **44 lời gọi** (sau bản sửa còn **40**). Cùng họ với
   bài học "0/None ≠ đã đo": **đại lượng phải được đếm đúng thứ nó là**. Khi đếm bằng grep, ghi kèm
   **lệnh + rev** để người sau đếm lại ra cùng số.
-- **Đếm bằng grep còn bỏ sót file CHƯA TRACK**: `tools/benchmark_sam2_realtime.py` có **9** lời gọi nhưng
-  `git grep <rev>` không thấy vì file untracked ⇒ bảng phân loại đầu tiên của tôi thiếu hẳn 3 file
-  (`measure_live_relay.py` 6, `measure_watchdog.py` 4, `run_live.py` 1 nữa) = **11/44 (25 %)**. Review
-  vòng 10 bắt. Bài học: `grep` trên **working tree** để đếm, `git grep` chỉ để so **theo rev** — và phải
-  kiểm phép cộng có ra đúng tổng không.
+- **Bảng phân loại đầu tiên thiếu 11/44 lời gọi (25 %) — vì đọc danh sách grep BẰNG MẮT, không kiểm phép
+  cộng.** Review vòng 10 kiểm bằng AST và bắt đúng: `measure_live_relay.py` 6, `measure_watchdog.py` 4,
+  `run_live.py` 1 hoàn toàn không có trong bảng, dù cả 3 file **đều tracked** (bản nháp của tôi viết sai
+  lý do "file chưa track" — review vòng 11 bắt tiếp). Bài học: đếm bằng script rồi **cộng lại cho bằng
+  tổng** (`4 + 6 + 11 + 23 = 44`), đừng tin mắt.
 
 ## 🔍 Review độc lập (vòng 10)
 
@@ -120,6 +127,27 @@ Reviewer độc lập (chỉ đọc) tự chạy lại cổng + tự đếm bằ
   (đã còn 0,39 s); script diễn tập kiểm md5 "bằng mắt" (đã `diff -q`).
 - **Phát hiện mới khi kiểm dòng "6 artifact verifier":** `verifier_baseline` (chia theo NGÀY) và
   `verifier_chiaphien` (chia theo PHIÊN) ra `val_auc` **y hệt** ⇒ ticket, chưa đăng ký số vào báo cáo.
+
+## 🔍 Review độc lập (vòng 11 — kiểm bản sửa)
+
+Reviewer thứ hai (chỉ đọc) kiểm chính bản sửa của vòng 10, tự chạy lại cổng + **tự đếm bằng AST** (không
+tin `grep`) + tự thêm 2 đột biến ngoài script. Kết luận: **vòng 10 đã đóng** — **0 P0, 0 P1**; P1 vòng 10
+(lỗ assert một chiều) đóng thật, 7/7 đột biến ĐỎ; mọi con số (`46/44/40`, `4+6+11+23`, 6 file/4 có
+`giay`, 2 `status` + 1 `rev-parse`) **đếm lại ra đúng**. Còn **2 P2 tài liệu + 8 P3**, đã sửa hết:
+
+- **P2 (sai sự thật)**: tôi viết "`benchmark_sam2_realtime.py` **chưa track** nên `git grep <rev>` không
+  thấy". Reviewer đo: file **có** track (`git ls-files --error-unmatch` rc=0) và `git grep -c 43e0e4b` ra
+  đúng `9`. Lý do thật là **đọc danh sách bằng mắt, không kiểm phép cộng** ⇒ đã sửa cả 2 chỗ.
+- **P2 (số không tái lập)**: "`main()` nhãn rỗng tốn 17,6 s" — đo lại cuối 03-12 ra **1,7 s** (`git status`
+  1,50 + 1,54 s, `rev-parse` 0,07 s) ⇒ đã **bỏ con số**, chỉ giữ cơ chế + môi trường đo.
+- **P3 đã sửa:** "3/3 diễn tập + md5" còn sót 3 chỗ (nay **5/5** + `diff -q`); `worker_source.py:335` →
+  **`:338`**; câu "không test nào khác trả chi phí 10 s" **sai** — `test_chay_mot_seed_raise_khi_khong_tat_dinh`
+  vẫn **22,6 s** vì cùng lazy import ⇒ đã stub `Adam` cho nó (**0,15 s**, cả file còn **2,16 s** max);
+  câu "repo chốt `perf_counter`" quá rộng (`src/` dùng `monotonic` ở ~20 chỗ, **không** cùng lỗi) ⇒ đã
+  thu hẹp; `make_pseudo_masks.py` **có** ghi `giay_tong` vào artifact (đã dùng `perf_counter`) ⇒ ghi rõ
+  thay vì gộp vào "CLI chỉ print"; và **khe còn lại của P1**: ca "2 lời gọi đúng + `giay` lấy từ nguồn
+  khác" vẫn xanh ⇒ đổi đồng hồ giả sang **sentinel** (0,25 s/lần đọc) và assert `giay == 0,2` +
+  `so_lan_perf == 2`; diễn tập M1 (`giay = 0.0`) giờ **ĐỎ**.
 
 ## 📌 Việc cần làm tiếp (Next steps)
 - [ ] 7 CLI còn đo thời lượng bằng `time.time()` (**23** lời gọi, chỉ `print`) — nếu sau này số của chúng
