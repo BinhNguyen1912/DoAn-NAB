@@ -59,7 +59,9 @@ không cần giải mã video):
 | `nhom_cua(p, "ngay")` + `tach()` (cách chia cách ly cảnh) | val = 2 ngày ⇒ **124 mẫu / 0 âm** ⇒ **AUC không định nghĩa được** (không phải "chưa đo") |
 
 Vì sao `lenh` khác nhau mà partition giống nhau: `verifier_baseline` chạy **14:03 ở `fe68b0a`** khi mặc định
-vẫn chia **theo PHIÊN**; `--chia-theo` (mặc định `ngay`) chỉ được thêm ở **`1301a29`** (18:49) ⇒
+vẫn chia **theo PHIÊN**; `--chia-theo` (mặc định `ngay`) chỉ được thêm ở **`eae5def`** (26-11 **15:44**,
+`git log -S"chia-theo" -- scripts/build_verifier_dataset.py`; **không** phải `1301a29` = 18:34, commit đó chỉ
+sửa `train_verifier.py` — bản đầu của mục này ghi sai và review vòng 12 bắt) ⇒
 `verifier_chiaphien` (18:52) truyền cờ tường minh cho **đúng cái mặc định cũ**. Hai lần chạy cách 5 h nhưng
 cùng dữ liệu ⇒ cùng partition ⇒ cùng `val_auc` tới 4 chữ số.
 
@@ -71,3 +73,18 @@ Hệ quả đã xử lý:
 - Đóng mục **"Chặn"** (đăng ký số) của ticket: số đã đăng ký, kèm cảnh báo đúng.
 - Kết luận cho báo cáo: `0,7596` **không** phải "hai giao thức cho cùng kết quả", và **không** phải
   "hệ bám đúng 76 %" (bộ phân loại trên ảnh crop, nhãn **1 người**, val cùng ngày với train).
+
+### Bước 2 của ticket: BỎ (có lý do, không phải bỏ qua)
+
+Ticket yêu cầu "chạy lại `train_verifier.py` trên **cả hai** dataset". Không cần nữa:
+
+- Dataset `data/verifier_phien` **đã bị xoá**, nhưng **tái lập được đúng**: `dau_van_tay(0.15, 0.25, "phien")`
+  tính hôm nay = `6aee56341fea22ea` = đúng giá trị ghi trong `data/verifier_phien_metrics.json` ⇒ rebuild
+  `--chia-theo phien` cho lại y hệt (chỉ cần video + CSV, không cần commit).
+- Phần **không** tái lập được là `baseline` (lệnh trần, đọc `data/verifier/manifest.jsonl` — trên đĩa nay là
+  bản chia NGÀY) ⇒ đã tách thành ticket riêng
+  `.scratch/verifier/ticket-provenance-dataset-verifier.md`.
+- Hệ quả đối với "số đang đáng ngờ" (mục *Không được làm* bên trên): số **không** đáng ngờ về mặt *tính toán*
+  — hai artifact là hai lần chạy thật, diff khác nhau **27 khoá metadata** (`lenh`, `do_luc`, `git_rev`,
+  `giay`) nhưng toàn bộ AUC/`so_mau`/`lich_epoch_seed_dau` giống hệt ⇒ đăng ký REGISTRY là hợp lệ, kèm cảnh
+  báo về cách chia.
