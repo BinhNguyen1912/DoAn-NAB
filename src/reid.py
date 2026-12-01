@@ -716,9 +716,13 @@ class ReIdSession:
 
         Bọc mỏng quanh `_xu_ly_buoc` chỉ để đếm: có `reid_ly_do_dem` thì phiên tự khai được chi phí
         tìm lại (`mask_thap`/`nghi_goi_lai`/…), không phải đọc CSV mới biết (P2 review 02-12).
-        Đếm Ở ĐÂY chứ không ở vòng hiển thị: một lượt `step()` = một dòng CSV nên hai số bám nhau;
-        đếm ở vòng vẽ thì số phụ thuộc nhịp vẽ (bài học `cong_mat_cham_n`, 30-11). Số này vẫn có thể
-        **LỚN HƠN** `processed` khi vòng vẽ bỏ một lần publish ⇒ đừng lấy nó làm mẫu số recall.
+        Đếm Ở ĐÂY chứ không ở vòng hiển thị: mỗi lượt `step()` ứng với một dòng CSV nên hai số bám
+        nhau; đếm ở vòng vẽ thì số phụ thuộc nhịp vẽ (bài học `cong_mat_cham_n`, 30-11).
+        **Hai chỗ lệch đã đo (02-12, `clip_be2`, khoá `""`):** (a) `-1` so với CSV vì frame CHỌN Ô
+        (`engine.start()`) được ghi một dòng mà **không** đi qua `step()`; (b) `+N` nếu vòng vẽ bỏ
+        publish (vẽ chậm hơn suy luận — cùng cảnh báo `cong_mat_cham_n`). ⇒ CSV mới là nguồn sự thật
+        cho lý do TỪNG frame; bộ đếm này để `run_info` khỏi phải đọc CSV, và **không** được làm mẫu số
+        recall.
         """
         step = self._xu_ly_buoc(frame)
         khoa = step.ly_do if step.ly_do is not None else ""

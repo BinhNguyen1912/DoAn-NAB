@@ -123,10 +123,56 @@
   - **Còn nợ**: đo chi phí `engine.start()` bằng **ms** (frame `mask_thap` đang ghi `latency_ms = 0`);
     cờ CLI `--reid-goi-lai-nghi-buoc`; `mask_thap_n`/`nghi_goi_lai_n` vào `run_info`.
 
+## 🔁 Bổ sung cùng ngày — cờ CLI + `run_info` tự khai (đơn vị 3)
+
+**Input** (nợ từ review vòng 3): cổng nghỉ chạy được nhưng (a) **không có cờ** để tái lập số TRƯỚC 02-12
+(phải dựng `git worktree`), (b) `run_info` **không khai** nó nên hai phiên khác cấu hình trông y hệt
+nhau, (c) "bị cổng nhận loại bao nhiêu lần" chỉ đọc được bằng CSV.
+
+**Xử lý**
+- `src/reid.py`: `ReIdSession.step()` thành **wrapper** gọi `_xu_ly_buoc()` (thân cũ) rồi đếm
+  `self.ly_do_dem[khoá]` với `khoá = step.ly_do or ""` — đếm ở đây chứ không ở vòng hiển thị.
+- `tools/run_live.py`: cờ `--reid-goi-lai-nghi-buoc` (`None` = mặc định `src/reid.py`, `0` = hành vi
+  trước 02-12); `_make_reid_session` truyền cờ + gán `args._reid_goi_lai_nghi_buoc` (giá trị HIỆU LỰC)
+  và `args._reid_session`; 2 helper `_reid_goi_lai()`/`_ly_do_dem()`; `run_info` thêm
+  `reid_goi_lai_nghi_buoc` + `reid_ly_do_dem`.
+
+**Output — cờ tái lập đúng số cũ trên CÙNG một cây** (`clip_be2` 441 frame, 1 lần/cấu hình,
+`git_rev 1a36ed0`, `git_dirty_code = false`, `loadavg` 2,46–3,46):
+
+| `--reid-goi-lai-nghi-buoc` | `mask_thap` | `nghi_goi_lai` | `cho_xac_nhan` | `nhan` | `reacquired` |
+|---|---|---|---|---|---|
+| **0** (hành vi trước 02-12) | **36** | 0 | 38 | 2 | `[338,344]` |
+| **6** (đang ship) | **9** | **54** | 12 | 2 | `[338,344]` |
+
+⇒ trùng khít bảng 2 lần/nhánh ở §4 (36→9, 38→12, `reacquired` y nguyên) ⇒ **không cần `git worktree`
+nữa**. Artifact `data/nghi_goi_lai_2026-12-02_metrics.json` lên **schema 3**, thêm khoá `kiem_co_cli`.
+
+**`run_info` khớp CSV trừ ĐÚNG 1 dòng** (`""` 353 vs 354 ở cả hai lần): frame CHỌN Ô
+(`engine.start()`) có dòng CSV mà **không** đi qua `ReIdSession.step()`. Đã ghi vào docstring +
+`canh_bao` của artifact: CSV là nguồn sự thật cho lý do TỪNG frame; bộ đếm **không** được làm mẫu số
+recall (và **+N** nếu vòng vẽ bỏ publish).
+
+**Bug provenance phát hiện khi đang đo (đã sửa)**: `git status --porcelain` trên `/mnt/d` mất
+**8,7–9,7 s** (154 mục untracked, gồm thư mục mask) — sát trần `timeout=10` cũ ⇒ **cùng một cây**, lần
+chạy 1 ghi `git_dirty_code: null`, lần chạy 2 ghi `false`. Nay `_GIT_STATUS_TIMEOUT_S = 60` + 2 test
+khoá ("trần ≥ 30" — diễn tập ĐỎ ở 10 và 1; "hết giờ vẫn trả `(None, None)` chứ không ném"). Cùng lúc
+thấy `.git/index.lock` **cũ từ 01-12** làm `git commit` fail ⇒ đã xoá (không phải sửa code).
+
+**Test mới + diễn tập**: `TestDemLyDo` (3) · `TestGoiLaiNghiBuoc` (4) · `TestGitDirtyBoQuaScratch` (+2).
+Diễn tập đột biến **6/6 ĐỎ**: `step()` thôi đếm · đếm ×2 · `_reid_goi_lai` đọc cờ CLI thay vì hiệu lực ·
+không gắn `args._reid_session` · trần = 10 · trần = 1. Hai test `run_info` đầu tiên gọi **git thật**
+(18 s/test trên `/mnt/d`) ⇒ đã thay bằng `_git_rev`/`_git_dirty` giả.
+
 ## 📌 Việc cần làm tiếp (Next steps)
 
 - [ ] Đo ca "vật quay lại ≤ 8 bước sau lần bị loại" — hiện CHỈ suy ra từ chu kỳ, chưa có ca thật.
-- [ ] `mask_thap_n` / `nghi_goi_lai_n` vào `run_info` (hiện phải đếm từ CSV).
+- [x] Cờ CLI `--reid-goi-lai-nghi-buoc` (`0` = tái lập số trước 02-12) — xong, xem §"Bổ sung".
+- [x] `mask_thap_n` / `nghi_goi_lai_n` vào `run_info` — xong, dưới dạng tổng quát hơn:
+  `reid_ly_do_dem` (đếm theo TỪNG lý do) + `reid_goi_lai_nghi_buoc`.
+- [ ] Đường **WEB** chỉ chuyển `--reid` + `--reid-cue` qua allowlist (`src/worker/command.py:91-95`) ⇒
+  cổng nghỉ dùng mặc định 6, muốn chỉnh từ web phải mở allowlist. Chưa làm (ngoài phạm vi) — đừng đọc
+  "cờ đã đi hết đường" thành "đi được cả đường web".
 - [ ] `_verify_ok` vẫn chấm chéo mask MẶT khi `cue="both"` (cùng lớp lỗi đã sửa ở cổng NHẬN).
 - [ ] Cân nhắc `N = k × reacquire_confirm` thay vì hằng số tuyệt đối (chu kỳ thật = N + confirm).
 - [ ] Nhánh `feat/nghi-tu-ve-do` **chưa push**, chưa mở PR.

@@ -806,8 +806,10 @@ def _ly_do_dem(args):
     """Đếm `ly_do` của phiên re-ID (`{"": tracking, "mask_thap": …}`) để `run_info` tự khai chi phí.
 
     `None` = re-ID TẮT **hoặc** chưa dựng session ⇒ **CHƯA ĐO**; `{}` = session có mà chưa bước nào
-    (**đo được 0**) — đúng luật `0/None ≠ đã đo` (AGENTS §6). Số đếm là số lượt `step()` nên có thể
-    LỚN HƠN `processed` khi vòng vẽ bỏ một lần publish: đừng lấy nó làm mẫu số recall.
+    (**đo được 0**) — đúng luật `0/None ≠ đã đo` (AGENTS §6). Số đếm là số lượt `step()` nên KHÔNG
+    bằng số dòng CSV: **−1** vì frame CHỌN Ô (`engine.start()`) có dòng CSV mà không qua `step()`
+    (đo 02-12 trên `clip_be2`: 440 vs 441), và **+N** khi vòng vẽ bỏ publish. CSV là nguồn sự thật cho
+    lý do TỪNG frame; đừng lấy số này làm mẫu số recall.
     """
     if not getattr(args, "reid", False):
         return None
