@@ -199,25 +199,28 @@ REGISTRY = [
      "data/verifier_baseline_metrics.json",
      "val_auc_trung_binh", "AUC (0,5 = đoán)",
      "**CẤM đọc thành hai giao thức validation**: artifact `verifier_chiaphien` cho cùng số vì cùng "
-     "partition (631/57/574, 6 phiên), không phải \"hai cách chia ra cùng kết quả\". **CẤM trích thành "
+     "partition ({{so_mau.val}} mẫu: {{so_mau.val_am}} âm / {{so_mau.val_duong}} dương, "
+     "{{so_mau.val_phien}} phiên), không phải \"hai cách chia ra cùng kết quả\". **CẤM trích thành "
      "\"hệ bám đúng 76 %\"**: đây là bộ PHÂN LOẠI học từ nhãn **1 người** trên ảnh crop, và chia theo "
      "phiên KHÔNG cách ly cảnh (6/6 phiên val có phiên CÙNG NGÀY ở train ⇒ cùng phòng/ánh sáng/vật) "
-     "⇒ là **cận trên**. Còn cách chia theo NGÀY ở `ti_le_val 0,25` cho val = **124 mẫu / 0 âm** ⇒ AUC "
-     "**không định nghĩa được**, không phải \"chưa đo\". Số cách ly cảnh nằm ở `verifier_loao_ngay`.",
-     {"std": "val_auc_std", "n": "val_phien"}),
+     "⇒ **cận trên**. 3 seed: {{val_auc.0}} · {{val_auc.1}} · {{val_auc.2}} (std {{val_auc_std}}) — "
+     "chênh giữa seed LỚN HƠN chênh giữa các cấu hình ⇒ đừng so từng seed. Cách chia theo NGÀY ở "
+     "`ti_le_val 0,25` (tính lại bằng `nhom_cua()`/`tach()`: 124 mẫu / **0 âm**) ⇒ AUC **không định "
+     "nghĩa được**, không phải \"chưa đo\". Số cách ly cảnh nằm ở `verifier_loao_ngay`."),
     ("Bộ kiểm verifier — AUC leave-one-NGÀY-out (cách ly cảnh)", "data/verifier_loao_ngay_metrics.json",
      "auc_trung_binh", "AUC (0,5 = đoán)",
      "Chỉ **3/9 ngày** chấm được (`nhom_cham_duoc` = 1123/1124/1125); 6 ngày bị BỎ vì **0 mẫu âm** "
-     "(ngưỡng `min_am_nhom = 15`) ⇒ **CẤM nói \"9 ngày\"**. Ba ngày chấm được vẫn **cùng một phòng** "
-     "⇒ vẫn là cận trên cho \"ngày/cảnh mới\". Ngưỡng đặc trưng sẵn có `ngong_auc_trung_binh` 0,5202 "
-     "⇒ con số chỉ nhích ~6 điểm trên ngưỡng. Seed lệch 0,4198–0,7432 (`auc_min`/`auc_max`)."),
+     "(ngưỡng `min_am_nhom` = {{min_am_nhom}}) ⇒ **CẤM nói \"9 ngày\"**. Ba ngày chấm được vẫn **cùng "
+     "một phòng** ⇒ vẫn là cận trên cho \"ngày/cảnh mới\". Ngưỡng đặc trưng sẵn có "
+     "`ngong_auc_trung_binh` {{ngong_auc_trung_binh}} ⇒ con số chỉ nhích ~6 điểm trên ngưỡng. "
+     "Seed lệch {{auc_min}}–{{auc_max}} (`auc_min`/`auc_max`)."),
     ("Bộ kiểm verifier — AUC leave-one-PHIÊN-out", "data/verifier_loao_phien_metrics.json",
      "auc_trung_binh", "AUC (0,5 = đoán)",
      "10 phiên chấm được (`nhom_cham_duoc`); 21 phiên bị bỏ (20 phiên **0 mẫu âm**, "
-     "`demoip_1125-084425` chỉ 4 âm < ngưỡng 15) ⇒ CẤM đọc là \"trên mọi phiên\". Artifact ghi "
-     "`so_lan_chay = 30` trong khi có 31 phiên ⇒ lệch 1, **chưa truy nguyên**. Các phiên CÙNG NGÀY "
-     "vẫn nằm trong train ⇒ lạc quan về cảnh; muốn cách ly cảnh thì dùng `--nhom-theo ngay`. "
-     "Seed lệch 0,4198–0,8932."),
+     "`demoip_1125-084425` chỉ 4 âm < ngưỡng {{min_am_nhom}}) ⇒ CẤM đọc là \"trên mọi phiên\". "
+     "Artifact ghi `so_lan_chay` = {{so_lan_chay}} trong khi có 31 phiên ⇒ lệch 1, **chưa truy "
+     "nguyên**. Các phiên CÙNG NGÀY vẫn nằm trong train ⇒ lạc quan về cảnh; muốn cách ly cảnh thì "
+     "dùng `--nhom-theo ngay`. Seed lệch {{auc_min}}–{{auc_max}}."),
 ]
 
 HEADER = """# Số liệu dùng cho báo cáo — sinh tự động, đừng sửa tay
