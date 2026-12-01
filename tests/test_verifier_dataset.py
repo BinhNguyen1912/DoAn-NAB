@@ -513,6 +513,36 @@ class TestDinhNghiaBanMa:
             "`.scratch/` bẩn KHÔNG phải code bẩn (BO_QUA của src.provenance)"
         assert d["git_dirty_bo_qua"] == ["data", ".scratch"]
 
+    def test_build_git_dirty_code_True_khi_code_ban(self, fixture, tmp_path, monkeypatch):
+        """Chiều NGƯỢC LẠI cũng phải khoá: chỉ kiểm `false` thì đột biến `git_dirty_code = False`
+        (hằng số) sống sót — review vòng 13, P2."""
+        monkeypatch.setattr(build, "git", lambda *a, **k: (
+            "deadbee" if a and a[0] == "rev-parse" else " M run\n?? .scratch/x.py"))
+        art = tmp_path / "m.json"
+        monkeypatch.setattr(sys, "argv", ["build_verifier_dataset.py", "--out",
+                                          str(tmp_path / "out"), "--metrics", str(art)])
+        assert build.main() == 0
+        d = json.loads(art.read_text(encoding="utf-8"))
+        assert d["git_dirty"] is True and d["git_dirty_code"] is True
+
+    @pytest.mark.parametrize("chia,chu", [("ngay", "THEO NGÀY"), ("phien", "THEO PHIÊN")])
+    def test_build_ghi_sha_manifest_va_chiet_giai_dung_cach_chia(self, fixture, tmp_path,
+                                                                monkeypatch, chia, chu):
+        """`chiet_giai` từng nói 'THEO PHIÊN' ngay trong artifact chia NGÀY (chuỗi tĩnh) — vòng 13, P2."""
+        monkeypatch.setattr(build, "git", lambda *a, **k: (
+            "deadbee" if a and a[0] == "rev-parse" else ""))
+        art = tmp_path / f"m_{chia}.json"
+        out = tmp_path / f"out_{chia}"
+        monkeypatch.setattr(sys, "argv", ["build_verifier_dataset.py", "--out", str(out),
+                                          "--metrics", str(art), "--chia-theo", chia])
+        assert build.main() == 0
+        d = json.loads(art.read_text(encoding="utf-8"))
+        assert chu in d["chiet_giai"]
+        assert d["manifest_sha256"] == hashlib.sha256(
+            (out / "manifest.jsonl").read_bytes()).hexdigest(), \
+            "artifact phải khai sha256 của manifest nó vừa ghi (vân tay KHÔNG hash nội dung nhãn)"
+        assert "so_anh_dung_lai" in d, "`giay` thấp bất thường phải giải thích được bằng số ảnh tái dùng"
+
 
 class TestGiayDoBangDongHoDonDieu:
     """`"giay"` của artifact verifier phải đo bằng `perf_counter()` (đơn điệu), KHÔNG `time.time()`.
@@ -672,13 +702,45 @@ class TestDatasetTuKhai:
         assert d_ngay["manifest_sha256"] == hashlib.sha256(m_ngay.read_bytes()).hexdigest()
         assert d_phien["manifest_sha256"] == hashlib.sha256(m_phien.read_bytes()).hexdigest()
         assert d_ngay["manifest_sha256"] != d_phien["manifest_sha256"]
-        assert d_ngay["so_dong_doc_duoc"] == 4
+        assert d_ngay["so_mau_doc_duoc"] == 4
+        # Hai số KHÁC nhau: số dòng manifest vs số mẫu dùng được (`doc_manifest` lọc ảnh thiếu) — gộp
+        # chúng thành một tên là bẫy "dataset co lại mà artifact không nói" (review vòng 13, P3).
+        assert d_ngay["so_dong_manifest"] == 4
+
+    def test_dong_thieu_nhom_khong_thanh_ten_nhom_gia(self, tmp_path):
+        """`str(None)` từng sinh ra nhóm tên `"None"` — None KHÔNG được là một giá trị đo."""
+        goc = tmp_path / "ds"
+        goc.mkdir()
+        mau = [{"phien": "p1", "nhan": 0, "split": "train", "anh": "0.jpg"},
+               {"phien": "p1", "nhan": 1, "split": "val", "anh": "1.jpg", "nhom": "1105"}]
+        man = self._man(tmp_path / "m.jsonl", mau)
+        d = train.thong_tin_dataset(man, goc, mau)
+        assert d["split_nhom"]["train"] == ["<thiếu>"]
+        assert d["split_nhom"]["val"] == ["1105"]
+        assert d["so_dong_thieu_nhom"] == 1
+
+    def test_split_thu_ba_hien_ra_khong_bi_nuot(self, tmp_path):
+        """Manifest có split thứ ba thì artifact phải khai nó, không im lặng báo 'chỉ 2 split'."""
+        goc = tmp_path / "ds"
+        goc.mkdir()
+        mau = [{"phien": "p1", "nhan": 0, "split": "train", "anh": "0.jpg", "nhom": "1104"},
+               {"phien": "p2", "nhan": 1, "split": "val", "anh": "1.jpg", "nhom": "1105"},
+               {"phien": "p3", "nhan": 1, "split": "test", "anh": "2.jpg", "nhom": "1200"}]
+        d = train.thong_tin_dataset(self._man(tmp_path / "m.jsonl", mau), goc, mau)
+        assert set(d["split_nhom"]) == {"train", "val", "test"}
+        assert d["split_nhom"]["test"] == ["1200"]
+
+    def test_doc_loi_thi_ghi_ly_do_khong_chi_None(self, tmp_path):
+        """`except OSError: pass` trần gộp 'file bị xoá' với 'đọc lỗi quyền' ⇒ phải ghi lý do."""
+        d = train.thong_tin_dataset(tmp_path, tmp_path, [])   # đường dẫn là THƯ MỤC
+        assert d["manifest_sha256"] is None
+        assert d["manifest_loi"] and "IsADirectory" in d["manifest_loi"]
 
     def test_manifest_bien_mat_thi_sha_la_None_khong_bia(self, tmp_path):
         d = train.thong_tin_dataset(tmp_path / "khong_ton_tai.jsonl", tmp_path, [])
         assert d["manifest_sha256"] is None
         assert d["dau_van_tay_tren_dia"] is None
-        assert d["split_nhom"] == {"train": [], "val": []}
+        assert d["split_nhom"] == {}, "không có mẫu ⇒ KHÔNG được bịa ra split nào"
 
     def test_dau_van_tay_chi_la_trang_thai_TREN_DIA(self, tmp_path):
         """`dau_van_tay_tren_dia` đọc từ `goc` — nó KHÔNG được dùng để suy partition (nguồn: sha256)."""
@@ -686,7 +748,12 @@ class TestDatasetTuKhai:
         d = train.thong_tin_dataset(tmp_path / "m.jsonl", tmp_path, [])
         assert d["dau_van_tay_tren_dia"] == "abc123"
 
-    def test_artifact_train_tu_khai_dataset_va_tham_so_hieu_luc(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("porcelain,mong_doi", [
+        ("?? .scratch/probe.py\n?? data/tmp/x.json", False),        # scratch/data KHÔNG phải code bẩn
+        (" M scripts/train_verifier.py\n?? .scratch/x.py", True),   # code bẩn THẬT ⇒ phải True
+    ])
+    def test_artifact_train_tu_khai_dataset_va_tham_so_hieu_luc(self, tmp_path, monkeypatch,
+                                                               porcelain, mong_doi):
         """Chạy `main()` thật trên manifest tự viết ⇒ artifact phải mang sha + nhóm + tham số ĐÃ PHÂN GIẢI."""
         goc = tmp_path / "ds"
         goc.mkdir()
@@ -708,7 +775,7 @@ class TestDatasetTuKhai:
             if a and a[0] == "rev-parse":
                 return "deadbee"
             dem_status["n"] += 1
-            return "?? .scratch/probe.py\n?? data/tmp/x.json"
+            return porcelain
 
         monkeypatch.setattr(train, "git", _git)
         monkeypatch.setattr(train, "auc_theo_cum",
@@ -738,13 +805,56 @@ class TestDatasetTuKhai:
         ds = d["dataset"]
         assert ds["manifest_sha256"] == hashlib.sha256(man.read_bytes()).hexdigest(), \
             "artifact phải khai sha256 của ĐÚNG manifest đã đọc"
-        assert ds["manifest"] == str(man)
+        assert pathlib.Path(ds["manifest"]).resolve() == man.resolve()
         assert ds["split_nhom"] == {"train": ["1104"], "val": ["1105"]}
+        assert ds["so_dong_manifest"] == 4 and ds["so_mau_doc_duoc"] == 4
         ts = d["tham_so_hieu_luc"]
         assert ts["manifest"] == str(man) and ts["epochs"] == 1 and ts["seeds"] == [0]
         assert ts["metrics"] == str(art)
         assert ts["nhom_theo"] == "ngay", "giá trị MẶC ĐỊNH cũng phải được ghi (lenh trần không có nó)"
+        assert ts["loao"] is False
         # Cùng định nghĩa "bẩn mã" với `src.provenance.la_code_ban`, và chỉ MỘT lần gọi `git status`.
         assert dem_status["n"] == 1, f"`git status` phải gọi ĐÚNG 1 lần (đã gọi {dem_status['n']})"
-        assert d["git_dirty"] is True and d["git_dirty_code"] is False
+        assert d["git_dirty"] is True and d["git_dirty_code"] is mong_doi
         assert d["git_dirty_bo_qua"] == ["data", ".scratch"]
+
+    def test_nhanh_loao_cung_tu_khai_dataset(self, tmp_path, monkeypatch):
+        """Nhánh `--loao` phải mang `dataset` + `tham_so_hieu_luc` như nhánh chia-split (vòng 13, P2)."""
+        goc = tmp_path / "ds"
+        goc.mkdir()
+        for i in range(4):
+            _anh_nhieu(goc / f"{i}.jpg", i)
+        dong = [{"phien": "p1", "nhan": 0, "split": "train", "anh": "0.jpg", "nhom": "1104"},
+                {"phien": "p1", "nhan": 1, "split": "train", "anh": "1.jpg", "nhom": "1104"},
+                {"phien": "p2", "nhan": 0, "split": "train", "anh": "2.jpg", "nhom": "1105"},
+                {"phien": "p2", "nhan": 1, "split": "train", "anh": "3.jpg", "nhom": "1105"}]
+        man = self._man(tmp_path / "manifest.jsonl", dong)
+        art = tmp_path / "loao.json"
+        monkeypatch.setattr(train, "git",
+                            lambda *a, **k: "deadbee" if a and a[0] == "rev-parse" else "")
+        monkeypatch.setattr(train, "auc_theo_cum",
+                            lambda *a, **k: {"auc": 0.5, "n": 2, "so_nhom": 1,
+                                             "so_lan_hop_le": 1, "ci95": [0.5, 0.5]})
+        monkeypatch.setattr(train, "auc_tung_phien",
+                            lambda y, p, nhom: {"auc_trung_binh_phien": 0.5, "tung_phien": {}})
+
+        class _OptGia:
+            def __init__(self, *a, **k):
+                pass
+
+            def zero_grad(self, *a, **k):
+                pass
+
+            def step(self, *a, **k):
+                pass
+
+        monkeypatch.setattr(train.torch.optim, "Adam", _OptGia)
+        monkeypatch.setattr(sys, "argv", ["train_verifier.py", "--manifest", str(man),
+                                          "--goc", str(goc), "--seeds", "0", "--epochs", "1",
+                                          "--min-am-nhom", "1", "--loao", "--metrics", str(art)])
+        assert train.main() == 0
+        d = json.loads(art.read_text(encoding="utf-8"))
+        assert d["che_do"] == "loao"
+        assert d["dataset"]["manifest_sha256"] == hashlib.sha256(man.read_bytes()).hexdigest()
+        ts = d["tham_so_hieu_luc"]
+        assert ts["loao"] is True and ts["nhom_theo"] == "ngay" and ts["min_am_nhom"] == 1

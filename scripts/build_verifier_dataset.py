@@ -323,6 +323,14 @@ def dung_dataset(out_dir: pathlib.Path, ti_le_val: float, margin: float,
         "da_xoa_cache_cu": da_xoa,
         "ti_le_val": ti_le_val,
         "manifest": str(manifest.relative_to(ROOT)) if manifest.is_relative_to(ROOT) else str(manifest),
+        # sha256 của CHÍNH file manifest vừa ghi ⇒ "hai lần build ra cùng partition" kiểm được bằng máy
+        # (vân tay `dau_van_tay` chỉ hash tham số build + mtime/size của CSV/clip, **không** hash nội dung
+        # nhãn — review độc lập vòng 13, P2).
+        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        # Số ảnh cắt ĐƯỢC TÁI DÙNG từ lần chạy trước: `giay` thấp bất thường thường là do số này > 0,
+        # không phải do lần chạy nhanh hơn (review vòng 13, P1: một artifact ghi `giay = 26,8` vì trúng
+        # cache trong khi lần chạy nguội mất 68,5 s — chênh 2,5×).
+        "so_anh_dung_lai": da_cat,
     }
 
 
@@ -361,9 +369,13 @@ def main() -> int:
         "chiet_giai": (
             "pos_sys = ô HỆ vẽ ở bước nhãn 'dung' (nhãn 1); neg_sys = ô HỆ vẽ ở bước nhãn 'sai' "
             "(nhãn 0); pos_gt = ô NGƯỜI vẽ (bbox_dung) ở bất kỳ bước nào có nó (nhãn 1 — chống mẹo "
-            "'tường phẳng = sai'). Tách train/val THEO PHIÊN bằng sha256(tên phiên) ⇒ chạy lại ra y "
-            "hệt, và cùng một phiên không nằm ở cả hai phía. Nhãn là phán quyết của MỘT người "
-            "(`binh`) cho CẢ bước, không phải mask — hạn chế này phải nêu khi trích số."),
+            "'tường phẳng = sai'). Tách train/val "
+            + ("THEO NGÀY (cùng NGÀY không nằm ở cả hai phía — cách ly cảnh)"
+               if args.chia_theo == "ngay" else
+               "THEO PHIÊN bằng sha256(tên phiên) — các phiên CÙNG NGÀY vẫn có thể ở hai phía, nên điểm "
+               "val là CẬN TRÊN cho 'cảnh mới'")
+            + " ⇒ chạy lại ra y hệt. Nhãn là phán quyết của MỘT "
+            "người (`binh`) cho CẢ bước, không phải mask — hạn chế này phải nêu khi trích số."),
         **kq,
         # Đặt SAU `**kq` (review vòng 10, P3): nếu `dung_dataset()` sau này trả khoá `giay` thì phép đo
         # ở đây phải THẮNG, không bị ghi đè im lặng.

@@ -188,6 +188,15 @@ def doc_manifest(p: pathlib.Path, goc: pathlib.Path) -> list[dict]:
     return ra
 
 
+def _tuong_doi(p: pathlib.Path) -> str:
+    """Đường dẫn tương đối với ROOT khi nằm trong repo — artifact không lẫn hai kiểu viết cùng một file
+    (`dataset.manifest` tuyệt đối vs `tham_so_hieu_luc.manifest` tương đối — review vòng 13, P3)."""
+    try:
+        return str(pathlib.Path(p).resolve().relative_to(ROOT))
+    except ValueError:
+        return str(p)
+
+
 def thong_tin_dataset(duong_manifest: pathlib.Path, goc: pathlib.Path, mau: list[dict]) -> dict:
     """Dataset ĐÃ ĐỌC tự khai bằng NỘI DUNG — KHÔNG suy từ `lenh`.
 
@@ -197,30 +206,47 @@ def thong_tin_dataset(duong_manifest: pathlib.Path, goc: pathlib.Path, mau: list
     (26-11 18:38) ⇒ **cùng `lenh`, khác dữ liệu**, và trước bản sửa này artifact không có cách nào cho
     biết nó đã train trên partition nào.
 
-    `split_nhom` phân biệt hai cách chia bằng SỐ trên cùng dữ liệu: chia theo NGÀY cho val 2 nhóm,
-    chia theo PHIÊN cho val 6 nhóm. `dau_van_tay_tren_dia` chỉ là giá trị đọc được trong thư mục gốc,
-    do lần build CUỐI ghi ⇒ có thể KHÔNG mô tả manifest đang đọc (đúng triệu chứng #4 của ticket);
-    nguồn sự thật là `manifest_sha256`.
+    `split_nhom` là số ĐO (tên nhóm của từng split) chứ không phải suy luận; nó phân biệt hai cách chia
+    trên cùng dữ liệu — đọc `so_nhom.val` của artifact dựng dataset để biết con số của lần chạy đó.
+    Dòng thiếu cột `nhom` được ghi là `<thiếu>` + đếm ở `so_dong_thieu_nhom`, KHÔNG để `str(None)` thành
+    một tên nhóm giả (`"None"`) — đúng luật "None không phải giá trị đo" (review vòng 13, P2).
+    `dau_van_tay_tren_dia` chỉ là giá trị đọc được trong thư mục gốc, do lần build CUỐI ghi ⇒ có thể
+    KHÔNG mô tả manifest đang đọc (triệu chứng #4 của ticket); nguồn sự thật là `manifest_sha256` —
+    vân tay KHÔNG hash nội dung nhãn, chỉ hash tham số build + mtime/size của CSV/clip.
     """
+    duong = pathlib.Path(duong_manifest)
     ra = {
-        "manifest": str(duong_manifest),
-        "goc": str(goc),
-        "so_dong_doc_duoc": len(mau),
+        "manifest": _tuong_doi(duong),
+        "goc": _tuong_doi(pathlib.Path(goc)),
+        "so_mau_doc_duoc": len(mau),
+        "so_dong_manifest": None,
         "manifest_sha256": None,
+        "manifest_loi": None,
         "dau_van_tay_tren_dia": None,
-        "split_nhom": {s: sorted({str(m.get("nhom")) for m in mau if m["split"] == s})
-                       for s in ("train", "val")},
+        "dau_van_tay_loi": None,
+        "so_dong_thieu_nhom": sum(1 for m in mau if m.get("nhom") is None),
+        "split_nhom": {},
     }
+    # Đọc BYTES **một lần** cho sha và số dòng: manifest bị ghi đè giữa hai lần đọc thì sha sẽ mô tả
+    # bản B trong khi dữ liệu train là bản A — đúng lớp lỗi mà ticket provenance đi đóng (vòng 13, P3).
     try:
-        ra["manifest_sha256"] = hashlib.sha256(
-            pathlib.Path(duong_manifest).read_bytes()).hexdigest()
-    except OSError:
-        pass  # manifest mất giữa chừng ⇒ None ("chưa đọc được"), không bịa
+        raw = duong.read_bytes()
+    except OSError as e:
+        ra["manifest_loi"] = f"{type(e).__name__}: {e}"
+        raw = None
+    if raw is not None:
+        ra["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        ra["so_dong_manifest"] = sum(1 for d in raw.decode("utf-8", "replace").splitlines() if d.strip())
     try:
         ra["dau_van_tay_tren_dia"] = (pathlib.Path(goc) / ".dau_van_tay").read_text(
             encoding="utf-8").strip() or None
-    except OSError:
-        pass
+    except OSError as e:
+        ra["dau_van_tay_loi"] = f"{type(e).__name__}: {e}"
+    # Split lấy từ DỮ LIỆU (manifest có split thứ ba thì phải hiện ra, không im lặng bỏ) — vòng 13, P2.
+    for s in sorted({str(m["split"]) for m in mau}):
+        ra["split_nhom"][s] = sorted({
+            str(m["nhom"]) if m.get("nhom") is not None else "<thiếu>"
+            for m in mau if str(m["split"]) == s})
     return ra
 
 
@@ -430,7 +456,7 @@ def main() -> int:
     tham_so = {"manifest": args.manifest, "goc": args.goc, "epochs": args.epochs,
                "batch": args.batch, "lr": args.lr, "seeds": seeds,
                "nhom_theo": args.nhom_theo, "min_am_nhom": args.min_am_nhom,
-               "metrics": args.metrics}
+               "metrics": args.metrics, "loao": args.loao}
     # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6) ⇒ gọi ĐÚNG MỘT lần cho cả `git_dirty` +
     # `git_dirty_code` (bản trước gọi hai lần ⇒ 2× trần chờ, và hai lần có thể ra cặp KHÔNG NHẤT QUÁN).
     porcelain = git("status", "--porcelain")
