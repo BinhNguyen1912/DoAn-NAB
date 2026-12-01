@@ -368,7 +368,7 @@ class TestChiPhiBiVu:
 
     `_abandon_reacquire` trả `LostResult` với `elapsed_ms = 0.0` ⇒ `metrics_logger.summary` chỉ đưa
     frame frozen vào `search_mean_ms` khi `latency_ms > 0`, nên **đúng những bước đắt nhất**
-    (`engine.start()` ~260 ms bị vứt vì `mask_thap`, hay `engine.process()` của frame xác minh trượt)
+    (`engine.start()` ~80 ms bị vứt vì `mask_thap`, hay `engine.process()` của frame xác minh trượt)
     bị loại khỏi thống kê chi phí tìm lại — và comment "vì KHÔNG gọi model" ở đó thành sai.
     """
 
@@ -389,7 +389,7 @@ class TestChiPhiBiVu:
         goc = eng.start
 
         def start_cham(frame, bbox, **kw):
-            time.sleep(0.012)                 # đóng vai `engine.start()` thật (~260 ms, rút ngắn)
+            time.sleep(0.012)                 # đóng vai `engine.start()` thật (~80 ms, rút ngắn)
             return goc(frame, bbox)
 
         eng.start = start_cham
@@ -405,26 +405,31 @@ class TestChiPhiBiVu:
         from tests.test_reid import FakeEngineMasks, _obj_frame
 
         session = self._phien(FakeEngineMasks([], shape=(96, 96)), accept_mask_check=False)
-        session._reacquire(_obj_frame(), (20, 20, 60, 60), 0.9)      # học mẫu trước
         step = session._reacquire(_obj_frame(), (20, 20, 60, 60), 0.9)
         assert step.reacquired and step.result.elapsed_ms == 1.0, (
             "elapsed của engine (1.0 ở fake) phải giữ nguyên, không bị thay bằng chi phí tìm lại")
 
     def test_xac_minh_truot_mang_chi_phi_process(self):
-        """Nhánh xác minh trượt: `elapsed_ms` = chi phí `engine.process()` vừa bị vứt (140 ms)."""
+        """Nhánh xác minh trượt: `elapsed_ms` phải có chi phí `engine.process()` vừa bị vứt."""
+        import time
+
         from tests.test_reid import FakeEngineMasks, _obj_frame
 
         eng = FakeEngineMasks([], shape=(96, 96))
-        eng._result = lambda mask, bbox, score=1.0: type(
-            "R", (), {"frame_idx": 0, "mask": mask, "bbox": bbox,
-                      "score": float(score), "elapsed_ms": 140.0})()
+        goc = eng.process
+
+        def process_cham(frame):
+            time.sleep(0.02)                 # đóng vai VOS thật (~80-150 ms, rút ngắn)
+            return goc(frame)
+
+        eng.process = process_cham
         session = self._phien(eng)
         session.start(_obj_frame(), (20, 20, 60, 60))
         session._verify_left = 1
         session._verify_ok = lambda *a, **k: False
         step = session.step(_obj_frame())
         assert step.ly_do == "xac_minh_truot"
-        assert step.result.elapsed_ms == 140.0, (
+        assert step.result.elapsed_ms >= 15.0, (
             f"phải mang chi phí process() bị vứt, đang là {step.result.elapsed_ms}")
 
     def test_elapsed_am_khong_duoc_ghi_am(self):
@@ -434,3 +439,32 @@ class TestChiPhiBiVu:
         session = self._phien(FakeEngineMasks([], shape=(96, 96)))
         step = session._abandon_reacquire(elapsed_ms=-9.0)
         assert step.result.elapsed_ms == 0.0
+
+
+    def test_mask_thap_do_tu_dau_BUOC_khong_chi_engine_start(self):
+        """P1 review vòng 5: dòng `mask_thap` phải gồm cả việc TÌM trước `engine.start()`.
+
+        Trước: `_t0` đặt ngay trước `engine.start()` ⇒ dòng `mask_thap` hụt 31-45 % so với các dòng
+        LOST khác (cùng một cột `latency_ms`, cùng bị `search_mean_ms` gộp). Nay mốc là `_t0_buoc`.
+        """
+        import time
+
+        from src.reid import STATE_LOST
+        from tests.test_reid import FakeEngineMasks, _obj_frame
+
+        session = self._phien(FakeEngineMasks([], shape=(96, 96)))
+        session.start(_obj_frame(), (20, 20, 60, 60))     # học MẪU tham chiếu (`_obj_refs`)
+        session._state = STATE_LOST
+        session._confirm = lambda bbox: True
+        session._mask_cos = lambda *a, **k: 0.0          # dưới ngưỡng ⇒ cổng NHẬN loại
+
+        def match_cham(frame):
+            time.sleep(0.025)                           # `_match_object` chạy TRƯỚC `engine.start()`
+            return 0.9, (20, 20, 60, 60), 0.8
+
+        session._match_object = match_cham
+        step = session.step(_obj_frame())
+        assert step.ly_do == "mask_thap"
+        assert step.result.elapsed_ms >= 20.0, (
+            "chi phí tìm TRƯỚC engine.start() phải nằm trong elapsed_ms, đang là "
+            f"{step.result.elapsed_ms}")

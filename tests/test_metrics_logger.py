@@ -500,9 +500,9 @@ class TestChiPhiTimLai:
     def test_frame_bi_vu_sau_engine_start_vao_search_mean(self):
         """02-12: `_abandon_reacquire` NAY mang chi phí thật ⇒ frame `mask_thap` phải vào mẫu.
 
-        Trước đó nhánh này trả `elapsed_ms = 0.0` dù vừa chạy `engine.start()` ~260 ms ⇒ đúng những
+        Trước đó nhánh này trả `elapsed_ms = 0.0` dù vừa chạy `engine.start()` ~80 ms ⇒ đúng những
         bước ĐẮT NHẤT bị `latency_ms > 0` loại khỏi `search_mean_ms`, và "cổng nghỉ có làm phiên chậm
-        không" không trả lời được bằng artifact. Test này khoá chiều đó: frozen + 260 ms ⇒ VÀO mẫu.
+        không" không trả lời được bằng artifact. Test này khoá chiều đó: frozen + 80 ms ⇒ VÀO mẫu.
         """
         lg = MetricsLogger()
         lg.log(self._rec(0, 100.0, "tracking"))

@@ -2079,7 +2079,7 @@ class TestNghiDoLaiSauKhiBiLoai:
 
     Cổng nhận chấm mask chặn được mask sai (24 → 0 frame trên `clip_be2`) nhưng vòng dò lại chỉ dài
     **2 bước**: `_abandon_reacquire` reset `_confirm_*`, nên `_confirm` đếm lại từ đầu — đo được 36
-    lần `engine.start()` bị VỨT trên 85 bước của cửa sổ vật vắng (~260 ms mỗi lần). Nghỉ N bước cắt
+    lần `engine.start()` bị VỨT trên 85 bước của cửa sổ vật vắng (~75-97 ms @192, đo lại 02-12). Nghỉ N bước cắt
     chi phí đó mà KHÔNG đổi tiêu chí nhận; cái giá: vật thật về ngay sau một lần bị loại thì nhận
     lại chậm ≤ N + 2 bước (chu kỳ thật = N + `reacquire_confirm`).
     """

@@ -180,14 +180,19 @@ def is_lost(record: FrameRecord, threshold: float = LOST_SCORE_THRESHOLD) -> boo
     return record.center is None or record.score <= threshold
 
 
-# Trạng thái tái nhận diện mà model KHÔNG chạy (đóng băng) → latency bằng 0, không phải số đo
+# Trạng thái KHÔNG phát mask của VOS (đang tìm lại / đóng băng). CẤM suy "frozen ⇒ latency = 0":
+# từ 02-12 frame frozen CÓ THỂ mang chi phí THẬT của `engine.start()`/`engine.process()` bị vứt
+# (`mask_thap`, `xac_minh_truot`) — chúng vẫn bị loại khỏi `mean_latency_ms`/FPS của phiên bám, nhưng
+# được đếm riêng ở `search_mean_ms`.
 FROZEN_STATES = ("lost", "reacquiring")
 
 
 def is_frozen(record: FrameRecord) -> bool:
-    """True nếu frame này không chạy model (đang đóng băng chờ nhận lại đối tượng).
+    """True nếu frame này KHÔNG phát mask của VOS (đang tìm lại/đóng băng).
 
-    Dùng để loại khỏi thống kê latency/FPS — nếu tính cả, con số FPS bị thổi phồng.
+    Dùng để loại khỏi `mean_latency_ms`/FPS của phiên bám — nếu tính cả, FPS bị bóp méo. KHÔNG có
+    nghĩa "không chạy model": `mask_thap`/`xac_minh_truot` vẫn chạy model rồi vứt kết quả và mang
+    `latency_ms > 0` (chi phí đó vào `search_mean_ms`, không vào mean của phiên).
     """
     return record.state in FROZEN_STATES
 
@@ -293,8 +298,9 @@ class MetricsLogger:
             "search_khong_do_n": 0,
             }
         lost_count = sum(1 for r in self.records if is_lost(r))
-        # Frame đóng băng (mất dấu → không gọi model) có latency 0. Tính latency trên
-        # chúng sẽ kéo mean xuống và làm FPS báo sai (lỗi thật 22-10: 236 thay vì 311 ms).
+        # Frame đóng băng KHÔNG phát mask của VOS. Gộp chúng vào mean sẽ làm FPS của phiên bám báo
+        # sai (lỗi thật 22-10: 236 thay vì 311 ms). Lý do là "không phải bước bám", KHÔNG phải
+        # "không gọi model" — từ 02-12 chúng mang chi phí thật và được đếm ở `search_mean_ms`.
         frozen = [r for r in self.records if is_frozen(r)]
         measured = [r for r in self.records if not is_frozen(r)]
         latencies = np.array([r.latency_ms for r in measured], dtype=float)
@@ -306,7 +312,7 @@ class MetricsLogger:
         # bail-out) thì "chi phí tìm lại" càng **giảm** — đúng chiều ngược của sự thật. Số frame đóng
         # băng mà KHÔNG đo được đếm riêng ở `search_khong_do_n` (bẫy "0/None ≠ đã đo").
         #
-        # 02-12: `_abandon_reacquire` NAY mang chi phí thật (`engine.start()` ~260 ms bị vứt, hoặc
+        # 02-12: `_abandon_reacquire` NAY mang chi phí thật (`engine.start()` ~75-97 ms bị vứt, hoặc
         # `engine.process()` của frame xác minh trượt) ⇒ `latency_ms = 0` chỉ còn nghĩa "KHÔNG gọi
         # model" cho `_auto_recover` + bước nghỉ `nghi_goi_lai`. Hệ quả khi ĐỌC số: `search_mean_ms`
         # của phiên `--reid` trước 02-12 **không so được** với sau 02-12 (trước đó nó loại đúng

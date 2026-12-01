@@ -91,7 +91,7 @@ DEFAULT_ACCEPT_MASK_CHECK = True
 # Sau một lần bị cổng NHẬN loại (`mask_thap`): NGHỈ N bước rồi mới dò lại. Lý do đo được 02-12:
 # cổng đó chặn được mask sai (24 → 0 frame) NHƯNG vòng dò lại chỉ dài **2 bước** (`_confirm` cần 2
 # frame cùng chỗ, mà `_abandon_reacquire` reset bộ đếm) ⇒ 36 lần `engine.start()` bị VỨT LIỀN trong
-# cửa sổ vật vắng 85 bước (~260 ms mỗi lần). Nghỉ N bước cắt số lần dò mà KHÔNG đổi tiêu chí nhận.
+# cửa sổ vật vắng 85 bước (~75-97 ms @192, đo lại 02-12). Nghỉ N bước cắt số lần dò mà KHÔNG đổi tiêu chí nhận.
 # CÁI GIÁ phải nói kèm: vật thật quay lại ĐÚNG ngay sau một lần bị loại thì nhận lại chậm ≤ N + 2
 # bước (đo trên `clip_be2`: ca đúng f338/f344 vẫn nhận — xem artifact 02-12). `0` = hành vi trước
 # 02-12 (tái lập số cũ: dò lại ngay bước kế).
@@ -740,6 +740,11 @@ class ReIdSession:
 
     def _xu_ly_buoc(self, frame) -> Step:
         """Thân của một bước: TRACKING thì lan truyền, LOST thì tìm lại (xem `step`)."""
+        # Mốc của CẢ BƯỚC — để mọi dòng LOST cùng một thang `latency_ms`: bước bị bỏ có thể đã chạy
+        # cue MẶT (YuNet ~29 ms) + `_match_object` TRƯỚC khi tới `engine.start()`, nên đo riêng
+        # `engine.start()` sẽ hụt 31–45 % (review vòng 5: 9 dòng `mask_thap` 78–97 ms so với 22 dòng
+        # `reacquiring` khác 38–44 ms — hai thang trong cùng một cột).
+        self._t0_buoc = time.perf_counter()
         self._frame_idx += 1
         # 02-12 (P3 review): frame KHÔNG chạy vòng chấm ứng viên (TRACKING, cue MẶT, `_obj_refs`
         # trống) không được báo `cand_n = 0` — `0` là "đã chấm 0 ứng viên", còn sự thật là "CHƯA
@@ -784,9 +789,9 @@ class ReIdSession:
                         verify_cos = self._last_verify_cos
                     else:
                         # Vứt kết quả của `engine.process()` vừa chạy ⇒ chi phí đó phải vào
-                        # `elapsed_ms`, nếu không dòng CSV ghi 0 ms cho một bước đã chạy model.
-                        return self._abandon_reacquire(
-                            elapsed_ms=float(getattr(result, "elapsed_ms", 0.0) or 0.0))
+                        # `elapsed_ms` (đo từ mốc đầu bước trong `_abandon_reacquire`), nếu không
+                        # dòng CSV ghi 0 ms cho một bước đã chạy model.
+                        return self._abandon_reacquire()
                 if self.enabled and self._verify_left == 0:
                     self._collect_reference(frame, result.bbox, getattr(result, "mask", None))
             track_cos = None
@@ -837,8 +842,8 @@ class ReIdSession:
         ly_do_frame = None             # vì sao frame này KHÔNG nhận lại được (xem `ly_do_khong_nhan`)
         # P2 review 21-11: frame LOST/tìm-lại từng ghi `elapsed_ms = 0.0` ⇒ chi phí tìm (cascade NCC
         # ~28 ms + YuNet ~29 ms khi veto) KHÔNG hiện ở artifact nào ⇒ "veto có làm chậm không" là
-        # câu không kiểm được. Đo thật ở đây để CSV/summary có số.
-        _t0 = time.perf_counter()
+        # câu không kiểm được. Từ 02-12 mốc là `self._t0_buoc` (đầu BƯỚC) để nhánh bỏ-lần-nhận
+        # (`mask_thap`/`xac_minh_truot`) và nhánh hết-ứng-viên dùng CÙNG một thang (review vòng 5).
 
         # Cue 1: khuôn mặt (YuNet + SFace) — cần embedder
         if self.face_on:
@@ -854,7 +859,7 @@ class ReIdSession:
                     return self._reacquire(frame, best_bbox, best_score, kiem_mask=False)
 
         # Vừa bị cổng NHẬN loại ⇒ NGHỈ dò lại (`DEFAULT_GOI_LAI_NGHI_BUOC`): mỗi vòng dò lại tốn
-        # TRỌN một `engine.start()` (~260 ms) trên ĐÚNG vùng vừa được chứng minh không phải vật.
+        # TRỌN một `engine.start()` (~75-97 ms @192) trên ĐÚNG vùng vừa được chứng minh không phải vật.
         # Đặt SAU cue MẶT + detector (hai nguồn bằng chứng KHÁC, không phải vùng vừa bị loại) nhưng
         # TRƯỚC cue vật thể. `ly_do = nghi_goi_lai` nghĩa "CHƯA THỬ" — đừng đếm vào mẫu số recall.
         if self._nghi_goi_lai > 0:
@@ -958,7 +963,8 @@ class ReIdSession:
             best_ncc = max(best_ncc, ncc)   # ghi cả khi BỊ LOẠI — để hiệu chuẩn ngưỡng
 
         lost = self._lost_result()
-        lost.elapsed_ms = (time.perf_counter() - _t0) * 1000.0   # chi phí TÌM LẠI (không phải VOS)
+        lost.elapsed_ms = ((time.perf_counter() - self._t0_buoc) * 1000.0
+                           if getattr(self, "_t0_buoc", None) else 0.0)  # chi phí TÌM LẠI
         # Bộ đếm chỉ được công bố khi frame này THẬT SỰ chấm ứng viên — nếu không, `0` (= "chấm 0
         # ứng viên") sẽ đội lốt "chưa đo", và số của frame trước rò sang (P3 review 02-12).
         cham = self._da_cham_ung_vien
@@ -1117,10 +1123,12 @@ class ReIdSession:
         (đo được trong review 02-12: `cue="both"` ⇒ ứng viên MẶT bị loại ở đây với `mask_thap`).
         """
         pts, lbls = generate_contrast_points(bbox, frame.shape[:2])
-        # Chi phí của lần nhận này: `engine.start()` (~260 ms) + `_mask_cos`. Nếu cổng loại ngay thì
-        # con số này là chi phí THẬT của một bước `mask_thap`, phải đi vào `elapsed_ms` (xem
-        # `_abandon_reacquire`); nhánh nhận thành công thì `elapsed_ms` vẫn là số của engine.
-        _t0 = time.perf_counter()
+        # Chi phí của bước `mask_thap` KHÔNG đo ở đây: `_abandon_reacquire` đo từ mốc đầu BƯỚC
+        # (`self._t0_buoc`) để mọi dòng LOST cùng thang; nhánh nhận thành công thì `elapsed_ms` vẫn
+        # là số của engine. `_xu_ly_buoc` luôn đặt mốc đó trước khi tới đây; mốc dự phòng cho đường
+        # gọi TRỰC TIẾP `_reacquire` (test) — thiếu nó thì chi phí lại thành 0.0 đúng ở đường đó.
+        if not getattr(self, "_t0_buoc", None):
+            self._t0_buoc = time.perf_counter()
         try:
             result = self.engine.start(frame, bbox, points=pts, labels=lbls)
         except TypeError:
@@ -1153,9 +1161,9 @@ class ReIdSession:
                 # (đo 02-12: `_match_object` 59 lần → 2 lần / 60 bước) — P1 review vòng 3.
                 if nguon == "object":
                     self._nghi_goi_lai = self.goi_lai_nghi_buoc
-                return self._abandon_reacquire(
-                    LY_DO_MASK_THAP, reid_score=score,
-                    elapsed_ms=(time.perf_counter() - _t0) * 1000.0)
+                # KHÔNG truyền `elapsed_ms`: `_abandon_reacquire` đo từ mốc đầu BƯỚC
+                # (`self._t0_buoc`) để dòng này cùng thang với mọi dòng LOST khác.
+                return self._abandon_reacquire(LY_DO_MASK_THAP, reid_score=score)
         self._state = STATE_TRACKING
         self._lost_streak = 0
         self._nghi_goi_lai = 0            # nhận được rồi ⇒ hết nghỉ (không rò sang lần mất dấu sau)
@@ -1273,18 +1281,19 @@ class ReIdSession:
 
     def _abandon_reacquire(self, ly_do: str = LY_DO_XAC_MINH_TRUOT,
                            reid_score: float = -1.0,
-                           elapsed_ms: float = 0.0) -> Step:
+                           elapsed_ms: float | None = None) -> Step:
         """Bỏ lần nhận lại sai: reset engine + về LOST để tìm tiếp (không kẹt trên vùng nhầm).
 
         `reid_score` = `box_cos` của ứng viên VỪA BỊ BỎ (mặc định -1.0 = không có ứng viên). Phải
         truyền vào cho nhánh loại-ở-frame-`start()`: bản đầu trả cứng -1.0, làm chính luận điểm
         "hai thang" (box_cos 0,78 vs mask-cos 0,66) không đọc lại được từ artifact — review 02-12.
 
-        `elapsed_ms` = chi phí THẬT của công việc vừa bị VỨT (`engine.start()` ~260 ms, hay
-        `engine.process()` của frame xác minh trượt). Bản đầu để mặc định 0.0, mà
-        `metrics_logger.summary` chỉ đưa frame frozen vào `search_mean_ms` khi `latency_ms > 0`
-        ⇒ **đúng những frame đắt nhất bị loại khỏi thống kê chi phí tìm lại**, và comment ở đó
-        ("vì KHÔNG gọi model") thành sai: hai nhánh này CÓ gọi model rồi vứt kết quả.
+        `elapsed_ms` = chi phí THẬT của công việc vừa bị VỨT. Mặc định `None` = đo từ **mốc đầu
+        BƯỚC** (`self._t0_buoc`), để mọi dòng LOST dùng chung MỘT thang: bước bị loại có thể đã chạy
+        cue MẶT + `_match_object` trước `engine.start()` (review vòng 5 đo được hụt 31–45 % nếu chỉ
+        đo `engine.start()`). Bản đầu để 0.0, mà `metrics_logger.summary` chỉ đưa frame frozen vào
+        `search_mean_ms` khi `latency_ms > 0` ⇒ **đúng những frame đắt nhất bị loại khỏi thống kê**
+        và comment ở đó ("vì KHÔNG gọi model") thành sai: hai nhánh này CÓ gọi model rồi vứt.
         """
         try:
             self.engine.reset()
@@ -1302,6 +1311,9 @@ class ReIdSession:
         lost = self._lost_result()
         # Chi phí của việc vừa bị vứt — vào `latency_ms` của dòng CSV để `search_mean_ms` đếm được
         # (xem docstring). `LostResult.elapsed_ms` mặc định 0.0 = "không gọi model", KHÔNG đúng ở đây.
+        if elapsed_ms is None:
+            t0 = getattr(self, "_t0_buoc", None)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0 if t0 else 0.0
         lost.elapsed_ms = max(0.0, float(elapsed_ms))
         return Step(result=lost, state=self._state, reid_score=reid_score,
                     verify_cos=cos, ly_do=ly_do)

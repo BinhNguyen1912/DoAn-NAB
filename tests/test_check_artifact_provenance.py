@@ -261,3 +261,20 @@ class TestKieuGitDirtyCode:
         assert cap.kiem_kieu_provenance(d) == []
         for r in d["lan_chay"]:
             assert isinstance(r["git_dirty_code"], bool), r.get("git_rev")
+
+
+class TestArtifactThatTrongRepo:
+    """Cổng CI chạy `--nghiem` trên `data/` THẬT; test cũ chỉ dùng `tmp_path` ⇒ P0 đã lọt (02-12).
+
+    Artifact `chi_phi_bi_vu_2026-12-02` khai `git_dirty_code: [false, false]` (LIST) ở **cấp file**
+    ⇒ `kiem_kieu_provenance` báo lỗi, `check_artifact_provenance.py --nghiem` trả **1**, CI đỏ —
+    mà cả file test này vẫn XANH vì không test nào quét `data/`. Test dưới đóng đúng lỗ hổng đó.
+    """
+
+    def test_khong_artifact_nao_trong_data_co_loi_SCHEMA(self):
+        from pathlib import Path
+
+        goc = Path(__file__).resolve().parents[1] / "data"
+        assert goc.is_dir(), f"không thấy {goc} — test phải chạy trong repo"
+        hong = [r for r in cap.quet(goc, cap.CHO_PHEP) if r["loi_schema"]]
+        assert not hong, [f"{r['file']}: {r['loi_schema']}" for r in hong]
