@@ -57,7 +57,7 @@ bắt đúng; đã có test khoá).
 ⇒ 275 px nuốt trọn cú nhảy **216 px** và **93 %** cú **295 px** mà dải hẹp sinh ra để chặn ⇒ khẳng định
 cũ *"đừng nói chỉ đổi chi phí"* là **đúng**, và nay có số.
 
-### A/B thật trên `clip_be2` (2 lần, `git_dirty_code=false` (rev trong `_run_info.json`))
+### A/B thật trên `clip_be2` (2 lần, `git_rev ed920c7`, `git_dirty_code=false`)
 
 `tools/run_live.py --source data/clip_be2.mp4 --bbox 197,136,134,254 --max-frames 441 --image-size 192
 --mask-threshold -1.0 --reid --reid-cue object --reid-obj-ncc-min 0.40 --reid-obj-threshold 0.75
@@ -100,6 +100,15 @@ File thay đổi:
 - **Đột biến "sửa theo hướng ngược lại" phải đỏ**: chèn `self._lost_age = max(0, self._lost_age - 1)`
   vào nhánh nghỉ (chính là phương án bị bác) ⇒ `test_nghi_6_buoc_thi_van_tieu_ngan_sach` **ĐỎ**. Nhờ
   vậy quyết định "giữ" không thể bị lật một cách vô tình.
+- **`git_dirty_code = true` hai lần liền dù đã commit**: `_write_run_info` đọc `git status` ở **CUỐI**
+  lượt chạy, mà tôi vừa commit vừa sửa `AGENTS.md` trong lúc A/B đang chạy ⇒ lượt 1 và 2 bị dán nhãn
+  "không tái lập được" (sai). Lượt thứ ba chạy trên cây **yên** ra `false` và **số trùng khít** ⇒ đây là
+  lỗi thao tác, không phải số sai. `.scratch/` + `data/` đã được `src/provenance.BO_QUA` bỏ qua nên
+  ticket/CSV đang ghi không làm bẩn. Đã ghi vào AGENTS §6 bullet provenance.
+- **Hai lần dính bẫy heredoc của bash**: `python - <<PY` (delimiter KHÔNG quote) vẫn chạy command
+  substitution trong backtick ⇒ `` `git_rev 87d698d` `` bị thay bằng rỗng (`git_rev: command not found`)
+  và làm hỏng một dòng ticket; lần trước `\w` trong regex thành `w`. Cách đúng: viết script ra file
+  (`.scratch/so_ab_p7.py`) rồi chạy, hoặc quote delimiter (`<<'PY'`).
 
 ## 📌 Việc cần làm tiếp (Next steps)
 

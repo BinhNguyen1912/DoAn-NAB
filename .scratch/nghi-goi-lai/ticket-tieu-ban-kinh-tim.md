@@ -26,7 +26,7 @@ vệ chống "nhận lại vùng sai ở góc phòng". Tiền đề `age 2` là 
 1. `_lost_age` = "đã mất dấu bao nhiêu **frame**" — đúng tên và đúng docstring hiện hành; bước nghỉ vẫn
    là frame trôi qua, nên cộng vào là nhất quán. Sửa thành "bao nhiêu **lần dò**" là đổi ngữ nghĩa.
 2. Đổi ngữ nghĩa đó **đổi chất lượng bám**, mà repo chưa có ca **phân biệt được**: A/B thật
-   (`nghi_buoc 6` vs `0` trên `clip_be2`, `git_dirty_code = false` (rev trong `_run_info.json`), CSV
+   (`nghi_buoc 6` vs `0` trên `clip_be2`, `git_rev ed920c7`, `git_dirty_code = false`), CSV
    `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`) cho **mọi lần arm ở age ≥ 13 > 12** ⇒ dải
    hẹp đã mở toàn khung ở **cả hai** nhánh ⇒ `reacquired` **y nguyên [338, 344]**, `diem_thap 10 = 10`,
    `nhan 2 = 2`; chỉ `mask_thap`/`cho_xac_nhan` khác (**9/12** vs **36/38**). `clip_be2` **có** 23/24

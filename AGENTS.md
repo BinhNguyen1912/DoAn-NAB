@@ -648,6 +648,11 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   Kèm: `.git/index.lock` **cũ từ 01-12** làm `git commit` fail giữa
   phiên — gặp thì `ls -la .git/index.lock`, kiểm `ps aux | grep "[g]it "`, rồi xoá (file 0 byte, không
   tiến trình nào giữ).
+  **Và `git status` đọc ở CUỐI lượt ⇒ đừng sửa file nào trong lúc đo** (đo 03-12: 2/3 lượt A/B ra
+  `git_dirty_code = true` chỉ vì tôi vừa commit vừa sửa `AGENTS.md` trong lúc lượt chạy; lượt thứ ba
+  chạy trên cây yên → `false` và **số trùng khít**, nên "bẩn" ở đây là lỗi THAO TÁC, không phải số sai).
+  `.scratch/` và `data/` **đã** được bỏ qua (`src/provenance.BO_QUA`) nên ticket/CSV đang ghi không làm
+  bẩn — chỉ file được track mới đếm.
 - **`_mask_cos` phải trả `None` khi cos KHÔNG HỮU HẠN**: mask 1 px làm `np.cov(ddof=0)` ra **NaN**, và
   `nan < ngưỡng` = `False` ⇒ cổng sẽ **nhận bừa** (bản đầu tiên bị đúng lỗi này). Chỗ guard CÓ tác dụng
   là `_mask_cos`/`_verify_ok`, nên test phải assert **ở đó** (`_mask_cos(...) is None`,
@@ -694,7 +699,7 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   **93 %** cú **295 px** mà dải hẹp sinh ra để chặn (đo 29-10) ⇒ **đừng nói "chỉ đổi chi phí"**.
   **Tiền đề phải nêu, không được bỏ:** arm sớm nhất là `age 2`, KHÔNG phải age 1 (`reacquire_confirm = 2`,
   `test_tien_de_arm_som_nhat_la_age_2`); nếu ai hạ nó xuống 1 thì bảng phải tính lại.
-  **A/B trên `clip_be2` (2 lần, `git_dirty_code=false` — rev ghi trong `_run_info.json` của chính CSV,
+  **A/B trên `clip_be2` (2 lần, `git_rev ed920c7`, `git_dirty_code=false`,
   `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** mọi lần ARM đều ở `age 13, 21, …, 77`
   (nghỉ 6) và `13, 16, …, 84` (nghỉ 0) — **luôn > 12** ⇒ dải hẹp đã mở toàn khung ở CẢ HAI nhánh, nên
   `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
