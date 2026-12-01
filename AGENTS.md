@@ -703,10 +703,10 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`):** tuổi `_lost_age` tại mỗi lần ARM là
   **12, 20, 28, …, 76** (nghỉ 6) và **12, 15, 17, …, 83** (nghỉ 0). **Cẩn thận off-by-one:** tuổi phải
   tính `i − j` (dòng `state = lost` ĐẦU TIÊN là bước TRACKING vừa phát hiện mất dấu, KHÔNG phải bước
-  LOST) — bản đầu tôi tính `i − j + 1` và công bố 13/21/… (sai 1, tự bắt khi kiểm lại). Với
-  `base ≈ 352 px` (trung vị ô 156×352) thì `radius(age 12) = 3,5 × 352 = 1232 px ≥ đường chéo 800` ⇒
-  **kẹp ⇒ quét toàn khung NGAY ở lần arm đầu**, từ age 13 thì nhánh `> search_grow_frames` bỏ lọc hẳn
-  ⇒ dải hẹp **không còn tác dụng ở cả hai nhánh**, nên `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
+  LOST) — bản đầu tôi tính `i − j + 1` và công bố 13/21/… (sai 1, tự bắt khi kiểm lại). Hệ quả **không
+  phụ thuộc `base`**: arm ở tuổi ≥ 12 ⇒ lần dò kế tiếp ở tuổi **13** (nghỉ 0) hoặc **19** (nghỉ 6), cả
+  hai **> `search_grow_frames` (12)** ⇒ `_filter_by_radius` trả nguyên `pairs` ở **CẢ HAI nhánh**, nên
+  `reacquired` **y nguyên `[338, 344]`**, `diem_thap 10 = 10`, `nhan 2 = 2`, trong khi `mask_thap`
   **9 vs 36** và `cho_xac_nhan` **12 vs 38**. ⇒ Trên clip này câu hỏi ngân sách **không phân biệt được**,
   và đó là lý do **GIỮ nguyên hành vi** (`_lost_age` đếm theo FRAME, đúng tên + docstring
   `_filter_by_radius`); lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo chưa có ca phân biệt được

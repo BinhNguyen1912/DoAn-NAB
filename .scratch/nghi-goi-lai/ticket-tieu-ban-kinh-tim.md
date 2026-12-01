@@ -28,9 +28,9 @@ vệ chống "nhận lại vùng sai ở góc phòng". Tiền đề `age 2` là 
 2. Đổi ngữ nghĩa đó **đổi chất lượng bám**, mà repo chưa có ca **phân biệt được**: A/B thật
    (`nghi_buoc 6` vs `0` trên `clip_be2`, `git_rev ed920c7`, `git_dirty_code = false`, CSV
    `data/ab_nghi_ban_kinh_2026-12-03_lan{6,0}_metrics.csv`) cho tuổi ARM **12, 20, …, 76** (nghỉ 6) và
-   **12, 15, …, 83** (nghỉ 0); `base ≈ 352 px` ⇒ `radius(age 12) = 1232 px ≥ đường chéo 800` ⇒ **kẹp =
-   toàn khung ngay ở arm ĐẦU** ⇒ dải hẹp không còn tác dụng ở **cả hai** nhánh ⇒ `reacquired` **y
-   nguyên [338, 344]**, `diem_thap 10 = 10`, `nhan 2 = 2`; chỉ `mask_thap`/`cho_xac_nhan` khác
+   **12, 15, …, 83** (nghỉ 0); arm ở tuổi ≥ 12 ⇒ lần dò kế tiếp ở tuổi **13** / **19**, cả hai **> 12**
+   ⇒ `_filter_by_radius` trả nguyên `pairs` ở **cả hai** nhánh (không phụ thuộc `base`) ⇒ `reacquired`
+   **y nguyên [338, 344]**, `diem_thap 10 = 10`, `nhan 2 = 2`; chỉ `mask_thap`/`cho_xac_nhan` khác
    (**9/12** vs **36/38**). (Tuổi phải tính `i − j`, không phải `i − j + 1` — bản đầu của tôi sai 1.)
    `clip_be2` **có** 23/24 đoạn LOST ≤ 5 frame (24 lần `reacquired` rác reset `_lost_age`), nhưng những
    lần arm ở đó vẫn ở tuổi 12 ⇒ cần ca **mất dấu ngắn MÀ arm bên trong dải hẹp** (vật nhỏ, `base` nhỏ).
