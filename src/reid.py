@@ -1206,8 +1206,11 @@ class ReIdSession:
         """Chỉ giữ ứng viên trong bán kính nở dần quanh vị trí vật ở lần thấy cuối.
 
         Lý do (bug thật 29-10): ngay frame đầu mất dấu mà quét toàn khung thì ứng viên khớp mờ
-        ở bất kỳ đâu (bóng đèn, tay nắm cửa...) sẽ được chọn. Vùng tìm bắt đầu hẹp (1× kích thước
-        vật) rồi nở 0,5×/frame, hết `search_grow_frames` thì mở toàn khung.
+        ở bất kỳ đâu (bóng đèn, tay nắm cửa...) sẽ được chọn. Vùng tìm bắt đầu hẹp
+        (`0,75 ×` cạnh vật) rồi nở `search_grow_step` (**mặc định 0,25×**, không phải 0,5× như
+        comment cũ ghi) mỗi frame, quá `search_grow_frames` (12) thì mở toàn khung
+        ⇒ bán kính đi từ `0,75×` (age 1) tới `3,5×` (age 12). Công thức + hệ quả của bước NGHỈ dò
+        lại được khoá bằng `TestNganSachBanKinhTrongLucNghi` (xem `_nghi_goi_lai`).
         """
         if self._last_center is None or not self._last_obj_size:
             return pairs
@@ -1221,7 +1224,8 @@ class ReIdSession:
         else:
             base = max(int(self._last_obj_size[0]), int(self._last_obj_size[1]), 1)
         # Nở CHẬM: đo thật 29-10 — cả 3 lần bám nhầm đều nhảy 216–295 px chỉ sau 2–3 frame mất dấu.
-        # 12 frame đầu bán kính chỉ ~0,75–1,75 lần cạnh vật → chặn kiểu "nhảy sang vật ở góc phòng".
+        # 5 frame đầu bán kính chỉ 0,75–1,75 lần cạnh vật (age 1→5) → chặn kiểu "nhảy sang vật ở góc
+        # phòng". Bước NGHỈ dò lại vẫn cộng `_lost_age` (xem `TestNganSachBanKinhTrongLucNghi`).
         radius = base * (0.75 + self.search_grow_step * (self._lost_age - 1))
         cx0, cy0 = self._last_center
         height, width = frame_shape[0], frame_shape[1]

@@ -2233,3 +2233,97 @@ class TestNghiDoLaiSauKhiBiLoai:
         assert step.reacquired is True
         assert session._nghi_goi_lai == 0, (
             "nhận được rồi mà cổng nghỉ vẫn còn ⇒ rò sang lần mất dấu sau")
+
+
+class TestNganSachBanKinhTrongLucNghi:
+    """Bước NGHỈ dò lại (`nghi_goi_lai`) vẫn cộng `_lost_age` ⇒ bán kính nở TRƯỚC lần dò đầu.
+
+    Đóng câu *"chưa chọn vì chưa có số"* của AGENTS §6. Số của CƠ CHẾ (không phải của chất lượng bám),
+    với ô 100 px (`base = max(w, h)`) và `search_grow_step = 0,25`:
+
+    | | nghỉ 6 bước | không nghỉ |
+    |---|---|---|
+    | `_lost_age` khi dò lần đầu | **8** | **2** |
+    | bán kính lần dò đầu | **250 px** (2,5×) | **100 px** (1,0×) |
+    | số lần dò trong dải hẹp (`age ≤ 12`) | **5** | **11** |
+
+    ⇒ KHÔNG phải "chỉ đổi chi phí": 250 px đã vượt cú nhảy 216–295 px mà dải hẹp sinh ra để chặn
+    (đo 29-10, xem docstring `_filter_by_radius`).
+
+    **Quyết định 03-12: GIỮ hành vi này.** `_lost_age` là "đã mất dấu bao nhiêu FRAME" (tên + docstring
+    của `_filter_by_radius`), nên bước nghỉ — vẫn là frame trôi qua — cộng vào là nhất quán. Đổi sang
+    đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo **chưa có ca đo được**: mọi clip sẵn có đều mất dấu
+    DÀI (`clip_be2` f253→338, `chai_vaolai` bước 115→292) ⇒ lúc đó `_lost_age` đã > 12 nên cả hai cách
+    cho CÙNG kết quả. Muốn lật quyết định phải có clip mất-dấu-NGẮN + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
+    """
+
+    SHAPE = (480, 640)
+
+    def _phien(self, nghi_buoc):
+        """Session ở trạng thái LOST, có `_last_center`/`_size_ema` để `_filter_by_radius` chấm được."""
+        from src.reid import STATE_LOST
+
+        s = ReIdSession(engine=None, embedder=None, cue="object",
+                        lost_after_frames=1, goi_lai_nghi_buoc=nghi_buoc)
+        s._state = STATE_LOST
+        s._lost_age = 1
+        s._nghi_goi_lai = nghi_buoc
+        s._last_center = (320.0, 240.0)
+        s._size_ema = (100.0, 80.0)          # base = max(w, h) = 100 px
+        # `_last_obj_size` phải KHÁC None: `_filter_by_radius` trả THẲNG `pairs` khi nó rỗng/None
+        # (ca "chọn 1 frame rồi mất" ⇒ không có vùng để lọc) — quên set thì test "đạt" mà chẳng
+        # kiểm gì, đúng bẫy "xanh vì không chấm".
+        s._last_obj_size = (100, 80)
+        s._obj_refs = [np.ones(4)]           # chỉ để nhánh cue VẬT THỂ được chạy
+        self.da_do = []                      # `_lost_age` tại mỗi lần DÒ thật
+        self._o = s
+        s._match_object = self._match_gia   # không chấm descriptor: test này đo NGÂN SÁCH, không đo khớp
+        return s
+
+    def _match_gia(self, frame):
+        self.da_do.append(self._o._lost_age)
+        return -1.0, None, -1.0
+
+    @staticmethod
+    def _o_cach(px):
+        """Ô 100×80 có TÂM cách tâm vật cũ `px` px theo trục x."""
+        x = 320 + px
+        return (x - 50, 240 - 40, x + 50, 240 + 40)
+
+    def _buoc(self, s, n):
+        frame = np.zeros((480, 640, 3), np.uint8)
+        return [s._xu_ly_buoc(frame) for _ in range(n)]
+
+    def test_ban_kinh_theo_lost_age(self):
+        """Khoá CÔNG THỨC: `base × (0,75 + 0,25 × (age − 1))`; `age > search_grow_frames` (12) ⇒ toàn khung.
+
+        Khoá cả `DEFAULT_SEARCH_GROW_STEP = 0,25` — docstring cũ ghi "nở 0,5×/frame" (sai) nên đổi
+        hằng số mà không ai biết là chuyện có thể xảy ra.
+        """
+        s = self._phien(0)
+        for age, px, kept in [(1, 70, True), (1, 80, False),
+                              (2, 100, True), (2, 110, False),
+                              (7, 220, True), (7, 230, False),
+                              (12, 345, True), (12, 355, False),
+                              (13, 4000, True)]:
+            s._lost_age = age
+            got = s._filter_by_radius([(self._o_cach(px), -1.0)], self.SHAPE)
+            assert bool(got) is kept, f"age={age}, cách {px} px ⇒ kỳ vọng kept={kept}"
+
+    def test_nghi_6_buoc_thi_van_tieu_ngan_sach(self):
+        """6 bước nghỉ KHÔNG dò lần nào, nhưng `_lost_age` +6 ⇒ lần dò đầu rơi vào age 8."""
+        s = self._phien(6)
+        buoc = self._buoc(s, 6)
+        assert [b.ly_do for b in buoc] == [LY_DO_NGHI_GOI_LAI] * 6
+        assert s._lost_age == 7, "bước nghỉ vẫn cộng `_lost_age` (đếm theo FRAME, không theo lần dò)"
+        assert self.da_do == [], "6 bước nghỉ: KHÔNG lần dò nào chạy"
+        self._buoc(s, 1)
+        assert self.da_do == [8], "lần dò ĐẦU sau nghỉ chạy ở age 8 ⇒ bán kính 2,5× (250 px)"
+
+    def test_doi_chung_khong_nghi_thi_do_tu_age_2(self):
+        """`goi_lai_nghi_buoc = 0` (hành vi trước 02-12): 6 bước đó ĐỀU dò, bắt đầu ở age 2 (1,0×)."""
+        s = self._phien(0)
+        buoc = self._buoc(s, 6)
+        assert LY_DO_NGHI_GOI_LAI not in [b.ly_do for b in buoc]
+        assert self.da_do == [2, 3, 4, 5, 6, 7]
+        assert s._lost_age == 7

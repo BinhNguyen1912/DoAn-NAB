@@ -690,8 +690,18 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   `+1` ở mọi bước nghỉ, mà `_filter_by_radius` dùng `_lost_age > search_grow_frames` (12) để mở toàn
   khung. Trên `clip_be2` việc này **vô hình** (LOST từ f253 ⇒ f265 đã `_lost_age` = 13 > 12, cả hai
   nhánh đều quét toàn khung), nhưng ca **mất dấu NGẮN + vùng nền giống vật** thì số lần dò còn trong
-  bán kính hẹp giảm (tính tay: 6 → 2 lần) ⇒ **đừng nói "chỉ đổi chi phí"**. Muốn sửa thì hoặc không
-  tiêu ngân sách trong lúc nghỉ (`_lost_age -= 1`), hoặc đo ca đó trước — chưa chọn vì chưa có số.
+  bán kính hẹp giảm ⇒ **đừng nói "chỉ đổi chi phí"**. **ĐÃ CÓ SỐ + QUYẾT ĐỊNH 03-12:** bước nghỉ vẫn
+  `+1` ⇒ lần dò ĐẦU sau 6 bước nghỉ rơi vào `_lost_age` **8** với bán kính **250 px (2,5×)** thay vì
+  **age 2 / 100 px (1,0×)**, và số lần dò còn trong dải hẹp (age ≤ 12) là **5 thay vì 11** ⇒ 250 px ĐÃ
+  vượt cú nhảy 216–295 px mà dải hẹp sinh ra để chặn. **GIỮ nguyên hành vi**: `_lost_age` là "đã mất
+  dấu bao nhiêu FRAME" (đúng tên + docstring `_filter_by_radius`), còn lật sang đếm-SỐ-LẦN-DÒ là đổi
+  chất lượng bám mà repo **chưa có ca đo được** — mọi clip sẵn có đều mất dấu DÀI (`clip_be2` f253→338,
+  `chai_vaolai` 115→292) nên `_lost_age` đã > 12, hai cách cho CÙNG kết quả. Khoá bằng
+  `tests/test_reid.py::TestNganSachBanKinhTrongLucNghi` (3 test; diễn tập ĐỎ: chèn `_lost_age -= 1` vào
+  nhánh nghỉ ⇒ 1 đỏ, `search_grow_step` 0,25→0,5 ⇒ 1 đỏ, `search_grow_frames` 12→10 ⇒ 1 đỏ). Muốn lật
+  quyết định thì phải có clip mất-dấu-NGẮN + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
+  Kèm đính chính: docstring cũ ghi "nở 0,5×/frame" là **SAI** — hằng số là **0,25** (age 12 ⇒ 3,5×, không
+  phải 6,25×); đã sửa cùng commit.
 
 - **Diễn tập đột biến: backup PHẢI nằm trong repo, và phải checksum sau khi khôi phục.** `/tmp` của Git
   Bash trên Windows **không** phải `/tmp` của WSL ⇒ `cp /tmp/x.py src/y.py` trong WSL thất bại **âm
