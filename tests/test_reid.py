@@ -2243,18 +2243,25 @@ class TestNganSachBanKinhTrongLucNghi:
 
     | | nghỉ 6 bước | không nghỉ |
     |---|---|---|
-    | `_lost_age` khi dò lần đầu | **8** | **2** |
-    | bán kính lần dò đầu | **250 px** (2,5×) | **100 px** (1,0×) |
-    | số lần dò trong dải hẹp (`age ≤ 12`) | **5** | **11** |
+    | lần dò ĐẦU khi arm SỚM NHẤT có thể (age 2) | age **9** → **275 px** (2,75×) | age **3** → 125 px (1,25×) |
+    | số lần dò trong dải hẹp (`age ≤ 12`) | **4** | **10** |
+    | arm ở age **12** — mốc ĐO ĐƯỢC trên CSV | lần dò đầu age 19 ⇒ **toàn khung** | age 13 ⇒ **toàn khung** |
 
-    ⇒ KHÔNG phải "chỉ đổi chi phí": 250 px đã vượt cú nhảy 216–295 px mà dải hẹp sinh ra để chặn
-    (đo 29-10, xem docstring `_filter_by_radius`).
+    Hai dòng đầu phải nêu **tiền đề age 2**: `reacquire_confirm = 2` nên `_lost_age = 1` KHÔNG THỂ vào
+    `_reacquire` (khoá bằng `test_tien_de_arm_som_nhat_la_age_2`). Dòng thứ ba mới là mốc **đo được**:
+    `grep -l nghi_goi_lai data/*_metrics.csv` = **2/125 file** (cùng một phiên), arm ở age 12, 20, …,
+    84 ⇒ trên dữ liệu hiện có **hai cách cho CÙNG kết quả** — đó chính là lý do chưa lật được quyết
+    định bằng số, không phải vì "chưa ai đo".
 
-    **Quyết định 03-12: GIỮ hành vi này.** `_lost_age` là "đã mất dấu bao nhiêu FRAME" (tên + docstring
-    của `_filter_by_radius`), nên bước nghỉ — vẫn là frame trôi qua — cộng vào là nhất quán. Đổi sang
-    đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo **chưa có ca đo được**: mọi clip sẵn có đều mất dấu
-    DÀI (`clip_be2` f253→338, `chai_vaolai` bước 115→292) ⇒ lúc đó `_lost_age` đã > 12 nên cả hai cách
-    cho CÙNG kết quả. Muốn lật quyết định phải có clip mất-dấu-NGẮN + vật mồi (ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`).
+    ⇒ KHÔNG phải "chỉ đổi chi phí": 275 px nuốt trọn cú nhảy **216 px** và **93 %** cú **295 px** mà
+    dải hẹp sinh ra để chặn (đo 29-10, xem docstring `_filter_by_radius`).
+
+    **Quyết định 03-12: GIỮ hành vi** (`_lost_age` đếm theo FRAME, đúng tên + docstring của
+    `_filter_by_radius`). Lật sang đếm-SỐ-LẦN-DÒ là đổi chất lượng bám mà repo **chưa có ca phân biệt
+    được**: `clip_be2` CÓ 23/24 đoạn LOST ≤ 5 frame (do 24 lần `reacquired` rác reset `_lost_age`) nhưng
+    các lần arm ở đó cũng ≥ age 12, và A/B `--reid-goi-lai-nghi-buoc 6` vs `0` trên clip đó cho hai
+    nhánh **giống nhau** (đo 03-12). Cần clip mất-dấu-NGẮN + vật mồi:
+    ticket `.scratch/nghi-goi-lai/ticket-tieu-ban-kinh-tim.md`.
     """
 
     SHAPE = (480, 640)
@@ -2309,6 +2316,26 @@ class TestNganSachBanKinhTrongLucNghi:
             s._lost_age = age
             got = s._filter_by_radius([(self._o_cach(px), -1.0)], self.SHAPE)
             assert bool(got) is kept, f"age={age}, cách {px} px ⇒ kỳ vọng kept={kept}"
+
+        # Clamp theo ĐƯỜNG CHÉO: bỏ `radius = min(radius, diag)` thì cả 224 test cũ vẫn XANH (đột biến
+        # M7 sống sót, review vòng 7) — vì radius lớn nhất ở trên chỉ 350 px < 800 px. Ca dưới chạm clamp.
+        s._size_ema = (1000.0, 1000.0)       # base 1000 ⇒ age 12 muốn 3500 px, phải kẹp về 800
+        s._lost_age = 12
+        assert s._filter_by_radius([(self._o_cach(750), -1.0)], self.SHAPE), "750 < đường chéo 800"
+        assert not s._filter_by_radius([(self._o_cach(850), -1.0)], self.SHAPE), \
+            "850 > 800 ⇒ phải bị kẹp theo đường chéo khung"
+
+    def test_tien_de_arm_som_nhat_la_age_2(self):
+        """`reacquire_confirm = 2` ⇒ `_lost_age = 1` KHÔNG THỂ arm; sớm nhất là age 2.
+
+        Bảng số ở docstring lấy mốc **age 2** vì đúng lý do này (review vòng 7 bắt: bảng cũ dùng age 1
+        là ca BẤT KHẢ). Nếu ai hạ `reacquire_confirm` xuống 1 thì mốc đổi thành age 1 và bảng phải tính
+        lại ⇒ khoá luôn giá trị mặc định.
+        """
+        s = self._phien(6)
+        assert s.reacquire_confirm == 2, "hạ xuống 1 ⇒ arm sớm nhất là age 1, bảng số phải tính lại"
+        assert s._confirm(self._o_cach(10)) is False, "age 1: mới 1 frame cùng chỗ ⇒ `cho_xac_nhan`"
+        assert s._confirm(self._o_cach(10)) is True, "age 2: đủ 2 frame ⇒ mới vào được `_reacquire`"
 
     def test_nghi_6_buoc_thi_van_tieu_ngan_sach(self):
         """6 bước nghỉ KHÔNG dò lần nào, nhưng `_lost_age` +6 ⇒ lần dò đầu rơi vào age 8."""

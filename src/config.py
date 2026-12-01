@@ -71,7 +71,7 @@ DEFAULTS = {
     # Đo thật 29-10 có nhãn người dùng: 4 lần nhận lại SAI (dấu ly → bám bóng đèn) chỉ 0,48–0,62
     # dù cosine 0,78–0,99, nhưng có lần mất dấu dài NCC của ca ĐÚNG chỉ 0,55 → bật 0,70 chặn nhầm.
     "reid_search_grow_frames": 12,  # số frame lost tìm trong vùng hẹp quanh chỗ cũ trước khi mở rộng
-    "reid_search_grow_step": 0.25,  # bán kính tìm = max(w,h) × (0,75 + 0,25 × số frame lost)
+    "reid_search_grow_step": 0.25,  # bán kính tìm = max(w,h) × (0,75 + 0,25 × (số frame lost − 1))
     # ---- Chống "bám nhầm rồi kẹt" (bug thật 27-10) ----
     # SAM 2 hay "tưởng tượng" mask khi vật đã rời khung (đo: mask 782 px nhưng score = -4,98)
     "lost_score_threshold": 0.0,   # score ≤ ngưỡng này → coi như KHÔNG thấy vật

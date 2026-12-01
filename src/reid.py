@@ -73,7 +73,7 @@ DEFAULT_OBJ_TEMPLATES_MAX = 4
 # Lưu ý: mẫu tham chiếu (`_obj_refs`) và template NCC (`_obj_templates`) đều phải qua cổng
 # "không chạm mép" — mask rác của SAM 2 (đo 04-11: 71×10 / 117×46) làm cos sai lệch
 # không lọc được ở tầng chấm điểm (cos(bbox-rác vs vùng-nền) = 0,798!)
-DEFAULT_SEARCH_GROW_STEP = 0.25    # bán kính tìm = max(w,h) × (0,75 + 0,25 × số frame lost)
+DEFAULT_SEARCH_GROW_STEP = 0.25    # bán kính tìm = max(w,h) × (0,75 + 0,25 × (số frame lost − 1))
 # TỰ PHỤC HỒI (không cần người dùng bấm r): nếu ô bao NHẢY BẤT THƯỜNG giữa 2 frame (dấu hiệu bám
 # sang vật khác), hệ thống tự reset engine + về trạng thái tìm lại, GIỮ ký ức vật (mẫu tham chiếu)
 # để tự nhận diện lại. Ngưỡng = bội số của đường chéo ô bao trước đó.
@@ -1206,11 +1206,12 @@ class ReIdSession:
         """Chỉ giữ ứng viên trong bán kính nở dần quanh vị trí vật ở lần thấy cuối.
 
         Lý do (bug thật 29-10): ngay frame đầu mất dấu mà quét toàn khung thì ứng viên khớp mờ
-        ở bất kỳ đâu (bóng đèn, tay nắm cửa...) sẽ được chọn. Vùng tìm bắt đầu hẹp
-        (`0,75 ×` cạnh vật) rồi nở `search_grow_step` (**mặc định 0,25×**, không phải 0,5× như
-        comment cũ ghi) mỗi frame, quá `search_grow_frames` (12) thì mở toàn khung
-        ⇒ bán kính đi từ `0,75×` (age 1) tới `3,5×` (age 12). Công thức + hệ quả của bước NGHỈ dò
-        lại được khoá bằng `TestNganSachBanKinhTrongLucNghi` (xem `_nghi_goi_lai`).
+        ở bất kỳ đâu (bóng đèn, tay nắm cửa...) sẽ được chọn. **BÁN KÍNH** tìm (không phải độ rộng
+        vùng: hộp tìm rộng gấp đôi bán kính) bắt đầu ở `0,75 ×` cạnh vật rồi nở `search_grow_step`
+        (**mặc định 0,25×**, không phải 0,5× như comment cũ ghi) mỗi frame, quá
+        `search_grow_frames` (12) thì mở toàn khung ⇒ bán kính đi từ `0,75×` (age 1) tới `3,5×`
+        (age 12). Công thức + hệ quả của bước NGHỈ dò lại được khoá bằng
+        `TestNganSachBanKinhTrongLucNghi` (xem `_nghi_goi_lai`).
         """
         if self._last_center is None or not self._last_obj_size:
             return pairs
