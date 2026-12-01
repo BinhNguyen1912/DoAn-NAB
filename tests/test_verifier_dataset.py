@@ -10,6 +10,7 @@ Ba loại lỗi phải bị chặn bằng máy, vì mắt không thấy:
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import pathlib
 import sys
@@ -587,3 +588,119 @@ class TestGiayDoBangDongHoDonDieu:
         assert dh.so_lan_perf == 2, f"phải đúng 2 lần đọc `perf_counter` (được {dh.so_lan_perf})"
         assert dh.so_lan_time == 0, "`chay_mot_seed` không được đọc `time.time()`"
         assert dh.so_lan_monotonic == 0, "`chay_mot_seed` không được đọc `monotonic()`"
+
+
+def _anh_nhieu(duong: pathlib.Path, seed: int) -> None:
+    """Ảnh 64×64 CÓ texture: bộ phân loại ngố dùng độ lệch chuẩn pixel ⇒ ảnh trơn cho std = 0."""
+    rng = np.random.default_rng(seed)
+    build.cv2.imwrite(str(duong), rng.integers(0, 255, (64, 64, 3), dtype=np.uint8))
+
+
+class TestDatasetTuKhai:
+    """Artifact phải tự khai DỮ LIỆU ĐÃ ĐỌC (sha256 manifest + nhóm từng split), không chỉ `lenh`.
+
+    Bối cảnh thật (`.scratch/verifier/ticket-provenance-dataset-verifier.md`):
+    `data/verifier_baseline_metrics.json` có `lenh` **trần** `scripts/train_verifier.py`, mà mặc định
+    của script đọc `data/verifier/manifest.jsonl`; một lần build KHÔNG log (26-11 18:38) ghi đè đúng
+    file đó bằng bản chia NGÀY ⇒ **cùng `lenh`, khác dữ liệu**, và trước bản sửa này artifact không có
+    cách nào cho biết nó đã train trên partition nào.
+    """
+
+    @staticmethod
+    def _man(p: pathlib.Path, dong: list[dict]) -> pathlib.Path:
+        p.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in dong),
+                     encoding="utf-8")
+        return p
+
+    def test_split_nhom_phan_biet_chia_theo_ngay_va_chia_theo_phien(self, tmp_path):
+        """Cùng 6 dòng mẫu, khác ĐÚNG cột `nhom` — hai cách chia phải ra `split_nhom` khác nhau."""
+        goc = tmp_path / "ds"
+        goc.mkdir()
+        phien = ["demoip_1104-080000", "demoip_1104-090000",
+                 "demoip_1105-080000", "demoip_1105-090000"]
+        co_ban = [{"phien": p, "nhan": i % 2, "split": "train", "anh": f"{i}.jpg"}
+                  for i, p in enumerate(phien)]
+        # (a) chia theo NGÀY: val = cả ngày 1105 (2 phiên)
+        theo_ngay = [dict(m, nhom=m["phien"][7:11],
+                          split="val" if m["phien"].startswith("demoip_1105") else "train")
+                     for m in co_ban]
+        # (b) chia theo PHIÊN: val = đúng 1 phiên
+        mot_phien = [dict(m, nhom=m["phien"],
+                          split="val" if m["phien"] == "demoip_1105-080000" else "train")
+                     for m in co_ban]
+        m_ngay = self._man(tmp_path / "ngay.jsonl", theo_ngay)
+        m_phien = self._man(tmp_path / "phien.jsonl", mot_phien)
+
+        d_ngay = train.thong_tin_dataset(m_ngay, goc, theo_ngay)
+        d_phien = train.thong_tin_dataset(m_phien, goc, mot_phien)
+
+        assert d_ngay["split_nhom"]["val"] == ["1105"]
+        assert d_phien["split_nhom"]["val"] == ["demoip_1105-080000"]
+        assert d_ngay["split_nhom"]["train"] == ["1104"]
+        # sha là của ĐÚNG file đã đọc (hai file khác nội dung ⇒ khác sha)
+        assert d_ngay["manifest_sha256"] == hashlib.sha256(m_ngay.read_bytes()).hexdigest()
+        assert d_phien["manifest_sha256"] == hashlib.sha256(m_phien.read_bytes()).hexdigest()
+        assert d_ngay["manifest_sha256"] != d_phien["manifest_sha256"]
+        assert d_ngay["so_dong_doc_duoc"] == 4
+
+    def test_manifest_bien_mat_thi_sha_la_None_khong_bia(self, tmp_path):
+        d = train.thong_tin_dataset(tmp_path / "khong_ton_tai.jsonl", tmp_path, [])
+        assert d["manifest_sha256"] is None
+        assert d["dau_van_tay_tren_dia"] is None
+        assert d["split_nhom"] == {"train": [], "val": []}
+
+    def test_dau_van_tay_chi_la_trang_thai_TREN_DIA(self, tmp_path):
+        """`dau_van_tay_tren_dia` đọc từ `goc` — nó KHÔNG được dùng để suy partition (nguồn: sha256)."""
+        (tmp_path / ".dau_van_tay").write_text("abc123\n", encoding="utf-8")
+        d = train.thong_tin_dataset(tmp_path / "m.jsonl", tmp_path, [])
+        assert d["dau_van_tay_tren_dia"] == "abc123"
+
+    def test_artifact_train_tu_khai_dataset_va_tham_so_hieu_luc(self, tmp_path, monkeypatch):
+        """Chạy `main()` thật trên manifest tự viết ⇒ artifact phải mang sha + nhóm + tham số ĐÃ PHÂN GIẢI."""
+        goc = tmp_path / "ds"
+        goc.mkdir()
+        for i in range(4):
+            _anh_nhieu(goc / f"{i}.jpg", i)
+        dong = [{"phien": "p1", "nhan": 0, "split": "train", "anh": "0.jpg", "nhom": "1104"},
+                {"phien": "p1", "nhan": 1, "split": "train", "anh": "1.jpg", "nhom": "1104"},
+                {"phien": "p2", "nhan": 0, "split": "val", "anh": "2.jpg", "nhom": "1105"},
+                {"phien": "p2", "nhan": 1, "split": "val", "anh": "3.jpg", "nhom": "1105"}]
+        man = self._man(tmp_path / "manifest.jsonl", dong)
+        art = tmp_path / "art.json"
+
+        # `git status` trên /mnt/d mất 8,7–9,7 s (AGENTS §6); bootstrap 1000 lần không liên quan test này;
+        # `torch.optim.Adam` kéo lazy import `torch._dynamo` ~10 s ⇒ stub cả ba (như test đồng hồ).
+        monkeypatch.setattr(train, "git", lambda *a, **k: "")
+        monkeypatch.setattr(train, "auc_theo_cum",
+                            lambda *a, **k: {"auc": 0.5, "n": 2, "so_nhom": 1,
+                                             "so_lan_hop_le": 1, "ci95": [0.5, 0.5]})
+        monkeypatch.setattr(train, "auc_tung_phien",
+                            lambda y, p, nhom: {"auc_trung_binh_phien": 0.5, "tung_phien": {}})
+
+        class _OptGia:
+            def __init__(self, *a, **k):
+                pass
+
+            def zero_grad(self, *a, **k):
+                pass
+
+            def step(self, *a, **k):
+                pass
+
+        monkeypatch.setattr(train.torch.optim, "Adam", _OptGia)
+        monkeypatch.setattr(sys, "argv", ["train_verifier.py", "--manifest", str(man),
+                                          "--goc", str(goc), "--seeds", "0", "--epochs", "1",
+                                          "--metrics", str(art)])
+        assert train.main() == 0
+        d = json.loads(art.read_text(encoding="utf-8"))
+
+        assert d["so_mau"] == {"train": 2, "val": 2, "val_am": 1, "val_duong": 1, "val_phien": 1}
+        ds = d["dataset"]
+        assert ds["manifest_sha256"] == hashlib.sha256(man.read_bytes()).hexdigest(), \
+            "artifact phải khai sha256 của ĐÚNG manifest đã đọc"
+        assert ds["manifest"] == str(man)
+        assert ds["split_nhom"] == {"train": ["1104"], "val": ["1105"]}
+        ts = d["tham_so_hieu_luc"]
+        assert ts["manifest"] == str(man) and ts["epochs"] == 1 and ts["seeds"] == [0]
+        assert ts["metrics"] == str(art)
+        assert ts["nhom_theo"] == "ngay", "giá trị MẶC ĐỊNH cũng phải được ghi (lenh trần không có nó)"

@@ -32,6 +32,7 @@ cùng phòng/cùng vật ⇒ điểm val khi đó là **cận trên**, phải d�
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import pathlib
 import random
@@ -183,6 +184,42 @@ def doc_manifest(p: pathlib.Path, goc: pathlib.Path) -> list[dict]:
                 thieu += 1
     if ra:
         ra[0]["_so_anh_thieu"] = thieu
+    return ra
+
+
+def thong_tin_dataset(duong_manifest: pathlib.Path, goc: pathlib.Path, mau: list[dict]) -> dict:
+    """Dataset ĐÃ ĐỌC tự khai bằng NỘI DUNG — KHÔNG suy từ `lenh`.
+
+    Vì sao có (ticket `.scratch/verifier/ticket-provenance-dataset-verifier.md`):
+    `verifier_baseline_metrics.json` ghi `lenh = scripts/train_verifier.py` **trần**, mà mặc định của
+    script đọc `data/verifier/manifest.jsonl`; đúng file đó bị một lần build KHÔNG log ghi đè
+    (26-11 18:38) ⇒ **cùng `lenh`, khác dữ liệu**, và trước bản sửa này artifact không có cách nào cho
+    biết nó đã train trên partition nào.
+
+    `split_nhom` phân biệt hai cách chia bằng SỐ trên cùng dữ liệu: chia theo NGÀY cho val 2 nhóm,
+    chia theo PHIÊN cho val 6 nhóm. `dau_van_tay_tren_dia` chỉ là giá trị đọc được trong thư mục gốc,
+    do lần build CUỐI ghi ⇒ có thể KHÔNG mô tả manifest đang đọc (đúng triệu chứng #4 của ticket);
+    nguồn sự thật là `manifest_sha256`.
+    """
+    ra = {
+        "manifest": str(duong_manifest),
+        "goc": str(goc),
+        "so_dong_doc_duoc": len(mau),
+        "manifest_sha256": None,
+        "dau_van_tay_tren_dia": None,
+        "split_nhom": {s: sorted({str(m.get("nhom")) for m in mau if m["split"] == s})
+                       for s in ("train", "val")},
+    }
+    try:
+        ra["manifest_sha256"] = hashlib.sha256(
+            pathlib.Path(duong_manifest).read_bytes()).hexdigest()
+    except OSError:
+        pass  # manifest mất giữa chừng ⇒ None ("chưa đọc được"), không bịa
+    try:
+        ra["dau_van_tay_tren_dia"] = (pathlib.Path(goc) / ".dau_van_tay").read_text(
+            encoding="utf-8").strip() or None
+    except OSError:
+        pass
     return ra
 
 
@@ -386,6 +423,13 @@ def main() -> int:
         print("manifest rỗng — chạy scripts/build_verifier_dataset.py trước", file=sys.stderr)
         return 1
     seeds = [int(x) for x in args.seeds.split(",") if x.strip()]
+    # `lenh` (sys.argv) KHÔNG chứa giá trị MẶC ĐỊNH ⇒ "lenh trần" là gốc của ticket provenance 03-12.
+    # `tham_so_hieu_luc` ghi giá trị ĐÃ PHÂN GIẢI, `dataset` ghi dữ liệu ĐÃ ĐỌC.
+    dataset = thong_tin_dataset(ROOT / args.manifest, goc, mau)
+    tham_so = {"manifest": args.manifest, "goc": args.goc, "epochs": args.epochs,
+               "batch": args.batch, "lr": args.lr, "seeds": seeds,
+               "nhom_theo": args.nhom_theo, "min_am_nhom": args.min_am_nhom,
+               "metrics": args.metrics}
     if args.loao:
         loao = chay_loao(mau, args, seeds)
         payload = {
@@ -398,6 +442,8 @@ def main() -> int:
             "epochs": args.epochs, "batch": args.batch, "lr": args.lr, "seeds": seeds,
             "min_am_nhom": args.min_am_nhom, "nhom_theo": args.nhom_theo,
             "so_mau_tong": len(mau), "so_anh_thieu": mau[0].get("_so_anh_thieu", 0) if mau else 0,
+            "tham_so_hieu_luc": tham_so,
+            "dataset": dataset,
             **loao,
             "chiet_giai": (
                 f"leave-one-{'NGÀY' if args.nhom_theo == 'ngay' else 'PHIÊN'}-out: mỗi lượt bỏ HẲN "
@@ -452,6 +498,8 @@ def main() -> int:
         "git_dirty_code": bool(git("status", "--porcelain", "--", ".", ":!data")),
         "epochs": args.epochs, "batch": args.batch, "lr": args.lr, "seeds": seeds,
         "so_anh_thieu": mau[0].get("_so_anh_thieu", 0),
+        "tham_so_hieu_luc": tham_so,
+        "dataset": dataset,
         "bootstrap": {"n_lan": 1000, "so_lan_hop_le_seed_dau": cac_lan[0]["val"]["so_lan_hop_le"],
                       "ghi_chu": "resample không rút được phiên có ÂM bị bỏ ⇒ CI95 hơi HẸP so với thực"},
         "so_mau": {"train": len(tr), "val": len(va),
