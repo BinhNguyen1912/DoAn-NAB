@@ -257,6 +257,8 @@ chênh 2–3× theo tải) ⇒ đã sửa tại chỗ kèm dấu ĐÍNH CHÍNH.
   throughput gồm cả bước tìm" — chưa chọn vì chưa đo ca nào phụ thuộc.
 - [ ] `src/tracker_engine.py:349` đo `elapsed_ms` bằng `time.time()` trong khi `src/reid.py` dùng
   `perf_counter()` — hai đồng hồ trong cùng một cột CSV (P3, không phải lỗi chức năng).
+- [x] Artifact khớp CSV: `scripts/gop_chi_phi_bi_vu.py --out` + `tests/test_chi_phi_bi_vu.py` (khoá
+  "dựng lại ra đúng file đã commit"); diễn tập: sửa 1 số trong artifact ⇒ test ĐỎ.
 - [ ] Artifact mới chưa có dòng trong `scripts/so_lieu_bao_cao.py` REGISTRY ⇒ bảng
   `docs/so-lieu-bao-cao.md` (nơi có cột CẤM TRÍCH THÀNH) chưa cảnh báo cho `search_mean_ms` 68,9–80,9.
 - [ ] `_auto_recover` vẫn ghi `elapsed_ms = 0` (nó KHÔNG gọi model — đúng), nhưng nhánh `nghi_goi_lai`
