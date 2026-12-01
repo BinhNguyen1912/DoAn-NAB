@@ -417,19 +417,29 @@ class TestDongHoDoThoiGian:
     """
 
     class _DongHoNhay:
+        """Đồng hồ giả: `time()` VÀ `monotonic()` đều nhảy 1 h mỗi lần đọc; chỉ `perf_counter()` thật.
+
+        `monotonic()` cũng phải nhảy (review vòng 6, P3): bản đầu cho nó trả đồng hồ thật nên đột
+        biến `perf_counter → monotonic` SỐNG SÓT — test chỉ khoá "không phải `time.time()`", trong
+        khi luật của repo là "mọi số đo thời lượng dùng `perf_counter()`".
+        """
+
         def __init__(self):
             self._gia = 1_000_000.0
             self._that = time.perf_counter
 
-        def time(self):
+        def _nhay(self):
             self._gia += 3600.0
             return self._gia
 
-        def perf_counter(self):
-            return self._that()
+        def time(self):
+            return self._nhay()
 
         def monotonic(self):
-            return time.monotonic()
+            return self._nhay()
+
+        def perf_counter(self):
+            return self._that()
 
     def _engine(self):
         from unittest.mock import MagicMock
@@ -470,6 +480,7 @@ class TestDongHoDoThoiGian:
         r1 = eng.process(frame)
 
         for r in (r0, r1):
-            # Bản CŨ (time.time) cho ~3,6e6 ms ở đây.
-            assert r.elapsed_ms < 5_000, f"elapsed_ms = {r.elapsed_ms} ⇒ vẫn dùng time.time()"
+            # Bản CŨ (time.time) VÀ đột biến `monotonic()` đều cho ~3,6e6 ms ở đây.
+            assert r.elapsed_ms < 5_000, (
+                f"elapsed_ms = {r.elapsed_ms} ⇒ đo bằng đồng hồ KHÔNG phải `perf_counter`")
         assert r1.pre_ms is not None and r1.pre_ms < 5_000

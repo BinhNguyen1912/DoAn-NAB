@@ -64,9 +64,26 @@ class SessionSummary:
     total_frames: int
     latencies_ms: list = field(default_factory=list)
 
+    def note(self, result) -> None:
+        """Ghi 1 mẫu độ trễ — CHỈ khi bước đó ĐO ĐƯỢC thời gian engine (`elapsed_ms > 0`).
+
+        Bước nghỉ dò lại (`nghi_goi_lai`, `_lost_result()`) trả `elapsed_ms = 0.0` vì KHÔNG chạy
+        model; gộp số 0 giả đó vào `mean_ms` làm `effective_fps` in ra cuối phiên CAO hơn thực. Đo
+        trên CSV đã commit (`data/chi_phi_bi_vu_2026-12-02_lan1_metrics.csv`, 441 dòng, 54 mẫu 0):
+        cửa sổ 30 mẫu kiểu cũ đạt **52,07 FPS** còn lọc mẫu 0 chỉ **12,73 FPS** (lan2: 60,30 /
+        14,69) — cùng luật với `Visualizer.consume` (02-12).
+
+        KHÁC `metrics_logger.mean_latency_ms` (chỉ frame `tracking`): ở đây tính cả bước đóng băng
+        CÓ chi phí thật (`mask_thap` ~123–140 ms). Hai đại lượng có tên riêng — đừng trộn mẫu của
+        đại lượng này sang đại lượng kia.
+        """
+        elapsed = float(getattr(result, "elapsed_ms", 0.0) or 0.0)
+        if elapsed > 0:
+            self.latencies_ms.append(elapsed)
+
     @property
     def mean_ms(self) -> float:
-        """Độ trễ trung bình (ms). `0.0` khi chưa có mẫu — xem `mean_n` trước khi trích (ticket #32)."""
+        """Độ trễ trung bình (ms) trên các bước ĐO ĐƯỢC. `0.0` khi chưa có mẫu — đọc `mean_n` (ticket #32)."""
         return float(np.mean(self.latencies_ms)) if self.latencies_ms else 0.0
 
     @property
@@ -245,7 +262,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
         cand_sinh = cand_ncc_loai = None
         ly_do = None                               # lý do quyết định (`Step.ly_do`, 02-12)
         img = _annotate(frame, result, visualizer, state)
-        summary.latencies_ms.append(result.elapsed_ms)
+        summary.note(result)
         summary.total_frames += 1
         if on_frame is not None and on_frame(img, result) is False:
             return summary
@@ -290,7 +307,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                                          cand_n=cand_n, cand_sinh_n=cand_sinh,
                                          cand_ncc_loai=cand_ncc_loai, ly_do=ly_do))
             img = _annotate(frame, result, visualizer, state, reid_score, reid_vetoed)
-            summary.latencies_ms.append(result.elapsed_ms)
+            summary.note(result)
             summary.total_frames += 1
             if on_frame is not None and on_frame(img, result) is False:
                 break

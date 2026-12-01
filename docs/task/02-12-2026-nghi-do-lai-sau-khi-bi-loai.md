@@ -282,20 +282,69 @@ Ba việc rẻ, nhưng cả ba đều phải **đo được triệu chứng trư
 
 | Nợ | Sửa | Bằng chứng (diễn tập) |
 |---|---|---|
-| `visualizer._latencies` cộng cả bước không chạy model | chỉ ghi mẫu `elapsed_ms > 0` | Bước nghỉ 0,0 ms kéo `mean` 100 → 50 ms ⇒ `effective_fps` **10 → 20 FPS GIẢ** đúng lúc mất dấu. `TestCuaSoDoTreChiGhiMauDoDuoc` (3 test); đột biến bỏ chốt ⇒ **ĐỎ** (`50.0 == 100.0`) |
+| `visualizer._latencies` cộng cả bước không chạy model | chỉ ghi mẫu `elapsed_ms > 0` | Đo trên CSV đã commit (441 dòng, **54 mẫu 0**): cửa sổ 30 mẫu kiểu cũ đạt **52,07 FPS**, lọc mẫu 0 còn **12,73 FPS** (lan2: **60,30 → 14,69**). `TestCuaSoDoTreChiGhiMauDoDuoc` (3 test); đột biến bỏ chốt ⇒ **ĐỎ** (`50.0 == 100.0`) |
 | `tracker_engine` đo bằng `time.time()` | cả 4 phép đo → `perf_counter()` | Đồng hồ giả nhảy 1 h/lần đọc ⇒ bản cũ trả **3 600 000 ms** cho frame 64×64 (`TestDongHoDoThoiGian`, **ĐỎ**). Đồng hồ này nuôi CSV, `run_info`, HUD và watchdog `max(15 s, 4 × vos_ms)` |
 | Artifact chưa vào bảng số báo cáo | 2 dòng `REGISTRY` + sinh lại `docs/so-lieu-bao-cao.md` | `test_doc_da_commit_khop_artifact` **đỏ** trước khi sinh lại, xanh sau |
 
 **Vì sao KHÔNG lọc theo `state`:** đường `--no-reid` (mặc định `./run demoip`) không có state để
-truyền (`smooth_display:481`: `_reid_state = None`) ⇒ lọc theo state chỉ đúng nửa đường, còn bẫy thật
-(số 0 giả) vẫn nguyên. Bước `mask_thap` mang chi phí THẬT nên **phải** vào cửa sổ — HUD tụt lúc dò lại
-là trung thực, không phải lỗi.
+truyền (`src/smooth_display.py:169`, `InferenceWorker.__init__` đặt `_reid_state = None`) ⇒ lọc theo
+state chỉ đúng nửa đường, còn bẫy thật (số 0 giả) vẫn nguyên. Bước `mask_thap` mang chi phí THẬT nên
+**phải** vào cửa sổ — HUD tụt lúc dò lại là trung thực, không phải lỗi.
 
 **Không đổi hành vi bám:** không chạm `src/reid.py`; `mIoU`/`reacquired` không đổi; `elapsed_ms` chỉ
 khác GIÁ TRỊ khi đồng hồ hệ thống nhảy (hai lần chạy liền nhau cho cùng số như trước).
 
 **Kiểm chứng:** `ruff` xanh · `pytest` 146 test liên quan RC=0 · 2/2 diễn tập đột biến ĐỎ (backup
 trong repo, `md5sum` khớp sau khôi phục) · `check_artifact_provenance.py --nghiem` 0 lỗi.
+
+## 🔁 Bổ sung 4 — review độc lập vòng 6 (và hai P1 nó bắt được)
+
+Reviewer độc lập (agent `rev6`, chỉ đọc, phạm vi `git diff 54ff4ae..ed8f0e1`) tự chạy lại cổng:
+`so_lieu_bao_cao.py --check` OK · `pytest` 3 + 1 + 38 test xanh · `check_artifact_provenance.py
+--nghiem` = *177 artifact · 159 ok · 0 lệch · 18 đã-biết · 0 lỗi schema*. Kết luận: **0 P0**, nhưng
+cả ba tuyên bố "gate xanh" của tôi thì đúng còn **câu chữ thì mạnh hơn code** ở 2 chỗ.
+
+**P1-1 — cửa sổ THỨ BA vẫn ăn mẫu 0, và nó chính là con số in ra cuối phiên.**
+`SessionSummary.latencies_ms` (`live_pipeline.py:248,:293`) append **mọi** frame, nên bước nghỉ 0,0 ms
+vẫn vào mean: reviewer tính trên CSV đã commit 129,3 ms/**7,74 FPS** (kiểu cũ) vs 153,5/**6,51**
+(`metrics_logger`) vs 147,3/**6,79** (kiểu Visualizer mới) — một phiên in **hai** "FPS hiệu dụng" khác
+nhau, lệch 19 %, ngay cạnh tuyên bố "ba mẫu số không được trộn" mà tôi vừa viết. Nay có
+`SessionSummary.note(result)` (cùng luật `elapsed_ms > 0`), nhãn in đổi thành *"FPS hiệu dụng (chỉ bước
+ĐO ĐƯỢC)"* + 1 dòng nói rõ `mean_latency_ms` là đại lượng khác. Test: `TestMauKhongDoDuocKhongVaoMean`
+(2); `tests/test_live_pipeline.py:39` đổi sang `mean_n == total_frames` (engine thật ⇒ mọi bước đều đo).
+
+**P1-2 — artifact còn câu "engine đo bằng `time.time()`" sau khi chính tôi đổi sang `perf_counter()`.**
+Câu đó do `scripts/gop_chi_phi_bi_vu.py` sinh, và dòng REGISTRY mới lại dẫn người đọc tới đúng artifact
+ấy. Test rebuild **không bắt** vì nó chỉ so `chi_tiet`/`tom_tat`. Nay: sửa câu (nêu rõ artifact đo ở
+`ff3657c`, từ `ed8f0e1` dùng `perf_counter()`, **giá trị không đổi**), sinh lại artifact, và
+`tests/test_chi_phi_bi_vu.py` so **toàn bộ payload**.
+
+**P2/P3 đã sửa (cùng commit):**
+
+| Việc | Sửa |
+|---|---|
+| Bằng chứng (a) là ví dụ tổng hợp 2 mẫu nhưng ghi "Đo:" | Thay bằng số thật, tự tính lại và **khớp từng chữ số** với reviewer: **52,07 → 12,73 FPS** (lan1), **60,30 → 14,69** (lan2) |
+| Test đồng hồ giả không phân biệt `perf_counter` vs `monotonic` (đột biến SỐNG SÓT) | `_DongHoNhay.monotonic()` cũng nhảy 1 h ⇒ đột biến `perf_counter → monotonic` nay **ĐỎ** |
+| `tom_tat` trộn `sorted()` với thứ tự lần chạy ⇒ ghép theo chỉ số là đọc lan1 thành lan2 | `cac_lan` → dict `{lan1, lan2}` (và `chi_phi_buoc_tim_khac_median_ms` cùng dạng) |
+| Cột "CẤM trích thành" có số gõ tay không truy được ("223 ms") | Dùng số CÓ trong artifact: lan1 140,4 · lan2 123,3; ngoại lai **612 ms** (`canh_bao`) |
+| Dẫn sai dòng để chứng minh "`--no-reid` không có state" (`smooth_display:481` là nhánh LỖI) | `src/smooth_display.py:169` (`InferenceWorker.__init__`) |
+| Tuyên bố "(c) `test_doc_da_commit_khop_artifact` bắt đúng ca này" | Sai chiều: nó khoá *doc ↔ REGISTRY*, KHÔNG khoá *độ phủ* (177 artifact vs ~32 dòng REGISTRY). Đã ghi đúng vào AGENTS §6 |
+
+**P3 chưa làm (ghi lại, không im lặng):**
+1. `_latencies` **không có mốc thời gian** ⇒ khối mất dấu dài làm HUD khai nhịp của QUÁ KHỨ vô hạn.
+   Reviewer đo khối 0 ms dài nhất trong 2 phiên = **6 bước** (frame 266–272, lan1) nên ảnh hưởng nhỏ;
+   sửa (gắn `monotonic()` + hết hạn như `_cat_qua_khu`) đổi nghĩa HUD ⇒ làm thành ticket riêng.
+2. Chưa có test "artifact mới PHẢI có dòng REGISTRY" (cần allowlist cho ~145 artifact cũ).
+3. `scripts/build_verifier_dataset.py:350`, `scripts/train_verifier.py:241` vẫn ghi `"giay"` bằng
+   `time.time()` vào `data/verifier_*_metrics.json` ⇒ đã hạ câu luật xuống "số đi vào CSV/artifact
+   của **phiên live**" và ghi nợ này ngay trong AGENTS §6.
+
+**Diễn tập đột biến của đơn vị này (3/3 ĐỎ, backup trong repo, `md5sum` khớp sau khôi phục):**
+bỏ chốt trong `SessionSummary.note` ⇒ `[100.0, 0.0] == [100.0]` đỏ · `perf_counter → monotonic` ⇒
+3 600 000 ms đỏ · sửa 1 chữ trong `canh_bao` của artifact ⇒ test so toàn payload đỏ.
+
+**Kiểm chứng sau khi sửa:** `ruff` xanh · 43 test liên quan RC=0 · làn nhanh 4/4 lô RC=0 ·
+provenance 0 lỗi schema · artifact + `docs/so-lieu-bao-cao.md` sinh lại.
 
 ## 📚 Tài liệu tham khảo
 

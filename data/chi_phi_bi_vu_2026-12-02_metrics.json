@@ -94,16 +94,16 @@
   ],
   "tom_tat": {
     "chi_phi_bi_vu_median_ms": {
-      "cac_lan": [
-        123.3,
-        140.4
-      ],
+      "theo_lan": {
+        "lan1": 140.4,
+        "lan2": 123.3
+      },
       "n_moi_lan": 9
     },
-    "chi_phi_buoc_tim_khac_median_ms": [
-      44.9,
-      53.9
-    ],
+    "chi_phi_buoc_tim_khac_median_ms": {
+      "lan1": 53.9,
+      "lan2": 44.9
+    },
     "search_mean_ms": [
       80.9,
       68.9
@@ -129,8 +129,8 @@
   "canh_bao": [
     "`search_mean_ms` từ 02-12 KHÔNG so được với số trước 02-12: trước đó hai nhánh VỨT bị ép `elapsed_ms = 0` nên bị loại khỏi mẫu (`latency_ms > 0`). Cột `search_mean_ms_dinh_nghia_cu` là số SUY từ chính CSV này (loại hai nhánh đó) ⇒ chênh giữa hai cột = phần chi phí trước đây bị bỏ.",
     "Cột `latency_ms` của MỌI dòng LOST nay đo từ **đầu BƯỚC** (cue MẶT + `_match_object` + `engine.start()` + `engine.reset()`), không phải riêng `engine.start()`. Trước commit `ff3657c` dòng `mask_thap` đo riêng `engine.start()` nên HỤT 31–45 % (review vòng 5) — con số của bản artifact đầu tiên (96,6 / 78,5 ms) là số của thang CŨ, đừng trộn.",
-    "`elapsed_ms` là chi phí ENGINE của bước (gồm cả tìm ứng viên), KHÔNG phải độ trễ hiển thị của phiên: không gồm đọc frame / vẽ / ghi. `TrackingResult.elapsed_ms` của đường `process()` do `tracker_engine` đo bằng `time.time()` và **không** gồm `pre_ms`.",
-    "`[kết quả] … mean/FPS` mà `tools/run_live.py` in ra (tính trên MỌI frame) và `phuc_hoi_ms` của `scripts/benchmark_reid_longterm.py` (tổng `latency_ms` trong cửa sổ phục hồi) CŨNG dịch theo thay đổi này ⇒ đừng so trước/sau 02-12. `summary.mean_latency_ms` thì KHÔNG đổi (nó chỉ lấy frame không frozen).",
+    "`elapsed_ms` là chi phí ENGINE của bước (gồm cả tìm ứng viên), KHÔNG phải độ trễ hiển thị của phiên: không gồm đọc frame / vẽ / ghi, và **không** gồm `pre_ms`. ĐỒNG HỒ: artifact này đo tại `git_rev ff3657c`, khi `tracker_engine` còn dùng `time.time()`; từ `ed8f0e1` engine đo bằng `perf_counter()` ⇒ **giá trị không đổi** (cùng thang ms; chỉ khác là không còn nhảy theo đồng hồ hệ thống) nên vẫn so được hai bên.",
+    "`[kết quả] … mean/FPS` của `tools/run_live.py` dịch HAI lần: 02-12 nó tính trên MỌI frame (gồm bước nghỉ 0,0 ms), từ `ed8f0e1` chỉ tính bước ĐO ĐƯỢC (`SessionSummary.note`) ⇒ đừng so trước/sau hai mốc đó. `phuc_hoi_ms` của `scripts/benchmark_reid_longterm.py` (tổng `latency_ms` trong cửa sổ phục hồi) dịch theo mốc 02-12. `summary.mean_latency_ms` (metrics_logger, chỉ frame `tracking`) KHÔNG đổi.",
     "`search_n` vẫn gồm 2 frame CHUYỂN sang LOST (kết quả `process()` thật, `mask_area > 0`) — lỗi CÓ TRƯỚC 02-12, chưa sửa (đổi nghĩa metric phải làm riêng). Cột `search_mean_ms_chi_buoc_tim_lai` là số đã bỏ 2 frame đó; cấm trích lẫn hai cột.",
     "Hành vi KHÔNG đổi: cả 6 lần chạy (2 trước + 4 sau khi sửa sổ sách) cho y nhau `mask_thap 9 · nghi_goi_lai 54 · cho_xac_nhan 12 · diem_thap 10 · nhan 2 · reacquired 2`.",
     "`n = 2` lần chạy × 441 frame, mỗi lần 9 dòng `mask_thap`. Đo lúc `loadavg_1m` 2,8–3,3; một lô khác (loadavg 4,0–4,2) có ngoại lai tới 612 ms nên KHÔNG đưa vào artifact — vì thế dùng MEDIAN, và cấm trích một con số duy nhất làm hằng số."

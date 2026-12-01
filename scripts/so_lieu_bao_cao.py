@@ -178,9 +178,10 @@ REGISTRY = [
      "data/chi_phi_bi_vu_2026-12-02_metrics.json",
      "chi_tiet.0.chi_phi_bi_vu.median_ms", "ms/bước",
      "Gồm TRỌN bước (tìm + `engine.start` + kiểm mask), KHÔNG phải chỉ `engine.start()` — cái đó đo "
-     "riêng 64,5–86,0 ms @192. Median 2 lần chạy 123,3 / 140,4 ms, n = 9 mỗi lần ⇒ cấm đọc thành "
-     "chi phí model; máy chậm thì số này phình (một lần loadavg 4,0 ra 223 ms). Đừng trích 210–280 ms "
-     "của log 21-11: không tái lập được ở @192.",
+     "riêng 64,5–86,0 ms @192 (xem `dinh_chinh` của artifact). Median theo TỪNG lần chạy: lan1 140,4 "
+     "· lan2 123,3 ms (n = 9 mỗi lần; `chi_tiet.*.chi_phi_bi_vu.median_ms`). Lô đo lúc loadavg "
+     "4,0–4,2 có ngoại lai tới 612 ms nên BỊ LOẠI khỏi artifact (`canh_bao`) ⇒ cấm trích một con số "
+     "làm hằng số. Đừng trích 210–280 ms của log 21-11: không tái lập được ở @192.",
      {"n": "chi_tiet.0.chi_phi_bi_vu.n"}),
     ("Chi phí tìm lại trung bình — định nghĩa CŨ (bỏ các bước bị vứt)",
      "data/chi_phi_bi_vu_2026-12-02_metrics.json",

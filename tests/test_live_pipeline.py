@@ -35,8 +35,9 @@ class TestLivePipeline:
         img0, res0 = shown[0]
         assert img0.shape == (240, 320, 3)
         assert not np.array_equal(img0, fx.frames[0])
-        # Metrics trung thực: danh sách latency đủ N, mean > 0, fps hiệu dụng > 0
+        # Metrics trung thực: mỗi bước CHẠY MODEL ghi 1 mẫu (engine thật ⇒ elapsed > 0)
         assert len(summary.latencies_ms) == summary.total_frames
+        assert summary.mean_n == summary.total_frames
         assert summary.mean_ms > 0
         assert summary.effective_fps > 0
 
@@ -769,3 +770,36 @@ class TestPhimHoaOModeChon:
                                   display=display, preselect_bbox=None)
         assert mode_da_gap.get("select", 0) == 1, "phải thoát ngay ở frame chọn ô đầu tiên"
         assert summary.processed == 0
+
+
+class TestMauKhongDoDuocKhongVaoMean:
+    """`SessionSummary.note` bỏ mẫu `elapsed_ms = 0` — bước nghỉ KHÔNG chạy model (02-12).
+
+    Đo trên CSV đã commit (`data/chi_phi_bi_vu_2026-12-02_lan1_metrics.csv`: 441 dòng, 54 mẫu 0):
+    cửa sổ 30 mẫu kiểu cũ đạt **52,07 FPS**, lọc mẫu 0 còn **12,73 FPS** (lan2: 60,30 / 14,69).
+    Trước đó con số trộn mẫu được IN RA cuối phiên dưới nhãn "FPS hiệu dụng", cùng lúc summary JSON
+    in `mean=153,5 ms (n=354)` — hai định nghĩa khác nhau trong một phiên (review vòng 6, P1).
+    """
+
+    def _r(self, elapsed):
+        from src.tracker_engine import TrackingResult
+
+        return TrackingResult(frame_idx=0, mask=np.zeros((4, 4), bool), bbox=(0, 0, 0, 0),
+                              score=0.0, elapsed_ms=elapsed)
+
+    def test_mau_0_khong_vao_mean(self):
+        from src.live_pipeline import SessionSummary
+
+        s = SessionSummary(total_frames=0)
+        s.note(self._r(100.0))
+        s.note(self._r(0.0))                       # `nghi_goi_lai`: không chạy model
+        assert s.latencies_ms == [100.0]
+        assert s.mean_ms == 100.0 and s.effective_fps == 10.0
+
+    def test_buoc_bi_loai_CO_chi_phi_van_vao(self):
+        from src.live_pipeline import SessionSummary
+
+        s = SessionSummary(total_frames=0)
+        s.note(self._r(100.0))
+        s.note(self._r(140.0))                     # `mask_thap`: chạy `engine.start` rồi vứt
+        assert s.mean_n == 2 and s.mean_ms == 120.0

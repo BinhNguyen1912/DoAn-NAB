@@ -1261,7 +1261,9 @@ def _run_headless(engine, args):
                else f"{summary.p95_ms:.0f} ms (n={summary.p95_n})")
     mean_txt = ("chưa đo" if summary.mean_n == 0 else f"{summary.mean_ms:.0f} ms (n={summary.mean_n})")
     print(f"[kết quả] {summary.total_frames} frame | mean={mean_txt} | "
-          f"p95={p95_txt} | FPS hiệu dụng ≈ {summary.effective_fps:.2f}")
+          f"p95={p95_txt} | FPS hiệu dụng (chỉ bước ĐO ĐƯỢC) ≈ {summary.effective_fps:.2f}")
+    print("(bước nghỉ dò lại KHÔNG chạy model nên không vào mean; số của riêng frame `tracking` "
+          "là `mean_latency_ms` trong summary JSON — hai đại lượng khác nhau)")
     print(f"({_device_note(args.device)} — số liệu thực đo theo ADR-0002)")
 
 

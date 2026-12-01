@@ -16,9 +16,11 @@ def test_dung_lai_ra_dung_artifact_da_commit(tmp_path):
     assert G.main(["--out", str(out)]) == 0
     lai = json.loads(out.read_text(encoding="utf-8"))
     da_commit = json.loads(Path(G.OUT).read_text(encoding="utf-8"))
-    assert lai["chi_tiet"] == da_commit["chi_tiet"], (
+    # So TOÀN BỘ payload, không chỉ `chi_tiet`/`tom_tat`: review vòng 6 (P2) chỉ ra rằng khi chỉ so
+    # 2 khoá thì `canh_bao`/`dinh_chinh` trôi tự do — và đúng chuyện đó đã xảy ra: câu "engine đo
+    # bằng `time.time()`" sống sót qua commit đổi sang `perf_counter()` mà test vẫn xanh.
+    assert lai == da_commit, (
         "artifact đã commit KHÔNG khớp CSV đã commit — chạy lại `python scripts/gop_chi_phi_bi_vu.py`")
-    assert lai["tom_tat"] == da_commit["tom_tat"]
 
 
 def test_cac_thanh_phan_cong_lai_khop_tong():
