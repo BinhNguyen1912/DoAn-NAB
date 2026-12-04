@@ -1594,3 +1594,25 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   phải lên 320 (chậm 1,8–2,5×) và đo lại 3 lần, hoặc vẽ ô SÁT vật (đừng ôm bàn tay).
   Kèm: `ti_le_thoi_luong` của phiên này là **0,884** (video 80,2 s vs nhịp phát 90,8 s) vì 720 bước
   nhưng **1 887** lần vẽ (2,6 frame/bước) — phiên có ≥2 đoạn thì tỉ lệ này không còn nghĩa "đúng nhịp".
+
+- **`--box-smooth-tau-ms` phải chọn theo NHỊP BƯỚC VOS, không phải một số cố định (đo 04-12).** Quy
+  luật đo được: τ nên ≈ **0,4–0,8 × một bước VOS**. Vượt **1×** bước thì ô **trễ tích luỹ**, đuổi
+  không kịp, hiệu số vượt ngưỡng SNAP (`0,25 × đường chéo`) ⇒ **SNAP liên tục và cú nhảy còn TO
+  hơn** — đúng nghịch lý đã đo, nên "tăng τ cho mượt" là sai hướng nếu tăng quá tay.
+  Mô phỏng chính dãy ô của 2 phiên, **đã đối chiếu với bản ghi thật** (cùng cấu hình τ=125 trên
+  `demoip_1204-104530`: mô phỏng max 202,40 px vs đo thật **201,65** ⇒ lệch 0,75 px; p95 lệch 2,5 px
+  ⇒ mô phỏng dùng được để chọn τ, không cần quay lại chỉ để quyết định):
+
+  | phiên | nhịp | frame hiển thị/bước | τ=125 | τ=250 | τ=400 |
+  |---|---|---|---|---|---|
+  | `104530` (320, bút bi) | 3,14 bước/s (1 bước 318 ms) | 7 | p95 17,6 · max **202,4** | p95 13,6 · max **32,4** ← chọn | p95 10,8 · max 19,3 (1,26× bước) |
+  | `100103` (192, remote) | 9,09 bước/s (1 bước 110 ms) | 3 | p95 18,8 · max **40,6** ← chọn | p95 14,6 · max 28,6 | p95 11,5 · max **206,2** ← tệ hơn |
+
+  ⇒ τ đúng cho 192 (125) lại là τ tệ cho 320 (202 px), và ngược lại. Vì thế `run` (case `demoip`)
+  dò `--image-size` trong `$*`: **320 → τ=250**, không truyền gì → chèn `192` + τ=125, **mức khác
+  (160/512…) giữ nguyên của người dùng và τ=125** (chưa đo nên không đoán).
+  Bẫy đã sập khi làm: bản đầu luôn chèn `${_size:-192}` ⇒ `--image-size 512` bị **NUỐT thành 192**
+  (bắt được nhờ diễn tập 5 tổ hợp cờ trước khi commit). `run_info` ghi `box_smooth_tau_ms` nên
+  kiểm được phiên chạy đúng τ nào; muốn tái lập số cũ thì truyền tường minh.
+  **Chưa đo trên bản ghi thật ở 320/τ=250** — con số 32,4 px là mô phỏng (dù mô phỏng đã khớp thật ở
+  τ=125). Muốn trích vào báo cáo thì phải ghi 1 phiên 320 với τ=250 rồi chạy `measure_hud_jitter`.

@@ -334,12 +334,24 @@ EOF
     #   KHÔNG bịa mask khi vật vắng (0/5 frame GT rỗng ở cả 6 mức). Đừng đẩy tới −2.0: clip_be2
     #   bắt đầu tệ (−0,0160). Ngưỡng này KHÔNG đổi `tools/run_live.py` mặc định (0.0) để artifact
     #   cũ tái lập được — chỉ đường `demoip` (cầm tay, vật sát biên) dùng.
-    # `--box-smooth-tau-ms 125` (25-11): làm mượt Ô VẼ RA trên đường CLI (không có LK như đường web).
-    # Đo trên video HUD phiên `demoip_1125-100334` (ô đỏ dò theo màu, 241 frame hiển thị): ô đứng yên
-    # med **9 frame (~300 ms)** rồi NHẢY med 22,7 px / max 118 px ⇒ người dùng gọi là "dựt lag".
-    # Mô phỏng lại chính dãy ô đó với EMA τ=125 ms: dịch chuyển/frame med 0 → **1,35 px**,
-    # max 118 → **41,8 px**, tương quan chéo cực đại ở **lag 0** ⇒ trễ ổn định ~0 (xem
-    # `src/box_smoother.py`). KHÔNG đổi `result.bbox` (cổng nghi/metrics/mIoU dùng số model thật).
+    # `--box-smooth-tau-ms` (25-11, đổi 04-12): làm mượt Ô VẼ RA trên đường CLI (không có LK như
+    # đường web). KHÔNG đổi `result.bbox` (cổng nghi/metrics/mIoU dùng số model thật).
+    #
+    # 04-12: τ phải chọn theo NHỊP BƯỚC VOS, không phải một số cố định. Quy luật đo được: τ nên
+    # ≈ **0,4–0,8 × một bước**; τ > 1 bước thì ô TRỄ TÍCH LUỸ, đuổi không kịp, hiệu số vượt ngưỡng
+    # SNAP (0,25 × đường chéo) ⇒ **SNAP liên tục và cú nhảy còn TO hơn** (đúng nghịch lý đã đo).
+    # Mô phỏng chính dãy ô của 2 phiên (đã đối chiếu với bản ghi thật: max khớp trong 0,75 px):
+    #   `demoip_1204-104530` (320, 3,14 bước/s ⇒ 1 bước 318 ms, 7 frame hiển thị/bước):
+    #       τ=125 → p95 17,6 · max **202,4**   ← cái người dùng gọi là "giật lag"
+    #       τ=250 → p95 13,6 · max ** 32,4**   ← chọn
+    #       τ=400 → p95 10,8 · max  19,3       (1,26 × bước ⇒ sát ngưỡng trễ, không chọn)
+    #   `demoip_1204-100103` (192, 9,09 bước/s ⇒ 1 bước 110 ms, 3 frame/bước):
+    #       τ=125 → p95 18,8 · max ** 40,6**   ← chọn
+    #       τ=250 → p95 14,6 · max  28,6
+    #       τ=400 → p95 11,5 · max **206,2**   ← 3,64 × bước ⇒ SNAP, TỆ HƠN
+    # ⇒ đúng τ cho 192 (125) lại là τ tệ cho 320, và ngược lại. Chọn theo `--image-size` do NGƯỜI
+    # DÙNG truyền (dò trong `$*` như `--reid` bên trên); không đặt ngầm trong `run_live.py` vì nhịp
+    # bước còn phụ thuộc máy, giấu đi thì không ai sửa được.
     # `--trajectory-seconds 5` (24-11): cửa sổ quỹ đạo theo THỜI GIAN. 03-12: đường quỹ đạo đã bị
     # BỎ HẲN khỏi HUD (yêu cầu người dùng "bỏ hết các đường tím đi ... cho đỡ giựt") ⇒ cờ này giờ
     # chỉ ảnh hưởng ảnh quỹ đạo offline cho báo cáo; giữ lại để artifact cũ tái lập được.
@@ -355,9 +367,21 @@ EOF
     # đúng sự việc: không vẽ mask/ô lên mặt người, và TỰ vẽ lại khi mặt ra khỏi vùng bám (không
     # latch, không cần bấm phím). Đo 28-11 trên 7 phiên có video: báo đúng giữ nguyên (13,9 % ở
     # `220109`, 21,0 % ở `220002`), báo oan 3,6 % → 0,5 % (`223612`), 3,3 % → 0,7 % (`074451`).
+    # τ theo `--image-size` (xem khối giải thích ở trên): 320 → 250 ms, còn lại → 125 ms.
+    # Người dùng truyền `--box-smooth-tau-ms` thì cờ của họ đứng SAU và đè được (exec "$@" ở cuối).
+    # `_size_arg`: rỗng = người dùng KHÔNG truyền (mình chèn 192); khác rỗng = giữ NGUYÊN giá trị
+    # của họ. Bản đầu tự đặt `_size` rồi luôn chèn `${_size:-192}` ⇒ `--image-size 512` bị NUỐT
+    # thành 192 (bắt được khi diễn tập 5 tổ hợp cờ). τ chỉ đổi ở đúng 320 (đo được); các mức khác
+    # giữ 125 vì chưa đo — thà giữ số cũ còn hơn đoán.
+    _size_arg=""; _tau="125"
+    case " $* " in
+      *" --image-size 320 "*) _size_arg="--image-size 320"; _tau="250" ;;
+      *" --image-size "*)     ;;                       # người dùng chọn mức khác ⇒ KHÔNG can thiệp
+      *)                      _size_arg="--image-size 192" ;;
+    esac
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
-      --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" --image-size 192 \
-      --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms 125 --tu-do 17 --cong-mat \
+      --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" $_size_arg \
+      --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms "$_tau" --tu-do 17 --cong-mat \
       --record "data/demoip_${_stamp}.mp4" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
       --metrics-summary "data/demoip_${_stamp}_summary.json" "$@"
