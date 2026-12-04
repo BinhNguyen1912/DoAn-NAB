@@ -1570,3 +1570,27 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   04-12): thêm khoá vào argparse là chưa đủ — `_cfg_tu_cli` phải có khoá đó, nếu không
   `merge_cli_overrides` bỏ qua im lặng. Mỗi cờ mới cần test "cờ ĐI ĐƯỢC vào config", không chỉ test
   "parser nhận".
+
+- **`NGUONG_PHU_MAT` GIỮ 0,6 — đã đo việc hạ xuống 0,5 và nó KHÔNG có tác dụng (04-12).** Người dùng
+  yêu cầu hạ sau khi thấy phiên `demoip_1204-100103` còn 4 frame ô phủ mặt; đã hạ, đo, rồi **revert**.
+  Số đo trên **7 phiên / 2 850 bước có số của cổng** (`mat_phu`/`mat_chua`/`mat_tam` trong CSV):
+  `chua ≥ 0,6` ẩn **297** bước; `chua ≥ 0,5` ẩn **301** — chênh **+4 bước (+1,3 %)**. Chỉ **2/7 phiên**
+  đổi (`1201-183633` 0→2, `1204-083301` 6→8); **5 phiên còn lại y hệt**, gồm cả 2 phiên người dùng vừa
+  test (`100103`, `102259` — cả hai 0 bước ở CẢ hai mức).
+  Lý do cổng không bắt thêm được: nó cần **`SO_BUOC_XAC_NHAN = 2` bước LIÊN TIẾP**. Phiên `100103`
+  chỉ có 4 frame phủ mặt **rải rác** (không cặp nào liền nhau) ⇒ hạ `chua` xuống 0,3 vẫn 0 cặp. Muốn
+  cổng bắt được thì phải hạ `SO_BUOC_XAC_NHAN` (đo 28-11: báo oan `223612` 0,5→0,8 %, `074451`
+  0,4→0,7 %) hoặc dùng luật khác — **cả hai đều cần đo nhiều phiên trước khi đổi**.
+  Cái giá của 0,6 đã có bằng chứng: báo oan `223612` 3,6 %→0,5 %, `074451` 3,3 %→0,7 % là **nhờ** 0,6.
+- **Phiên `demoip_1204-102259` (bút bi) KHÔNG phải lỗi cổng MẶT — là lỗi ĐỘ PHÂN GIẢI + ô chọn sai.**
+  File có **2 đoạn** liên tiếp (frame_idx reset 1 lần): đoạn 0 = 288 bước (bút bi) **183/288 = 63,5 %**
+  bước ô phủ mặt; đoạn 1 = 432 bước (remote) **109/332 = 32,8 %**. Nhưng cổng đã ẩn **287 bước** —
+  **giống hệt nhau ở `chua` 0,6 và 0,5** ⇒ cổng đã làm hết việc của nó; ô vẫn phủ mặt vì **ô quá TO**.
+  Ảnh kiểm: bút bi chỉ ~15×60 px nhưng ô đỏ **50×214 … 100×214** ⇒ ô nuốt cả bàn tay + một phần mặt
+  (`mask_area` 1 500–18 000 px cho vật ~900 px). Ở `image_size 192`, bút bi còn **~4,5×18 px** — model
+  gần như không thấy nên bám vùng texture mạnh nhất gần đó (tay/mặt) với `score` CAO (3–19, không âm)
+  ⇒ `--min-obj-score-draw 0` **không chặn được** (nó chỉ chặn khi model KHÔNG tin có vật).
+  Hệ quả đọc số: **đừng dùng vật < ~40 px ở `image_size 192` để đánh giá cổng/bám**; muốn bám vật nhỏ
+  phải lên 320 (chậm 1,8–2,5×) và đo lại 3 lần, hoặc vẽ ô SÁT vật (đừng ôm bàn tay).
+  Kèm: `ti_le_thoi_luong` của phiên này là **0,884** (video 80,2 s vs nhịp phát 90,8 s) vì 720 bước
+  nhưng **1 887** lần vẽ (2,6 frame/bước) — phiên có ≥2 đoạn thì tỉ lệ này không còn nghĩa "đúng nhịp".
