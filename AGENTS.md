@@ -1616,3 +1616,20 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   kiểm được phiên chạy đúng τ nào; muốn tái lập số cũ thì truyền tường minh.
   **Chưa đo trên bản ghi thật ở 320/τ=250** — con số 32,4 px là mô phỏng (dù mô phỏng đã khớp thật ở
   τ=125). Muốn trích vào báo cáo thì phải ghi 1 phiên 320 với τ=250 rồi chạy `measure_hud_jitter`.
+
+- **320 KHÔNG đáng cho demo CPU này — A/B đo 04-12 trên `clip_be2` (có GT), 2 vòng chèn kẽ.**
+  192 vs 320 (cùng `vos_every=3`, `--no-reid`, bbox `197,136,134,254`, 441 frame; artifact
+  `data/ab_2026-12-04_1207_metrics.json`):
+  `vos_ms` **108,25 ± 14,07** vs **301,4 ± 53,17** (chênh 193 ms, ngưỡng nhiễu 75 ⇒ **192 tốt hơn**);
+  nhịp mask **7,95 ± 1,63** vs **2,35 ± 1,63** lần/s (⇒ **192 tốt hơn**); FPS phát không kết luận
+  được (bị chặn trần); tuổi mask p95 chênh 843 ms nhưng nhiễu 1 465 ms ⇒ **không phân biệt được**.
+  Chất lượng: mIoU **0,8465 @192** vs **0,8271 @320** nhưng **chỉ n=2 frame GT** (`docs/gt/be2_lan2`
+  có đúng frame 0 và 344) ⇒ **chấm chỉ để tham khảo, KHÔNG kết luận được**. Mask ngoài GT 4,4 % → 1,9 %
+  (mask "gọn" hơn ở 320, không phải "đúng" hơn).
+  ⇒ 320 chậm **2,8×**, mask thưa **3,4×**, mà **không** cải thiện mIoU ⇒ cái người dùng gọi là "lag" ở
+  320 chính là **nhịp mask 2,35 lần/s**, không phải τ. Và 320 **cũng không cứu vật nhỏ**: bút bi vẫn bị
+  ô 35×204 nuốt cả tay (xem bullet `demoip_1204-102259`) — vật nhỏ cần **ô vẽ SÁT**, không phải model
+  phân giải cao.
+  **Giữ nhánh 320** trong `run` làm tuỳ chọn (kèm τ=250 đã đo): nó sẽ đáng thử lại **nếu có GPU** —
+  Colab T4 đo được 49,6 ms/frame (≈6× rẻ hơn) nên 320 ở đó rẻ hơn nhiều trên CPU này. **Mặc định vẫn
+  192**; đừng đổi mặc định khi chưa đo trên GPU.
