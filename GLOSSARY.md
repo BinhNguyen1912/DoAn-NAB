@@ -27,3 +27,35 @@ _Avoid_: "real-time" không định lượng, offline-then-playback
 **Backbone**:
 Model VOS nền mà hệ thống dựa vào — trong đồ án này là **SAM 2.1 / SAMURAI** (không phải EdgeTAM/EfficientTAM). Phần tối ưu hóa backbone để đạt real-time là đóng góp sáng tạo.
 _Avoid_: model (quá chung)
+
+**Mất dấu (LOST)**:
+Hệ thống không còn đủ bằng chứng đã xác minh để khẳng định mask hiện tại thuộc về target người dùng đã chọn; trạng thái này không tự xác định target đã ra khỏi khung hay đang bị che.
+_Avoid_: mất dấu = vật chắc chắn đã ra khỏi khung, mask rỗng
+
+**Nhận nhầm (false reacquisition)**:
+Sau khi mất dấu, hệ thống chấp nhận một vùng không thuộc target đã chọn và tiếp tục hiển thị nó như target.
+_Avoid_: nhận lại (khi chưa xác minh danh tính)
+
+**Mask FPS**:
+Số lần mask phân đoạn mới được cập nhật trong một giây; đây không phải tốc độ render/hiển thị khung hình.
+_Avoid_: FPS (không nêu rõ loại)
+
+**Display FPS (FPS hiển thị)**:
+Số khung hình được render/hiển thị mỗi giây; có thể vẽ lại một mask cũ nên không chứng minh mask được cập nhật với cùng tốc độ.
+_Avoid_: FPS mask
+
+**Target (đối tượng mục tiêu)**:
+Vật thể do người dùng chọn để theo dõi; danh tính của nó không đổi chỉ vì tracker mất dấu hoặc tìm thấy một vùng khác.
+_Avoid_: vật có điểm model cao nhất
+
+**Target ID (danh tính target)**:
+Định danh của target do lựa chọn rõ ràng của người dùng tạo ra; chỉ một lần chọn lại có chủ ý mới thay đổi định danh này.
+_Avoid_: SAM2 internal object ID, candidate ID
+
+**Identity Anchor (mốc danh tính)**:
+Bằng chứng hình ảnh ban đầu mà người dùng xác nhận thuộc target đã chọn; nó không tự bị thay thế bởi dự đoán mới của tracker.
+_Avoid_: mask mới nhất, vị trí mới nhất
+
+**Xác minh nhận lại**:
+Quyết định liệu ứng viên tìm thấy sau khi mất dấu có cùng danh tính với target đã chọn hay không; khác với việc chỉ tạo được một mask hoặc dự đoán được chuyển động.
+_Avoid_: tự nhận lại, confidence mask

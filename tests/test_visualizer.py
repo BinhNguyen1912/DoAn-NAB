@@ -93,13 +93,28 @@ class TestQuyDao:
         # điểm cũ nhất còn giữ là của frame 10 (60 điểm - 50 maxlen)
         assert pts[0] == (110 + 5 * 10, 110 + 5 * 10)
 
-    def test_polyline_duoc_ve_giua_hai_tam(self):
-        viz = Visualizer(max_trajectory=10)
+    def test_khong_ve_polyline_ke_ca_khi_bat_co(self):
+        """03-12 (lượt 2): đường quỹ đạo bị BỎ HẲN khỏi HUD, không chỉ tắt mặc định.
+
+        Tên cũ `test_polyline_duoc_ve_giua_hai_tam` khẳng định ngược lại — giữ nó là để hành vi
+        "đã bỏ" không có gì canh, và một lần ai thêm lại nhánh vẽ sẽ xanh oan.
+        """
+        viz = Visualizer(max_trajectory=10, show_trajectory=True)
         viz.update(_frame(), self._moving_result(0))     # tâm (110,110)
         img = viz.update(_frame(), self._moving_result(10))  # tâm (160,160)
-        # điểm giữa đoạn nối 2 tâm phải được vẽ (nền là 40,40,40)
         mid = img[135, 135].astype(int)
-        assert not np.array_equal(mid, BG)
+        assert np.array_equal(mid, BG), "vẫn vẽ polyline dù đã bỏ hẳn khỏi HUD"
+        # Điểm VẪN phải được thu: ảnh quỹ đạo offline của báo cáo dựng từ deque này.
+        assert len(viz.trajectory_points) == 2
+
+    def test_mac_dinh_khong_ve_quy_dao(self):
+        """03-12: người dùng yêu cầu bỏ 'đường tím' ⇒ mặc định KHÔNG vẽ (điểm vẫn được thu)."""
+        viz = Visualizer(max_trajectory=10)
+        assert viz.show_trajectory is False
+        viz.update(_frame(), self._moving_result(0))
+        img = viz.update(_frame(), self._moving_result(10))
+        assert np.array_equal(img[135, 135].astype(int), BG), "vẫn còn đường tím khi mặc định"
+        assert len(viz.trajectory_points) == 2, "vẫn phải THU điểm để bật lại được"
 
     def test_bbox_rong_khong_them_diem_quy_dao(self):
         viz = Visualizer()
@@ -255,15 +270,33 @@ class TestAnQuyDao:
         mask[0:10, 0:10] = True
         return TrackingResult(frame_idx=i, mask=mask, bbox=bbox, score=1.0, elapsed_ms=10.0)
 
-    def test_mac_dinh_ve_quy_dao(self):
+    def test_mac_dinh_KHONG_ve_quy_dao(self):
+        """03-12: mặc định ĐỔI — người dùng yêu cầu bỏ đường tím khỏi HUD.
+
+        Bản cũ tên `test_mac_dinh_ve_quy_dao` và khẳng định ngược lại; đổi mặc định mà không đổi
+        test là để hành vi mới không có test nào canh.
+        """
         frame = np.zeros((120, 160, 3), np.uint8)
         viz = Visualizer(max_trajectory=10)
         viz.consume(self._res(0, (10, 10, 20, 20)))      # tâm (15,15)
         r2 = self._res(1, (130, 90, 140, 100))           # tâm (135,95)
         viz.consume(r2)                                  # cần ≥2 điểm mới có đường nối
         img = viz.render(frame, r2)
-        # điểm giữa đoạn nối có màu (đường quỹ đạo tím)
-        assert not np.array_equal(img[55, 75], frame[55, 75])
+        assert np.array_equal(img[55, 75], frame[55, 75]), "vẫn vẽ đường tím khi mặc định"
+
+    def test_co_show_trajectory_la_no_op(self):
+        """03-12 (lượt 2): `show_trajectory=True` là **NO-OP** — giữ tham số chỉ để caller cũ không vỡ.
+
+        Bản trước là "đối chứng dương" cho cờ; khi bỏ hẳn đường vẽ thì đối chứng đó phải đổi chiều,
+        nếu không nó khoá đúng hành vi vừa bị xoá và sẽ đỏ vĩnh viễn.
+        """
+        frame = np.zeros((120, 160, 3), np.uint8)
+        viz = Visualizer(max_trajectory=10, show_trajectory=True)
+        viz.consume(self._res(0, (10, 10, 20, 20)))
+        r2 = self._res(1, (130, 90, 140, 100))
+        viz.consume(r2)
+        img = viz.render(frame, r2)
+        assert np.array_equal(img[55, 75], frame[55, 75]), "cờ True vẫn vẽ ⇒ chưa bỏ hẳn"
 
     def test_tat_quy_dao_thi_khong_ve_giua(self):
         frame = np.zeros((120, 160, 3), np.uint8)
@@ -607,9 +640,9 @@ class TestNghiDoiTuongVeONetDut:
         frame = _frame()
         img = viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 180)),
                          switch_warning=True)
-        # viền trên của ô: màu vàng cảnh báo (0,215,255) → G cao
+        # viền trên của ô: ĐỎ cảnh báo (0,0,255) từ 03-12 (trước là vàng (0,215,255))
         vien = img[100, 100:200]
-        assert (vien[:, 1] > 180).any(), "thiếu ô nét đứt khi nghi"
+        assert (vien[:, 2] > 200).any() and (vien[:, 1] < 60).all(), "thiếu ô nét đứt đỏ khi nghi"
         # bên trong ô: không được có mask cam (G≈140) trộn với nền (40) — phải là nền thuần
         trong = img[120:160, 120:180]
         assert np.allclose(trong, frame[120:160, 120:180]), "mask bị tô khi đang nghi"
@@ -665,7 +698,7 @@ class TestNghiDoiTuongVeONetDut:
         img = Visualizer().render(frame2, _result(frame_idx=0, bbox=(100, 300, 200, 420)),
                                   switch_warning=True)
         vien = img[300, 100:200]
-        assert (vien[:, 1] > 180).any(), "mất luôn ô nét đứt khi bỏ chữ NGHI"
+        assert (vien[:, 2] > 200).any(), "mất luôn ô nét đứt đỏ khi bỏ chữ NGHI"
 
     def test_mat_dau_that_thi_khong_ve_gi(self):
         """Mất dấu thật (mask rỗng) KHÁC nghi: không có gì để vẽ ⇒ giữ nguyên như cũ."""
@@ -933,9 +966,9 @@ class TestChuaXacMinh:
         # giữa mask: KHÔNG được tô cam (mask tin cậy tô 0,35 × (0,140,255) ⇒ G≈110)
         giua = img[165:180, 110:130]
         assert np.allclose(giua, frame[165:180, 110:130]), "mask bị TÔ như đã kiểm"
-        # nhưng phải CÓ nét vẽ (viền mask màu cảnh báo) trên biên của mask
+        # nhưng phải CÓ nét vẽ (viền mask màu cảnh báo ĐỎ từ 03-12) trên biên của mask
         vien = img[150:152, 100:140]
-        assert (vien[:, 1] > 180).any(), "không vẽ viền mask ⇒ không thấy vùng đang bám"
+        assert (vien[:, 2] > 200).any(), "không vẽ viền mask ⇒ không thấy vùng đang bám"
 
     def test_mask_tin_cay_van_to_day(self):
         """Đối chứng: cùng kết quả, KHÔNG chua_xac_minh ⇒ phải tô (nếu không, test trên vô nghĩa)."""
@@ -947,8 +980,7 @@ class TestChuaXacMinh:
         assert not np.allclose(giua, frame[165:180, 110:130]), "mask tin cậy phải được tô"
 
     def test_khong_ve_quy_dao_khi_chua_xac_minh(self):
-        from src.visualizer import _COLOR_TRAJECTORY
-
+        """03-12: mọi frame đều không có quỹ đạo (đã bỏ hẳn) — kể cả khi đang "chưa xác minh"."""
         viz = Visualizer()
         for i in range(4):
             viz.consume(_result(frame_idx=i, bbox=(100 + i * 30, 150, 140 + i * 30, 190),
@@ -956,8 +988,8 @@ class TestChuaXacMinh:
         frame = _frame()
         r = _result(frame_idx=9, bbox=(200, 150, 240, 190), mask_box=(200, 150, 240, 190))
         img = viz.render(frame, r, chua_xac_minh=True)
-        tim = (np.abs(img.astype(int) - np.array(_COLOR_TRAJECTORY)).sum(axis=2) < 30)
-        assert not tim.any(), "quỹ đạo là dấu vết của vật ĐANG được kiểm ⇒ không vẽ khi chưa xác minh"
+        # Điểm "giữa" của đường nối cũ (tâm cũ → tâm mới) phải vẫn là nền.
+        assert np.array_equal(img[170, 170], frame[170, 170]), "vẫn còn vệt quỹ đạo"
 
     def test_mo_ta_hien_chu_chua_xac_minh(self, monkeypatch):
         """HUD phải NÓI ra (nếu không, người xem tưởng mask đã kiểm)."""

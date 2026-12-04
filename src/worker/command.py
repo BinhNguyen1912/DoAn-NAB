@@ -102,6 +102,7 @@ def build_live_worker_command(source: str, out_dir, *, image_size: int | None = 
                               max_fps: float = 30.0, vos_every: int | None = None,
                               mask_smoothing: float | None = None, device: str | None = None,
                               cong_mat: bool | None = None,
+                              show_trajectory: bool = False,
                               python_exe: str | None = None,
                               repo_root: Path | None = None) -> list[str]:
     """Trả argv chạy worker bám trực tiếp (tools/live_worker.py) trong conda env.
@@ -135,5 +136,10 @@ def build_live_worker_command(source: str, out_dir, *, image_size: int | None = 
         # chúng phải giữ hành vi trước 28-11). Đường WEB bật bằng tham số này (`True`) ⇒ lệnh chạy là
         # bằng chứng phiên nào có cổng. `None`/`False` = không thêm cờ.
         args.append("--cong-mat")
+    if show_trajectory:
+        # 03-12: quỹ đạo tím MẶC ĐỊNH TẮT. Trước đây hàm này không có tham số nào cho nó ⇒ phiên
+        # spawn từ WEB **không bao giờ** bật lại được (review 03-12, P3-2): mặc định tắt thì đúng,
+        # nhưng "bật lại được" phải có đường. `False` = không thêm cờ (= mặc định của worker).
+        args.append("--show-trajectory")
     inner = " ".join([shlex.quote(python_exe or "python")] + [shlex.quote(a) for a in args])
     return _wrap(inner, root)

@@ -122,6 +122,9 @@ def main() -> int:
                         help="trọng số mask MỚI khi trộn theo thời gian (0-1]; 1.0 = tắt (mặc định, "
                              "đo 08-11: bật không cải thiện độ êm mà thêm trễ — data/live_2026-11-08_vos3_smoothing05_metrics.json")
     parser.add_argument("--trajectory-len", type=int, default=100)
+    # 03-12: đường quỹ đạo tím MẶC ĐỊNH TẮT (người dùng yêu cầu bỏ). Cờ này chỉ để bật lại.
+    parser.add_argument("--show-trajectory", action="store_true",
+                        help="BẬT đường quỹ đạo màu tím (mặc định TẮT từ 03-12)")
     # Cửa chống-trôi của LK. Mặc định = `light_tracker.DEFAULT_MAX_MAD`; cờ này tồn tại để ĐO A/B
     # (ticket #38: đo offline cho thấy 1,5 px chặn LK quá mức). Không đổi mặc định khi chưa có A/B
     # live 2 clip + kiểm ảnh ô bao không trôi vào nền.
@@ -315,6 +318,7 @@ def main() -> int:
         vos_every=args.vos_every,
         mask_smoothing=args.mask_smoothing,
         trajectory_len=args.trajectory_len,
+        show_trajectory=args.show_trajectory,
         stop_after_frames=args.stop_after_frames,
         dump_mask_frames=args.dump_mask_frames,
         dump_mask_dir=args.dump_mask_dir,

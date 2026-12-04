@@ -40,8 +40,9 @@ DEFAULTS = {
     "device": "cpu",
     # Hiển thị tách luồng (~30 FPS video, overlay cập nhật mỗi lần suy luận) — cho demo mượt.
     "smooth_display": False,
-    # Vẽ đường quỹ đạo (màu tím) trên HUD — tắt nếu thấy rối mắt khi demo.
-    "show_trajectory": True,
+    # 03-12: đường quỹ đạo đã bị BỎ HẲN khỏi HUD theo yêu cầu người dùng ("bỏ hết các đường tím đi").
+    # Khoá này chỉ còn để YAML/lệnh cũ không vỡ: `true` cũng KHÔNG vẽ gì (xem `Visualizer.render`).
+    "show_trajectory": False,
     # Ngưỡng logit của mask: 0.0 = lấy đúng như model trả (dễ "ăn" tóc/viền);
     # 0.5–2.0 = chỉ giữ phần model tự tin → mask co lại.
     "mask_threshold": 0.0,
@@ -77,6 +78,13 @@ DEFAULTS = {
     "lost_score_threshold": 0.0,   # score ≤ ngưỡng này → coi như KHÔNG thấy vật
     "reid_reacquire_confirm": 2,   # số frame liên tiếp khớp CÙNG MỘT CHỖ mới nhận lại
     "reid_verify_frames": 2,       # số frame kiểm chứng sau khi bám lại (fail → về LOST)
+    # 04-12: ngưỡng `object_score_logits` DƯỚI đó thì MASK TRẢ VỀ BỊ VỨT (coi là mất dấu), không
+    # phụ thuộc có bật Re-ID hay không. Vì sao cần: SAM 2 zero-hoá mask ở `min_obj_score_logits`
+    # (mặc định **−1**), nên dải (−1, 0] vẫn trả mask dù model KHÔNG tin có vật. Đo phiên
+    # `demoip_1204-083301`: **25 frame** mask còn với score trong (−1, 0], trong đó **23 frame là ô
+    # phủ KHUÔN MẶT**; ô đúng vật có score trung vị 3,85 / p05 0,76 ⇒ tách hoàn toàn.
+    # `None` = TẮT (mọi hành vi/artifact trước 04-12 tái lập được từng byte).
+    "min_obj_score_draw": None,
 }
 
 # Key kiểu int — validate khi YAML ghi chuỗi nhầm (VD: max_trajectory: ten-frames)
@@ -86,7 +94,7 @@ _INT_KEYS = ("max_trajectory", "max_frames", "reanchor_every", "image_size",
              "reid_reacquire_confirm", "reid_verify_frames",
              "reid_search_grow_frames")   # source có thể int (webcam) hoặc str (file/RTSP)
 _FLOAT_KEYS = ("record_fps", "mask_threshold", "reid_threshold", "reid_min_detect_score",
-                "trajectory_seconds")
+                "trajectory_seconds", "min_obj_score_draw")
 
 
 def _validate(cfg: dict) -> dict:

@@ -420,7 +420,9 @@ def _make_visualizer(args, record_size=None, record_fps=30.0):
     kích thước frame — headless truyền thẳng từ peek).
     """
     viz = Visualizer(max_trajectory=args.max_trajectory,
-                     show_trajectory=getattr(args, "show_trajectory", True),
+                     # Fallback `False` (03-12): thiếu thuộc tính thì phải theo MẶC ĐỊNH MỚI, không
+                     # theo mặc định cũ — nếu không, một caller quên set cờ sẽ lặng lẽ bật đường tím.
+                     show_trajectory=getattr(args, "show_trajectory", False),
                      trajectory_seconds=getattr(args, "trajectory_seconds", None))
     if args.record:
         # Nguồn LIVE: giữ nhịp thời gian THỰC trong file (ticket #44 — đo 23-11: phiên 30,76 s
@@ -852,6 +854,9 @@ def _write_run_info(args, metrics=None):
         reid_veto_mat_n=getattr(args, "_reid_veto_n", None),
         image_size=getattr(args, "image_size", None),
         min_obj_score_logits=getattr(args, "min_obj_score_logits", None),
+        # 04-12: ngưỡng VỨT mask (khác `min_obj_score_logits` = ngưỡng zero-hoá của MODEL).
+        # Thiếu trường này thì hai phiên khác ngưỡng TRÔNG Y HỆT NHAU trong run_info.
+        min_obj_score_draw=getattr(args, "_min_obj_score_draw", None),
         # 24-11 (sweep mask_threshold): ngưỡng logit quyết định mask phủ rộng/co. Thiếu trường này thì
         # hai phiên khác ngưỡng TRÔNG Y HỆT NHAU trong run_info ⇒ không tái lập được A/B.
         mask_threshold=getattr(args, "mask_threshold", None),
@@ -1334,7 +1339,9 @@ def build_parser():
                     help="ngưỡng logit của mask (0 = như model trả; 0.5–2.0 = cắt rìa mờ, "
                          "mask co lại — dùng khi mask 'ăn' cả tóc/viền)")
     ap.add_argument("--hide-trajectory", action="store_true",
-                    help="KHÔNG vẽ đường quỹ đạo (màu tím) — chỉ giữ mặt nạ + ô bao + HUD")
+                    help="tắt đường quỹ đạo (đã là mặc định từ 03-12; giữ cờ để tái lập lệnh cũ)")
+    ap.add_argument("--show-trajectory", dest="show_trajectory", action="store_true",
+                    help="BẬT đường quỹ đạo màu tím (mặc định TẮT từ 03-12)")
     ap.add_argument("--postprocess", action="store_true",
                     help="bật bước fill_holes của SAM 2 (mặc định TẮT: hết cảnh báo lỗi GPU, "
                          "số đo CPU/GPU so sánh được)")
@@ -1344,7 +1351,7 @@ def build_parser():
     ap.add_argument("--tu-do", "--nghi-tu-ve-do-steps", dest="nghi_tu_ve_do_steps",
                     type=int, default=None, metavar="N",
                     help="sau N buoc khong co cu nhay moi thi tu tra o ve binh thuong "
-                         "(het net dut vang); TAT neu khong truyen. 17 buoc ~2 s o 8,5 buoc/s")
+                         "(het vien net dut canh bao); TAT neu khong truyen. 17 buoc ~2 s o 8,5 buoc/s")
     ap.add_argument("--cong-mat", action="store_true",
                     help="CỔNG MẶT: nếu vùng đang bám là KHUÔN MẶT mà ô CHỌN không phải mặt thì "
                          "KHÔNG vẽ mask/ô (chỉ nói lý do). Bắt ca 'focus vật → vật rời khung → hệ "
@@ -1454,6 +1461,11 @@ def build_parser():
     # 24-11 (plan đường B, P2): ngưỡng "có vật" của SAM 2. Mặc định `None` = giữ config (−1).
     # `0` = khớp với ngưỡng `>0` mà `sam2_base.py:867` đã dùng cho bộ nhớ (hai ngưỡng hiện LỆCH nhau).
     # `-100` = tắt hẳn cổng (CHẨN ĐOÁN: xem model có phân đoạn tốt mà bị cổng zero-hoá hay không).
+    ap.add_argument("--min-obj-score-draw", type=float, default=None,
+                    help="ngưỡng `object_score_logits` DƯỚI đó thì VỨT mask (coi là mất dấu) — "
+                         "khác --min-obj-score-logits (ngưỡng zero-hoá bên trong model, mặc định "
+                         "-1). Đo 04-12: dải (-1, 0] vẫn trả mask dù model không tin có vật, và 23/25 "
+                         "frame như vậy là ô phủ KHUÔN MẶT. Mặc định TẮT (None) = hành vi cũ.")
     ap.add_argument("--min-obj-score-logits", type=float, default=None,
                     help="ngưỡng logit 'có vật' của SAM 2 (mặc định theo config = -1; "
                          "0 = khớp ngưỡng bộ nhớ; -100 = tắt cổng để chẩn đoán)")
@@ -1474,8 +1486,17 @@ def _cfg_tu_cli(args) -> dict:
         "image_size": args.image_size,
         "device": args.device,
         "smooth_display": args.smooth or None,
-        "show_trajectory": (False if args.hide_trajectory else None),
+        # Ba trạng thái: `--show-trajectory` = True, `--hide-trajectory` = False, không nói = None.
+        # Cả hai cùng truyền ⇒ HIDE thắng (review 03-12 P3): trước đây `_cfg_tu_cli` trả True còn
+        # dòng gán cuối trong `main()` lại AND với `not args.hide_trajectory` ⇒ cùng một câu lệnh có
+        # hai câu trả lời, và câu bị vứt đi là câu người đọc `_cfg_tu_cli` thấy. Xem cũng `main()`.
+        "show_trajectory": (False if args.hide_trajectory else
+                            (True if getattr(args, "show_trajectory", False) else None)),
         "mask_threshold": args.mask_threshold,
+        # 04-12: thiếu dòng này thì `--min-obj-score-draw` PARSE ĐƯỢC mà KHÔNG có tác dụng —
+        # đúng loại "cờ chết" đã gặp với `show_trajectory` (review 03-12). `merge_cli_overrides`
+        # chỉ đọc khoá có trong dict này.
+        "min_obj_score_draw": getattr(args, "min_obj_score_draw", None),
         "max_frames": args.max_frames,
         "record_path": args.record,
         "record_fps": args.record_fps,
@@ -1521,8 +1542,13 @@ def main():
     args.image_size = cfg["image_size"]
     args.device = cfg["device"]
     args.smooth = bool(args.smooth or cfg["smooth_display"])
-    args.show_trajectory = cfg["show_trajectory"] and not args.hide_trajectory
+    # `and not args.hide_trajectory` là chốt cuối cho ca CẢ HAI cờ cùng truyền (hide thắng) — cùng
+    # quy tắc với `_cfg_tu_cli`, để hai chỗ đọc ra một đáp án (review 03-12, P3).
+    args.show_trajectory = bool(cfg["show_trajectory"]) and not args.hide_trajectory
     args.mask_threshold = cfg["mask_threshold"]
+    # 04-12: giá trị HIỆU LỰC của ngưỡng vứt mask — `run_info` phải ghi số này, nếu không hai phiên
+    # khác ngưỡng trông y hệt nhau và artifact không tái lập được.
+    args._min_obj_score_draw = cfg["min_obj_score_draw"]
     args.max_frames = cfg["max_frames"]
     args.record_fps = cfg["record_fps"]
     # bật ghi: --record chỉ định, hoặc record_enabled trong config
@@ -1574,7 +1600,8 @@ def main():
                                          model_overrides=_model_overrides(args),
                                          image_size=args.image_size, device=device,
                                          apply_postprocessing=args.postprocess,
-                                         mask_threshold=args.mask_threshold)
+                                         mask_threshold=args.mask_threshold,
+                                         min_obj_score_draw=cfg["min_obj_score_draw"])
 
     if args.display:
         _run_display(engine, args)

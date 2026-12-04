@@ -247,8 +247,10 @@ export function bamLine(status: { bam?: string | null; bam_ly_do?: string | null
   // Cổng nhảy CÓ NHỚ (21-11): đo trên phiên thật, cổng báo đúng 1 lần (bám sang cửa/tường be cùng
   // tông) rồi hệ vẽ mask SAI 65 frame vì chuyển động sau đó lại mượt.
   // ĐÍNH CHÍNH 23-11 (ticket #45, P1 review): câu cũ nói "ô đã được ẩn khỏi ảnh" — SAI nữa, vì
-  // `live_tracking._annotate` nay VẼ Ô NÉT ĐỨT màu vàng + nhãn "NGHI" (không tô mask, không vẽ quỹ
-  // đạo). Người xem thấy đồng thời câu "đã ẩn" và một ô nét đứt ⇒ câu phải tả đúng cái đang thấy.
+  // `live_tracking._annotate` nay VẼ Ô NÉT ĐỨT (không tô mask, không vẽ quỹ đạo). 03-12: màu ô đó
+  // chuyển từ VÀNG sang ĐỎ theo yêu cầu người dùng ⇒ câu chữ không nêu màu nữa (đổi màu lần nữa
+  // không được làm câu này sai). Người xem thấy đồng thời câu "đã ẩn" và một ô nét đứt ⇒ câu phải
+  // tả đúng cái đang thấy.
   if (status.nghi_doi_tuong === true || status.bam === 'nghi_doi_tuong') {
     const n = status.nghi_doi_tuong_n ?? 0
     const dem = n > 0 ? ` · ${n} frame vẽ ô nét đứt` : ''

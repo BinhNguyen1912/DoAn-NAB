@@ -21,7 +21,7 @@
 
 ### Cảnh 1 — Bám + phân đoạn (trụ cột 1 + 3)
 - Kéo ô **sát vật** → bám. Nói: *"Đây là SAM 2.1 tiny + config SAMURAI, chạy CPU, ~5–6 FPS ở `image_size 256`."*
-- Di chuyển vật chậm. HUD hiện mask + ô + quỹ đạo + FPS + độ trễ.
+- Di chuyển vật chậm. HUD hiện mask + ô + FPS + độ trễ (03-12: **không còn đường quỹ đạo** trên HUD).
 
 ### Cảnh 2 — Che khuất một phần (Motion Memory — trụ cột 2)
 - Lấy tay che **một nửa** vật rồi bỏ ra. Nói: *"Mask vẫn giữ nhờ memory bank + Kalman của SAMURAI; đo trên fixture: IoU 0,97 → 0,53 khi che 50% → hồi 0,967 ngay khung sau khi hết che."*
@@ -44,7 +44,8 @@
   > bám sai thì em bấm `r` chọn lại"*.
 - Đưa vật vào lại **chỗ khác** → memory của SAM 2 tự bám lại **ngay frame đầu** (đo: 83 660 px ở
   frame đầu tiên vật xuất hiện lại).
-- Nếu ô **nhảy vô lý** (bám sang tường/cửa cùng tông) → HUD chỉ hiện **ô NÉT ĐỨT vàng** (từ 27-11
+- Nếu ô **nhảy vô lý** (bám sang tường/cửa cùng tông) → HUD chỉ hiện **ô NÉT ĐỨT đỏ** (màu vàng
+  trước 03-12; từ 27-11
   đã bỏ nhãn `NGHI` và banner `NGHI DOI TUONG`). Nói: *"Hệ tự phát hiện nghi ngờ nên KHÔNG tô mask,
   chỉ vẽ ô nét đứt; em bấm `c` nếu vẫn đúng, `r` nếu phải chọn lại."* (Bấm `c` để cổng tự xoá.)
 - **Chưa có** cơ chế tự nhận lại đáng tin: đo trên 2 clip GT, re-ID cho 0,4236/0,8577 so với 0,7794/0,8754

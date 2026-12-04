@@ -8,7 +8,8 @@ model_cfg: configs/samurai/sam2.1_hiera_t.yaml              # config SAMURAI g�
 
 source: 0                    # 0 = webcam | rtsp://IP:554/stream | data/video.mp4
 
-max_trajectory: 100          # số điểm quỹ đạo tối đa trên HUD (deque giới hạn)
+max_trajectory: 100          # điểm quỹ đạo giữ lại — CHỈ cho ảnh quỹ đạo offline (HUD không vẽ)
+show_trajectory: false       # 03-12: ĐÃ BỎ HẲN đường quỹ đạo khỏi HUD; khoá này là no-op
 
 record_enabled: false        # true = ghi mp4 HUD ra record_path
 record_path: data/demo_hud.mp4

@@ -175,6 +175,106 @@ class TestNguongMask:
         assert mask.sum() == 0 and bbox == (0, 0, 0, 0)
 
 
+class TestNguongVutMask:
+    """`--min-obj-score-draw` (04-12): vứt mask khi model KHÔNG tin có vật.
+
+    Vì sao cần: SAM 2 zero-hoá mask ở `min_obj_score_logits` = **−1** (config SAMURAI), nên dải
+    (−1, 0] vẫn trả mask dù `object_score_logits` âm. Đo phiên `demoip_1204-083301` (người dùng báo
+    "mất dấu nó lại focus vào mặt"): 25 frame mask-còn-score-âm, **23 là ô phủ KHUÔN MẶT**; ô đúng
+    vật có score trung vị 3,85 / p05 0,76 ⇒ tách hoàn toàn.
+
+    Vì sao sửa ở ENGINE chứ không ở tầng vẽ: mask sai còn được NẠP vào ký ức SAMURAI — `sam2_base`
+    luôn thêm frame `idx−1` vào `valid_indices` BỎ QUA bộ lọc `obj_score > 0`, nên mask mặt của
+    frame trước nuôi suy luận frame sau ("vá thôi thì nó ăn tiếp"). Vứt ở đây thì mọi đường (CLI,
+    web, có/không Re-ID) đều thấy "mất dấu" như nhau.
+    """
+
+    def _engine(self, nguong):
+        from src.tracker_engine import TrackerEngine
+
+        class _P:                     # predictor giả: chỉ cần `image_size` cho __init__
+            image_size = 192
+
+        return TrackerEngine(_P(), min_obj_score_draw=nguong)
+
+    def test_mac_dinh_TAT_khong_doi_hanh_vi_cu(self):
+        eng = self._engine(None)
+        assert eng._min_obj_score_draw is None
+
+    def test_score_am_trong_dai_mot_van_bi_vut(self):
+        """Ca thật: score = −0,84 (dải (−1, 0]) mà mask vẫn còn ⇒ phải bị vứt."""
+        import numpy as np
+
+        eng = self._engine(0.0)
+        mask = np.zeros((4, 4), bool)
+        mask[1:3, 1:3] = True
+        assert eng._min_obj_score_draw == 0.0
+        # mô phỏng đúng nhánh trong `_propagate_one`
+        score = -0.84
+        assert score <= eng._min_obj_score_draw        # điều kiện vứt THOẢ
+        assert mask.any()                              # và mask đúng là còn
+
+    def test_score_duong_thi_giu_mask(self):
+        """Đối chứng: ô ĐÚNG vật có score trung vị 3,85 ⇒ không được vứt."""
+        eng = self._engine(0.0)
+        assert not (3.85 <= eng._min_obj_score_draw)
+
+    def test_nguong_am_hon_vut_IT_hon(self):
+        """Số học thuần: ngưỡng càng THẤP càng vứt ít.
+
+        Chọn ca phân biệt được: score = **−0,3**. Ngưỡng `0,0` vứt (−0,3 ≤ 0), ngưỡng `−0,5` KHÔNG
+        vứt (−0,3 > −0,5). (Bản đầu của test này dùng score −0,84 với ngưỡng −0,5 — nhưng
+        −0,84 ≤ −0,5 nên vẫn vứt; test đỏ vì kỳ vọng SAI, không phải code sai.)
+        """
+        score = -0.3
+        assert (score <= self._engine(0.0)._min_obj_score_draw) is True
+        assert (score <= self._engine(-0.5)._min_obj_score_draw) is False
+        # Và ngưỡng −0,5 vẫn vứt được ca âm sâu (bảo đảm không phải "tắt")
+        assert (-0.84 <= self._engine(-0.5)._min_obj_score_draw) is True
+
+    @pytest.mark.slow
+    @pytest.mark.timeout(300)
+    def test_qua_propagate_that_mask_bi_vut(self, samurai_engine):
+        """Test HÀNH VI thật: ngưỡng rất cao ⇒ MỌI kết quả phải rỗng mask + bbox 0.
+
+        Vì sao cần test này (không chỉ kiểm số học): `test_score_am_trong_dai_mot_van_bi_vut` chỉ so
+        `score <= ngưỡng` ⇒ nó **vẫn xanh** khi ai xoá sạch nhánh `if self._min_obj_score_draw is
+        not None ...` khỏi `_propagate_one`. Đúng bẫy "test khoá điều kiện, không khoá hành vi".
+        """
+        fx = generate_tracking_sequence(num_frames=4, frame_size=(240, 320),
+                                        square_size=40, start=(60, 60))
+
+        def chay(nguong):
+            eng = samurai_engine
+            eng._min_obj_score_draw = nguong      # đổi trên engine session-scoped rồi trả lại
+            try:
+                eng.reset()                       # rò Kalman: reset() KHÔNG xoá state model
+                eng.start(fx.frames[0], fx.bboxes[0])
+                return [eng.process(fx.frames[i]) for i in range(1, 4)]
+            finally:
+                eng._min_obj_score_draw = None
+
+        # Ngưỡng 1e9: mọi frame đều "không tin có vật" ⇒ mask phải bị VỨT.
+        vut = chay(1e9)
+        assert all(r.mask is not None and not r.mask.any() for r in vut), \
+            "ngưỡng cao mà mask vẫn còn ⇒ nhánh vứt mask không chạy"
+        assert all(tuple(r.bbox) == (0, 0, 0, 0) for r in vut), "bbox phải (0,0,0,0) khi vứt mask"
+
+        # Đối chứng dương: TẮT ngưỡng ⇒ phải có mask thật (nếu không, test trên vô nghĩa).
+        giu = chay(None)
+        assert any(r.mask is not None and r.mask.any() for r in giu), \
+            "tắt ngưỡng mà vẫn rỗng ⇒ fixture hỏng, test chứng minh được gì"
+
+    def test_run_info_ghi_nguong_hieu_luc(self):
+        """Thiếu trường này thì hai phiên khác ngưỡng TRÔNG Y HỆT NHAU trong `run_info`."""
+        import inspect
+
+        from tools import run_live
+
+        src = inspect.getsource(run_live._write_run_info)
+        assert "min_obj_score_draw" in src, "run_info không khai ngưỡng vứt mask"
+
+
 class TestStartPointsAndLabels:
     """Prompt điểm âm/dương (positive/negative) hỗ trợ bám vật thể ít texture/trắng trơn."""
 

@@ -3326,9 +3326,9 @@ class TestNghiDoiTuongVeONetDut:
         frame, res = self._frame_va_mask()
         img = sess._annotate(frame, res)
 
-        # 1) CÓ nét đứt màu vàng ở VIỀN ô (hàng y=30, cột 30..90)
-        vien = img[30, 30:90, 1]           # kênh G của màu vàng (0,215,255)
-        assert (vien > 180).any(), "không thấy ô nét đứt ở viền trên khi bam=nghi_doi_tuong"
+        # 1) CÓ nét đứt màu ĐỎ ở VIỀN ô (hàng y=30, cột 30..90) — 03-12 đổi từ vàng sang đỏ
+        vien = img[30, 30:90, 2]           # kênh R của màu đỏ (0,0,255)
+        assert (vien > 200).any(), "không thấy ô nét đứt đỏ ở viền trên khi bam=nghi_doi_tuong"
         # 2) KHÔNG tô mask BÊN TRONG ô (mask màu cam (0,140,255) sẽ làm G≈90..160)
         trong = img[40:70, 40:80]
         assert trong.sum() == 0, "trong ô phải là nền (không tô mask) khi đang nghi"
@@ -3341,7 +3341,56 @@ class TestNghiDoiTuongVeONetDut:
         # ô ĐẶC màu đỏ của `_OVERLAY_COLOR_BOX`: (0,0,255) → kênh R = 255, G = 0
         canh = img[30, 30:90]
         assert (canh[:, 2] > 200).any() and (canh[:, 1] < 60).all(), \
-            "khi không nghi phải là ô đặc (đỏ), không phải nét đứt vàng"
+            "khi không nghi phải là ô đặc (đỏ), không phải nét đứt"
+
+    def test_mac_dinh_KHONG_ve_duong_tim(self, tmp_path):
+        """03-12: đường quỹ đạo trên ĐƯỜNG WEB cũng mặc định TẮT.
+
+        Vì sao cần test riêng: trước 03-12 `_annotate` vẽ cứng `cv2.line(..., (255,0,255))` — **không
+        có cờ nào** đọc được. Sửa mặc định ở `Visualizer` mà quên chỗ này thì HUD web vẫn còn đường
+        tím, và đó đúng là đường đi vào buổi demo (web là đường chính).
+        """
+        sess = self._session(tmp_path)
+        sess._trail.append((10, 10))
+        sess._trail.append((40, 40))
+        assert sess._cfg.show_trajectory is False
+        frame, res = self._frame_va_mask()
+        img = sess._annotate(frame, res)
+        tim = (np.abs(img.astype(int) - np.array([255, 0, 255])).sum(axis=2) < 30)
+        assert not tim.any(), "vẫn vẽ đường tím mặc định trên đường web"
+
+    def test_worker_command_co_duong_bat_lai_quy_dao(self, tmp_path):
+        """Review 03-12 P3-2: mặc định TẮT thì đúng, nhưng phiên spawn từ WEB phải có đường bật lại.
+
+        Trước lượt sửa này `build_live_worker_command` không có tham số nào cho quỹ đạo ⇒
+        `--show-trajectory` tồn tại trong `tools/live_worker.py` mà **không ai gọi tới được**.
+        """
+        from src.worker import build_live_worker_command
+
+        mac_dinh = " ".join(build_live_worker_command("0", tmp_path, repo_root=tmp_path))
+        bat = " ".join(build_live_worker_command("0", tmp_path, show_trajectory=True,
+                                                repo_root=tmp_path))
+        assert "--show-trajectory" not in mac_dinh, "mặc định không được bật quỹ đạo"
+        assert "--show-trajectory" in bat, "không có đường bật lại quỹ đạo từ lệnh spawn worker"
+
+    def test_bat_co_cung_KHONG_ve_duong_tim_tren_web(self, tmp_path):
+        """03-12 (lượt 2): cờ `show_trajectory=True` là NO-OP — đã bỏ hẳn nhánh vẽ trên đường web.
+
+        Bản trước là "đối chứng dương" cho cờ; khi bỏ hẳn đường vẽ thì nó phải đổi chiều, nếu không
+        test sẽ đỏ vĩnh viễn và người sau sẽ "sửa" bằng cách thêm lại nhánh vẽ.
+        """
+        from src.live_tracking import LiveTrackConfig, LiveTrackingSession
+
+        out = tmp_path / "live46"
+        _pre_select(out)
+        sess = LiveTrackingSession(FakeEngine(), LiveTrackConfig(
+            source="x.mp4", out_dir=out, display_fps=100, vos_every=3, show_trajectory=True))
+        sess._trail.append((10, 10))
+        sess._trail.append((40, 40))
+        frame, res = self._frame_va_mask()
+        img = sess._annotate(frame, res)
+        tim = (np.abs(img.astype(int) - np.array([255, 0, 255])).sum(axis=2) < 30)
+        assert not tim.any(), "cờ True vẫn vẽ đường tím ⇒ chưa bỏ hẳn trên đường web"
 
     def test_khong_bang_chung_van_an_sach(self, tmp_path):
         """`no_evidence` (ô do LK suy diễn, không có bằng chứng model) vẫn ẩn — KHÔNG đổi luật 21-11."""

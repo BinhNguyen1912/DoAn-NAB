@@ -9,14 +9,16 @@ rồi nhảy" (đo 25-11: CSV nói jitter med 10,2 px, video nói ô đứng yê
 Cách đo: dò **màu** trên từng frame hiển thị (không cần model, không cần GT):
 
 - ô đỏ `(0,0,255)` = trạng thái bình thường ("box đỏ" người dùng nói tới);
-- nét đứt vàng `(0,215,255)` = `nghi` / `chua_xac_minh` (xem `src/visualizer.py`);
+- nét đứt vàng `(0,215,255)` = `nghi` / `chua_xac_minh` **TRƯỚC 03-12** (xem `src/visualizer.py`);
+  từ 03-12 ô đó vẽ ĐỎ `(0,0,255)` cùng màu ô đặc ⇒ `pct_net_dut` **KHÔNG dùng được cho video
+  mới** (nó đếm 0), và `pct_o_do` sẽ gộp cả hai. Đây là giới hạn của phép dò-màu, không phải số đo;
 - banner "MẤT DẤU" = khối đỏ đặc (phân biệt bằng mật độ pixel đỏ, không phải viền).
 
 Chỉ số xuất ra:
 - `giu_frame_med`  : số frame hiển thị ô **đứng yên** trước mỗi lần nhảy (med) ⇒ nhịp "dựt";
 - `nhay_tam_med/p95/max` : bước nhảy tâm khi ô đổi vị trí (px);
 - `pct_o_do` / `pct_net_dut` : % frame hiển thị có ô đỏ / có nét đứt vàng ⇒ "bao nhiêu phần phiên
-  người xem thấy box đỏ";
+  người xem thấy box đỏ". `pct_net_dut` chỉ đúng cho video quay TRƯỚC 03-12 (xem ghi chú màu ở trên).
 - `fps_video`, `so_frame`.
 
 Cách dùng:

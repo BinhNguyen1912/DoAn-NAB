@@ -108,6 +108,10 @@ class LiveTrackConfig:
     auto_detect_every: int = 5    # chỉ chạy detector mỗi N frame đang CHỜ (đo 22-11: 38–52 ms/lần)
     auto_detect_conf: float = 0.30
     trajectory_len: int = 100
+    # 03-12: ĐÃ BỎ HẲN đường quỹ đạo khỏi HUD (yêu cầu người dùng). Cờ còn lại chỉ để CLI/YAML cũ
+    # không vỡ — `True` cũng KHÔNG vẽ gì (xem `_annotate`). Điểm vẫn được thu vào `_trail` vì
+    # `scripts/make_trajectory_media.py` dựng ảnh quỹ đạo offline cho báo cáo.
+    show_trajectory: bool = False
     mask_smoothing: float = 1.0   # 1.0 = TẮT làm mượt (mặc định: đo 10-11 thấy không cải
                                   # thiện IoU hiển thị mà thêm trễ — xem docs/task/08-11-2026-minh-bach-nhip-mask-va-fix-bbox-live.md)
     jpeg_quality: int = 80
@@ -2352,9 +2356,10 @@ class LiveTrackingSession:
             if x2 > x1 and y2 > y1:
                 cv2.rectangle(img, (x1, y1), (x2, y2), _OVERLAY_COLOR_BOX, 2)
 
-            points = list(self._trail)
-            for index in range(1, len(points)):
-                cv2.line(img, points[index - 1], points[index], (255, 0, 255), 2)  # BGR tím
+            # QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12, yêu cầu người dùng: "bỏ hết các đường tím
+            # đi ... cho đỡ giựt"). Không còn nhánh nào vẽ polyline; `show_trajectory` chỉ còn là
+            # tham số TƯƠNG THÍCH. Điểm vẫn được THU vào `_trail` (rẻ) để ảnh quỹ đạo offline của
+            # báo cáo còn dựng được; muốn vẽ lại trên HUD phải viết code mới, kèm đo độ giật.
         elif chua_xac_minh:
             # Ô nét đứt + nhãn, KHÔNG quỹ đạo (quỹ đạo = dấu vết của vật ĐANG được kiểm).
             from src.visualizer import _COLOR_NGHI, ve_o_net_dut

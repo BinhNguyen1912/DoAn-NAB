@@ -1026,6 +1026,70 @@ def test_no_reid_thang_yaml_qua_duong_hop_nhat_that():
     assert cfg["reid_enabled"] is False
 
 
+def test_show_trajectory_la_tri_state_va_hide_thang_yaml():
+    """03-12: quỹ đạo mặc định TẮT, nhưng phải bật lại được bằng CLI **và** bằng YAML.
+
+    Ba trạng thái KHÔNG được nhập làm hai: `--show-trajectory` = True, `--hide-trajectory` = False,
+    không nói gì = None (để YAML quyết). Bản đầu chỉ có `--hide-trajectory` nên một người quên cờ
+    nhận mặc định cũ (BẬT) mà không ai thấy.
+    """
+    from src.config import merge_cli_overrides
+
+    ap = run_live.build_parser()
+
+    def hieu_luc(argv, yaml_cfg):
+        args = ap.parse_args(argv)
+        cfg = merge_cli_overrides(dict(yaml_cfg), run_live._cfg_tu_cli(args))
+        return bool(cfg["show_trajectory"]) and not args.hide_trajectory
+
+    # Không nói gì ⇒ theo YAML
+    assert hieu_luc([], {"show_trajectory": False}) is False
+    assert hieu_luc([], {"show_trajectory": True}) is True
+    # CLI thắng YAML cả hai chiều
+    assert hieu_luc(["--show-trajectory"], {"show_trajectory": False}) is True
+    assert hieu_luc(["--hide-trajectory"], {"show_trajectory": True}) is False
+    # Mặc định của config là TẮT (03-12) — nếu ai lật lại thì test này đỏ
+    from src.config import DEFAULTS
+    assert DEFAULTS["show_trajectory"] is False
+    # CẢ HAI cờ cùng truyền ⇒ HIDE thắng, và hai chỗ phải đọc ra CÙNG một đáp án (review P3-3):
+    # trước đó `_cfg_tu_cli` trả True còn dòng gán trong `main()` cho False.
+    args = ap.parse_args(["--show-trajectory", "--hide-trajectory"])
+    cfg = merge_cli_overrides({"show_trajectory": True}, run_live._cfg_tu_cli(args))
+    tu_cfg = bool(cfg["show_trajectory"]) and not args.hide_trajectory
+    assert cfg["show_trajectory"] is False and tu_cfg is False, \
+        "hai cờ cùng truyền phải cùng ra False ở cả _cfg_tu_cli lẫn giá trị hiệu lực"
+
+
+def test_min_obj_score_draw_di_qua_duong_hop_nhat():
+    """04-12: cờ `--min-obj-score-draw` phải vào được CONFIG, không chỉ parse được.
+
+    Vì sao cần test riêng: bản đầu thêm cờ vào argparse nhưng quên khoá trong `_cfg_tu_cli` ⇒
+    `merge_cli_overrides` bỏ qua ⇒ `./run demoip` truyền `--min-obj-score-draw 0` mà engine vẫn chạy
+    `None`. Đây đúng loại "cờ chết" đã gặp với `show_trajectory` (review 03-12) — và lần này chính
+    tôi mắc lại, nên khoá bằng test.
+    """
+    from src.config import DEFAULTS, merge_cli_overrides
+
+    ap = run_live.build_parser()
+
+    def hieu_luc(argv, yaml_cfg=None):
+        # Base = DEFAULTS như `main()` (`load_config`), KHÔNG phải dict rỗng: `merge_cli_overrides`
+        # chỉ cập nhật khoá đã có trong cfg (`src/config.py:merge_cli_overrides`), nên base rỗng sẽ
+        # làm test đỏ vì lý do SAI (bỏ sót khoá) chứ không phải vì cờ chết.
+        base = dict(DEFAULTS)
+        base.update(yaml_cfg or {})
+        args = ap.parse_args(argv)
+        cfg = merge_cli_overrides(base, run_live._cfg_tu_cli(args))
+        return cfg.get("min_obj_score_draw")
+
+    assert hieu_luc(["--source", "x"]) is None, "không truyền cờ ⇒ phải là None (TẮT)"
+    assert hieu_luc(["--source", "x", "--min-obj-score-draw", "0"]) == 0.0
+    assert hieu_luc(["--source", "x", "--min-obj-score-draw", "-0.5"]) == -0.5
+    # CLI thắng YAML
+    assert hieu_luc(["--source", "x", "--min-obj-score-draw", "0"],
+                    {"min_obj_score_draw": None}) == 0.0
+
+
 def test_run_info_ghi_cua_so_quy_dao(tmp_path):
     """`run_info.json` phải nói quỹ đạo dài bao nhiêu — không có thì `./run demoip` (5 s) không
     phân biệt được với mặc định 100 điểm (P2 review 24-11)."""

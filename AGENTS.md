@@ -1501,3 +1501,72 @@ hoặc khi hai phương án đều "có lý" và chọn sai sẽ tốn ≥ 1 ng�
   cổng nào đếm được") ⇒ **đừng** lọc `ly_do == ""` thành "frame không tìm lại"; đó đúng là ca FN cột này
   sinh ra để phơi. Tên `ly_do` cũng tồn tại ở `shown.csv` (cổng LK) và `status.json` (`suc_khoe.ly_do`) —
   ba nghĩa khác nhau.
+
+- **ĐƯỜNG QUỸ ĐẠO ĐÃ BỊ XOÁ HẲN KHỎI HUD từ 03-12 (lượt 2); "nghi đổi đối tượng" đổi VÀNG → ĐỎ.**
+  Người dùng yêu cầu hai lần: lần đầu "bỏ cái đường tím đi" (⇒ đổi mặc định sang TẮT), lần hai
+  "bỏ hết các đường tím đi theo vậy đi cho đở dựt" (⇒ **xoá code vẽ**). Trạng thái hiện tại:
+  `Visualizer.render` **không còn** khối `cv2.polylines`/`cv2.circle`; `live_tracking._annotate`
+  **không còn** vòng `cv2.line`; `_COLOR_TRAJECTORY` **đã xoá** khỏi `src/visualizer.py`.
+  `show_trajectory`, `max_trajectory`, `trajectory_seconds` (và API `max_trajectory`) vẫn tồn tại
+  nhưng là **NO-OP cho HUD** — giữ để lệnh/artifact/UI cũ không vỡ; test khoá đúng điều đó
+  (`test_co_show_trajectory_la_no_op`, `test_bat_co_cung_KHONG_ve_duong_tim_tren_web`). Điểm vẫn
+  được THU vào `_trajectory`/`_trail` vì `scripts/make_trajectory_media.py` dựng **ảnh quỹ đạo
+  offline cho báo cáo** (yêu cầu 5 của đề cương) ⇒ **đừng xoá phần thu điểm** khi dọn code.
+  **Còn nợ, phải nói kèm khi ai hỏi "đã hết giật chưa":** lý do người dùng đưa ra là "cho đỡ giựt"
+  nhưng **CHƯA đo** mức giảm (`scripts/measure_hud_jitter.py` phải chạy trước/sau trên cùng phiên);
+  đã bỏ được một phép vẽ polyline mỗi frame, không chứng minh được nhịp phát tăng.
+
+- **Màu/nét của ô cảnh báo (03-12):** Người dùng yêu cầu
+  bỏ "đường tím" và chuyển ô nét đứt cảnh báo sang đỏ. Đổi ở 4 tầng phải cùng lúc, nếu không HUD
+  và artifact nói hai chuyện:
+  (a) `Visualizer.__init__(show_trajectory=False)` + `config.DEFAULTS["show_trajectory"]=False` +
+  `configs/default.yaml: show_trajectory: false`; `--hide-trajectory` **giữ nguyên** để lệnh cũ tái
+  lập được. (`--show-trajectory` vẫn parse được nhưng là **no-op** — xem bullet "ĐƯỜNG QUỸ ĐẠO ĐÃ
+  BỊ XOÁ HẲN" ở trên.)
+  (b) đường worker (`src/live_tracking.LiveTrackConfig.show_trajectory=False`) — trước 03-12 nó
+  **luôn** vẽ `cv2.line(..., (255,0,255))` cứng trong `_annotate`, không có cờ nào; nay đọc
+  `self._cfg.show_trajectory`. Điểm vẫn được THU vào `_trail` (rẻ) để bật lại không phải sửa chỗ ghi.
+  (c) `_COLOR_NGHI` (0,215,255) → **(0,0,255)**: ô nét đứt và "nghi"/"chưa xác minh" giờ CÙNG màu đỏ
+  với `_COLOR_BOX`; thứ phân biệt là **nét đứt vs nét liền**, không phải màu.
+  **Hệ quả phải nói kèm:** `scripts/measure_hud_jitter.py` dò màu ⇒ `pct_net_dut` (đếm vàng) **luôn
+  0** trên video quay từ 03-12, còn `pct_o_do` gộp cả ô đặc lẫn nét đứt. Đoạn mã đó đã ghi rõ giới
+  hạn; muốn đo lại phải đổi phép dò sang "mật độ pixel đỏ" (nét đứt thưa hơn ô đặc) chứ đừng đọc
+  `pct_net_dut` như số của video mới.
+  (d) Câu chữ ở `web/src/live.ts`, `src/api/schemas.py`, `docs/demo-ngay-mai.md` **bỏ** chữ "màu vàng"
+  (nếu không, lần đổi màu sau lại làm câu này sai). Test khoá: `test_mac_dinh_khong_ve_quy_dao`
+  (CLI) + `test_bac_co_thi_ve_lai_quy_dao` (đối chứng dương); các test cũ kiểm "kênh G > 180" đã đổi
+  sang "kênh R > 200".
+  **3 lỗ mà review độc lập (03-12) bắt được — loại lỗi "cờ tồn tại nhưng không có đường đi":**
+  `live_tracking` viết cứng `(255,0,255)` thay vì `_COLOR_TRAJECTORY`; `build_live_worker_command`
+  **không có** tham số quỹ đạo ⇒ `--show-trajectory` của worker là cờ chết với phiên spawn từ web;
+  và khi **cả hai** cờ cùng truyền thì `_cfg_tu_cli` trả `True` còn `main()` AND với `not hide` ra
+  `False` (hai câu trả lời cho một câu lệnh — chốt: HIDE thắng ở CẢ hai chỗ). Bài học chung: thêm
+  một cờ CLI thì phải đi hết **argparse → config layer → từng hàm dựng lệnh → nơi tiêu thụ**, và
+  mọi cờ mới cần một test "bật được" chứ không chỉ test "mặc định tắt".
+
+- **"Mất dấu rồi bám vào MẶT": nguyên nhân là dải `score ∈ (−1, 0]`, không phải cổng MẶT — đã sửa 04-12
+  ở TẦNG ENGINE.** Đo phiên thật `demoip_1204-083301` (269 bước, `--no-reid`, `--cong-mat` bật):
+  **23/201** frame có mask vẽ ra là ô phủ khuôn mặt, và **23/25** frame có `score ≤ 0` là ô phủ mặt;
+  `score` ô phủ mặt **−0,54…−1,00** so với ô đúng vật **trung vị 3,85 / p05 0,76** (tách hoàn toàn).
+  Ba tầng nhân quả, đừng chỉ sửa tầng đầu:
+  (a) SAM 2 chỉ zero-hoá mask ở `min_obj_score_logits = **−1**` (`sam2_base.py:398`) ⇒ dải (−1, 0]
+  vẫn trả mask dù model không tin có vật;
+  (b) `--lost-score-threshold` chỉ được đọc trong `src/reid.py:774` (`ReIdSession.step`) nên đường
+  `./run demoip --no-reid` **không đọc** — cờ chết trên đúng đường demo;
+  (c) **vì sao "vá tầng vẽ" là vô ích** — `sam2_base.py:677-679` lọc ký ức bằng `obj_score > 0` rồi
+  **luôn** thêm frame ngay trước: `if frame_idx-1 not in valid_indices: valid_indices.append(...)`
+  (BỎ QUA bộ lọc) ⇒ frame mặt vẫn vào bộ nhớ và nuôi frame sau. Phiên trên lặp **11 chu kỳ**
+  "bám mặt 1–7 bước → mất → bám mặt" đúng khớp cơ chế này.
+  **Cách sửa đã ship:** `--min-obj-score-draw` (mặc định **`None` = TẮT** ở `tools/run_live.py`, bật
+  `0` trong `./run demoip`) — `TrackerEngine._propagate_one` **vứt mask** khi
+  `mask.any() and score <= ngưỡng`, đặt ở ENGINE để CLI/web/có-không-re-ID đi qua CÙNG một luật.
+  Vì sao không đặt ở tầng vẽ: mask sai vẫn bị nạp vào ký ức (mục c).
+  **Cấm trích "giảm X %" từ phép đo đã làm:** phép A/B đầu tiên chạy trên `demoip_1204-083301.mp4` —
+  đó là **video ĐÃ VẼ HUD** (mask/ô in sẵn) nên model bám vào chính vết vẽ; số "6,4% → 1,1%" là của một
+  thí nghiệm hỏng. Muốn có số phải quay **clip THÔ** rồi chạy `scripts/ab_min_obj_score.py --ghi` /
+  `--chay`. Hai frame `f60`/`f152` có `score ≤ 0` mà `mat_phu = 0` (nghi vật thật bị cắt mép khung) ⇒
+  xem ảnh trước khi nâng ngưỡng khỏi 0.
+  Kèm: **cùng một lỗi "cờ chết" đã mắc HAI lần** (`show_trajectory` 03-12, rồi `min_obj_score_draw`
+  04-12): thêm khoá vào argparse là chưa đủ — `_cfg_tu_cli` phải có khoá đó, nếu không
+  `merge_cli_overrides` bỏ qua im lặng. Mỗi cờ mới cần test "cờ ĐI ĐƯỢC vào config", không chỉ test
+  "parser nhận".

@@ -135,11 +135,20 @@ class _StreamingImages:
 class TrackerEngine:
     """Streaming per-frame trên 1 đối tượng (single object, theo ADR-0001)."""
 
-    def __init__(self, predictor, mask_threshold=0.0, image_size=None):
+    def __init__(self, predictor, mask_threshold=0.0, image_size=None,
+                 min_obj_score_draw=None):
         """mask_threshold: ngưỡng logit để cắt rìa mờ của mask (0.0 = lấy hết phần model cho là
-        đối tượng; 0.5–2.0 = chỉ giữ phần tự tin → mask co lại, bớt "ăn" tóc/viền)."""
+        đối tượng; 0.5–2.0 = chỉ giữ phần tự tin → mask co lại, bớt "ăn" tóc/viền).
+
+        min_obj_score_draw: ngưỡng `object_score_logits` DƯỚI đó thì mask trả về bị **vứt** (coi là
+        mất dấu). `None` = TẮT (hành vi cũ). Vì sao cần (04-12): SAM 2 zero-hoá mask ở
+        `min_obj_score_logits` = **−1** (config SAMURAI), nên dải (−1, 0] VẪN trả mask dù model không
+        tin có vật. Đo phiên `demoip_1204-083301`: 25 frame như vậy, **23 là ô phủ khuôn mặt**.
+        """
         self._predictor = predictor
         self._mask_threshold = float(mask_threshold)
+        self._min_obj_score_draw = (None if min_obj_score_draw is None
+                                    else float(min_obj_score_draw))
         self._state = None
         self._images = None
         # `image_size` hiệu lực — CHỈ để truy nguyên (manifest của mask dump / báo cáo); None = mặc
@@ -164,7 +173,8 @@ class TrackerEngine:
     def build_default(cls, device="cpu", checkpoint=DEFAULT_CKPT,
                       model_cfg=MODEL_CFG, image_size=None,
                       apply_postprocessing=False, mask_threshold=0.0,
-                      min_obj_score_logits=None, model_overrides=None) -> "TrackerEngine":
+                      min_obj_score_logits=None, model_overrides=None,
+                      min_obj_score_draw=None) -> "TrackerEngine":
         """Dựng predictor SAMURAI (mặc định tiny trên CPU; ~20-60s).
 
         model_cfg: đường dẫn YAML của SAM 2 — có thể đè qua config YAML (ticket 08).
@@ -188,7 +198,8 @@ class TrackerEngine:
             hydra_overrides_extra=build_overrides(image_size, min_obj_score_logits,
                                                   model_overrides),
         )
-        return cls(predictor, mask_threshold=mask_threshold, image_size=image_size)
+        return cls(predictor, mask_threshold=mask_threshold, image_size=image_size,
+                   min_obj_score_draw=min_obj_score_draw)
 
     # ---------- preprocessing (đối chiếu _load_img_as_tensor của SAM 2) ----------
 
@@ -346,6 +357,18 @@ class TrackerEngine:
 
         mask_bool, bbox = self._mask_to_bbox(video_res_masks[0], self._mask_threshold)
         score = self._object_score(frame_idx)
+        # 04-12: **VỨT mask khi model không tin có vật**. Vì sao ở ĐÂY chứ không ở tầng vẽ:
+        # `min_obj_score_logits = -1` của SAMURAI chỉ zero-hoá mask khi score ≤ −1, nên dải (−1, 0]
+        # vẫn trả mask — và mask đó **vẫn được nạp vào bộ nhớ** (`sam2_base._encode_new_memory` gắn
+        # `no_obj_embed` chỉ khi `object_score_logits > 0`, nhưng SAMURAI còn luôn thêm frame
+        # `frame_idx-1` vào `valid_indices` BỎ QUA bộ lọc ⇒ frame mặt vẫn vào ký ức). Vứt ở đây thì
+        # mọi đường (CLI, web, có/không Re-ID) đều thấy "mất dấu" như nhau, và HUD không vẽ mask sai.
+        # Đo được (phiên `demoip_1204-083301`, `--no-reid`): 25 frame mask-còn-score-âm, 23 là ô phủ
+        # mặt ⇒ chính là triệu chứng "mất dấu rồi bám vào mặt".
+        if (self._min_obj_score_draw is not None and mask_bool.any()
+                and score <= self._min_obj_score_draw):
+            mask_bool = np.zeros_like(mask_bool)
+            bbox = (0, 0, 0, 0)
         # `perf_counter` (đồng hồ ĐƠN ĐIỆU), không phải `time.time()`: `time.time()` nhảy theo đồng
         # hồ hệ thống (NTP sync, đổi giờ mùa, VM suspend) nên một frame 90 ms có thể ra
         # 3 600 000 ms — mà số đó đi vào CSV, `run_info`, HUD và mọi ngưỡng thời gian (watchdog

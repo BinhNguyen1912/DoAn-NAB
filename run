@@ -340,6 +340,15 @@ EOF
     # Mô phỏng lại chính dãy ô đó với EMA τ=125 ms: dịch chuyển/frame med 0 → **1,35 px**,
     # max 118 → **41,8 px**, tương quan chéo cực đại ở **lag 0** ⇒ trễ ổn định ~0 (xem
     # `src/box_smoother.py`). KHÔNG đổi `result.bbox` (cổng nghi/metrics/mIoU dùng số model thật).
+    # `--trajectory-seconds 5` (24-11): cửa sổ quỹ đạo theo THỜI GIAN. 03-12: đường quỹ đạo đã bị
+    # BỎ HẲN khỏi HUD (yêu cầu người dùng "bỏ hết các đường tím đi ... cho đỡ giựt") ⇒ cờ này giờ
+    # chỉ ảnh hưởng ảnh quỹ đạo offline cho báo cáo; giữ lại để artifact cũ tái lập được.
+    # `--min-obj-score-draw 0` (04-12): VỨT mask khi `object_score_logits <= 0`. SAM 2 chỉ zero-hoá
+    # mask ở `min_obj_score_logits` = −1, nên dải (−1, 0] vẫn trả mask dù model KHÔNG tin có vật —
+    # đo phiên `demoip_1204-083301` (người dùng báo "mất dấu lại focus vào mặt"): 25 frame như vậy,
+    # **23 là ô phủ KHUÔN MẶT**; ô đúng vật có score trung vị 3,85 / p05 0,76. Cùng cơ chế đó còn làm
+    # mặt được NẠP vào ký ức SAMURAI (`sam2_base` luôn thêm frame idx−1 BỎ QUA bộ lọc obj_score>0).
+    # Cờ của người dùng đứng SAU nên vẫn đè được.
     # `--cong-mat` (28-11): người dùng focus VẬT, vật rời khung, ĐẦU/MẶT vào đúng chỗ vật cũ ⇒
     # SAM 2 gán mask cho đầu và bám luôn vào đó (đo: `demoip_1127-220109` bám mặt từ bước 219 tới
     # hết phiên; `220002` bám mặt bước 136–172 trong khi vật là chiếc điện thoại). Cổng này nói
@@ -348,7 +357,7 @@ EOF
     # `220109`, 21,0 % ở `220002`), báo oan 3,6 % → 0,5 % (`223612`), 3,3 % → 0,7 % (`074451`).
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
       --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" --image-size 192 \
-      --mask-threshold -1.0 --box-smooth-tau-ms 125 --tu-do 17 --cong-mat \
+      --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms 125 --tu-do 17 --cong-mat \
       --record "data/demoip_${_stamp}.mp4" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
       --metrics-summary "data/demoip_${_stamp}_summary.json" "$@"

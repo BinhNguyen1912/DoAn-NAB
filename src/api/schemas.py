@@ -206,7 +206,7 @@ class LiveStatusResponse(BaseModel):
     nghi_doi_tuong: bool = Field(
         default=False,
         description="Cổng nhảy CÓ NHỚ: `true` = worker đang NGHI đã bám sang đối tượng khác ⇒ từ 23-11 "
-                    "worker VẼ Ô NÉT ĐỨT màu vàng + nhãn 'NGHI' (không tô mask, không vẽ quỹ đạo) "
+                    "worker VẼ Ô NÉT ĐỨT (màu ĐỎ từ 03-12, trước là vàng; không tô mask, không vẽ quỹ đạo) "
                     "chứ KHÔNG ẩn ô nữa. UI phải hiện banner + nút 'vẫn đúng' "
                     "(`POST /api/live/confirm`) — im lặng thì người xem tưởng hệ hỏng",
     )

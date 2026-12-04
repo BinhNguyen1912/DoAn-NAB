@@ -4,8 +4,9 @@ Visualizer — lớp vẽ HUD trình bày hoàn chỉnh cho demo bảo vệ (tic
 Chức năng: nhận frame gốc + TrackingResult từng frame → trả ảnh HUD gồm:
   - Segmentation Mask tô màu bán trong suốt (alpha blend, giống `draw_overlay_minimal`);
   - ô bao (bbox) quanh đối tượng;
-  - quỹ đạo: đường polyline nối tâm đối tượng qua thời gian — deque giới hạn số điểm
-    (`max_trajectory`) để không tràn bộ nhớ khi live dài;
+  - (03-12) QUỸ ĐẠO KHÔNG CÒN VẼ LÊN HUD — yêu cầu người dùng ("bỏ hết các đường tím đi ...
+    cho đỡ giựt"). Điểm vẫn được THU vào deque giới hạn (`max_trajectory`) vì
+    `scripts/make_trajectory_media.py` dựng ảnh quỹ đạo offline cho báo cáo (yêu cầu 5 đề cương);
   - text HUD FPS hiệu dụng + độ trễ ms/frame, nhãn tiếng Việt vẽ qua PIL + font TTF
     (cv2.putText dùng font Hershey ASCII — không render nổi chữ có dấu; fallback ASCII
     khi máy không có font TTF);
@@ -28,10 +29,11 @@ import numpy as np
 
 _COLOR_MASK = (0, 140, 255)      # BGR cam — cùng màu fixture/ticket 04
 _COLOR_BOX = (0, 0, 255)         # BGR đỏ
-_COLOR_TRAJECTORY = (255, 0, 255)  # BGR tím
 _COLOR_TEXT = (255, 255, 255)    # BGR trắng
 _COLOR_LOST = (0, 0, 255)        # BGR đỏ — banner mất dấu
-_COLOR_NGHI = (0, 215, 255)      # BGR vàng — ô NÉT ĐỨT khi "nghi đổi đối tượng" (ticket #45)
+# 03-12: "nghi đổi đối tượng" / "chưa xác minh" chuyển từ VÀNG sang ĐỎ (yêu cầu người dùng).
+# Nét đứt (không tô mask, không quỹ đạo) vẫn là thứ phân biệt với ô đặc đỏ của lúc đang bám.
+_COLOR_NGHI = (0, 0, 255)        # BGR đỏ — ô NÉT ĐỨT khi "nghi đổi đối tượng" (ticket #45)
 _MASK_ALPHA = 0.35
 _LINE_THICKNESS = 2
 # Dải HUD phía trên (FPS / độ trễ / điểm tin cậy / Overlay / banner) chiếm tới ~y=110 ở khung 480p.
@@ -150,17 +152,18 @@ class Visualizer:
     """Lớp vẽ HUD mỗi frame + quản lý quỹ đạo (deque) + ghi video mp4."""
 
     def __init__(self, max_trajectory=100, font_path=None, font_size=16,
-                 show_trajectory=True, trajectory_seconds=None):
+                 show_trajectory=False, trajectory_seconds=None):
         """
-        max_trajectory: số điểm quỹ đạo tối đa giữ trong deque (điểm cũ tự rơi ra).
-        trajectory_seconds: nếu đặt, quỹ đạo giữ theo **THỜI GIAN** chứ không theo SỐ ĐIỂM.
-
-            Vì sao cần (plan 24-11, việc 5): cùng deque 100 điểm mang nghĩa KHÁC NHAU theo tốc độ
-            máy — **16 s** ở 6,3 bước/s nhưng **32 s** ở 3,1 bước/s. "Quỹ đạo theo thời gian thực"
-            (yêu cầu 5 của đề cương) mà đổi nghĩa theo tốc độ máy là không bảo vệ được.
+        max_trajectory: số điểm quỹ đạo tối đa giữ trong deque (điểm cũ tự rơi ra). KHÔNG còn ảnh
+            hưởng gì tới HUD — chỉ còn ý nghĩa cho ảnh quỹ đạo offline của báo cáo.
+        trajectory_seconds: nếu đặt, cửa sổ giữ điểm theo **THỜI GIAN** chứ không theo SỐ ĐIỂM.
+            Giữ lại cùng lý do trên: cùng 100 điểm mang nghĩa khác nhau theo tốc độ máy (**16 s** ở
+            6,3 bước/s, **32 s** ở 3,1 bước/s) ⇒ ảnh quỹ đạo cho báo cáo phải cắt theo thời gian.
         font_path      : đè font tìm tự động (None → find_vietnamese_font()).
         font_size      : cỡ chữ HUD (px).
-        show_trajectory: có vẽ đường quỹ đạo (màu tím) hay không (mặc định có).
+        show_trajectory: **THAM SỐ TƯƠNG THÍCH, KHÔNG CÒN TÁC DỤNG** (03-12). Đường quỹ đạo đã bị
+            bỏ hẳn khỏi HUD theo yêu cầu người dùng; nhận tham số để caller/CLI cũ không vỡ, nhưng
+            `True` cũng KHÔNG vẽ gì. Xem mục 3 trong `render()`.
         """
         self.max_trajectory = int(max_trajectory)
         self.trajectory_seconds = (float(trajectory_seconds)
@@ -175,6 +178,8 @@ class Visualizer:
         self._latencies = deque(maxlen=_LATENCY_WINDOW)       # ms, cửa sổ trượt
         self._font_path = font_path or find_vietnamese_font()
         self._font_size = int(font_size)
+        # TƯƠNG THÍCH: giữ thuộc tính để caller/test cũ không vỡ, nhưng KHÔNG nhánh vẽ nào đọc nó
+        # nữa (03-12 đã bỏ hẳn đường quỹ đạo khỏi HUD).
         self.show_trajectory = bool(show_trajectory)
         # Ngưỡng nhận lại (do run_live set) — chỉ để HUD hiện "khop X / can Y" cho minh bach.
         self.reid_threshold = None
@@ -323,7 +328,7 @@ class Visualizer:
         # 27-11: bỏ HẲN chữ "NGHI" (nhãn trên ô và banner `NGHI DOI TUONG — r: … | c: …`) theo yêu
         # cầu của người demo: phiên `demoip_1127-180352` cổng này KHÔNG bật lần nào, còn chữ thì hiện
         # như một lời thú nhận không kèm hành động nào người xem làm được. Trạng thái vẫn còn nhìn
-        # thấy (ô nét đứt vàng), phím `c`/`r` vẫn chạy — chỉ bỏ chữ.
+        # thấy (ô nét đứt, đỏ từ 03-12), phím `c`/`r` vẫn chạy — chỉ bỏ chữ.
         # Comment cũ ("ẩn y như mất dấu") chỉ đúng cho bản 21-11; giữ phần LÝ DO bên dưới vì vẫn đúng:
         # đo trên phiên
         # `demoip_1121-121732`, sau cú nhảy ở f178 hệ bám sang cửa/tường be CÙNG TÔNG và vẽ mask sai
@@ -380,14 +385,11 @@ class Visualizer:
             # (review độc lập 28-11).
             ve_o_net_dut(img, x1, y1, x2, y2)
 
-        # 3) quỹ đạo — CHỈ vẽ (việc thêm điểm nằm ở consume(), mỗi lần suy luận 1 lần).
-        #    `chua_xac_minh` cũng KHÔNG vẽ: quỹ đạo là "dấu vết của vật ĐANG được quan sát".
-        if (not dang_an and not dang_chua_xac_minh and self.show_trajectory
-                and len(self._trajectory) >= 2):
-            pts = np.array(self._trajectory, dtype=np.int32).reshape(-1, 1, 2)
-            cv2.polylines(img, [pts], isClosed=False, color=_COLOR_TRAJECTORY,
-                          thickness=_LINE_THICKNESS)
-            cv2.circle(img, self._trajectory[-1], 3, _COLOR_TRAJECTORY, -1)
+        # 3) QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12). Không còn nhánh nào vẽ polyline/marker;
+        #    `show_trajectory` chỉ còn là tham số TƯƠNG THÍCH (True cũng không vẽ gì).
+        #    Điểm vẫn được THU vào `_trajectory` vì `scripts/make_trajectory_media.py` dựng ảnh quỹ
+        #    đạo offline cho báo cáo (yêu cầu 5 của đề cương) — bỏ phần thu là bỏ luôn khả năng đó.
+        #    Muốn vẽ lại trên HUD phải viết code mới, kèm đo độ giật trước/sau.
 
         # 4) HUD (FPS/độ trễ/điểm tin cậy) + banner mất dấu + tuổi overlay nếu có
         fps = self.effective_fps if display_fps is None else display_fps
