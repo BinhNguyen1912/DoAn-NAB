@@ -373,12 +373,19 @@ EOF
     # của họ. Bản đầu tự đặt `_size` rồi luôn chèn `${_size:-192}` ⇒ `--image-size 512` bị NUỐT
     # thành 192 (bắt được khi diễn tập 5 tổ hợp cờ). τ chỉ đổi ở đúng 320 (đo được); các mức khác
     # giữ 125 vì chưa đo — thà giữ số cũ còn hơn đoán.
+    # KHÔNG dùng cấu trúc `case` Ở ĐÂY. `tests/test_identity_guard.py::TestHangSoCauHinhShip` tách
+    # khối `demoip)` bằng dấu kết thúc nhánh của shell để chỉ đọc DÒNG LỆNH, nên một dấu đó lồng bên
+    # trong (kể cả viết trong comment!) sẽ cắt cụt khối trước dòng `exec` ⇒ test đỏ oan. Đã sập đúng
+    # như vậy 2 lần khi thêm `case` rồi khi viết comment giải thích. Dùng `if/grep` và ĐỪNG gõ lại
+    # chuỗi đó trong comment của khối này.
     _size_arg=""; _tau="125"
-    case " $* " in
-      *" --image-size 320 "*) _size_arg="--image-size 320"; _tau="250" ;;
-      *" --image-size "*)     ;;                       # người dùng chọn mức khác ⇒ KHÔNG can thiệp
-      *)                      _size_arg="--image-size 192" ;;
-    esac
+    if printf '%s' " $* " | grep -q -- " --image-size 320 "; then
+      _size_arg="--image-size 320"; _tau="250"
+    elif printf '%s' " $* " | grep -q -- " --image-size "; then
+      :                                   # người dùng chọn mức khác ⇒ KHÔNG can thiệp
+    else
+      _size_arg="--image-size 192"
+    fi
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
       --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" $_size_arg \
       --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms "$_tau" --tu-do 17 --cong-mat \
