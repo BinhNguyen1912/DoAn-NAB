@@ -175,8 +175,39 @@ Sau vòng 5: `./run lint` đạt; `./run test` **2748 passed, 2 skipped, 7 desel
 | Trace rỗng khi phiên chưa có kết quả | smoke lần 1: `so_render 0` | ghi cả nhánh `select` và cả khi không có visualizer |
 | Đã định thêm lệnh `./run vaitrace` rồi **revert** | `run` là file "nóng" (AGENTS §7b) | giữ nguyên `run`; dùng trực tiếp `scripts/va_trace.py` |
 
+### 14. ĐO THẬT lần đầu trên máy rảnh (05-12, `git_rev ebae06c`)
+
+Máy đã rảnh: WSL `loadavg 0.09`, Windows CPU **7,7 %**, **đang cắm sạc** (BatteryStatus 2). Chạy 3 vòng chèn kẽ τ60 vs τ0 trên `data/clip_be2.mp4` (60 bước/lần, `--image-size 192`, ô `197,136,134,254`), nguồn **phát theo nhịp** qua `scripts/replay_paced.py`.
+
+**Kết quả — độ lệch ô VẼ so ô MODEL** (đại lượng KHÔNG cần GT; không phải độ chính xác):
+
+| Vòng | τ=0: p50 · p95 · số lần lệch | τ=60: p50 · p95 · số lần lệch |
+|---|---|---|
+| 1 | 0,0000 · 0,0000 · **0/143** | 0,00397 · 0,0463 · **104/139** |
+| 2 | 0,0000 · 0,0000 · **0/146** | 0,00289 · 0,0461 · **112/144** |
+| 3 | 0,0000 · 0,0000 · **0/147** | 0,00416 · 0,0470 · **104/146** |
+
+⇒ **τ=0 vẽ đúng ô model 100 % số lần**; τ=60 vẽ lệch ở **72–78 %** số lần, p95 lệch **0,046 đường chéo ô model**. Đây là phần trễ **do bộ làm mượt tự thêm**, không phải do model.
+
+**Tuổi dữ liệu** (`render − input_ts` của chính kết quả) — ba vòng **trùng khít**, τ không đổi tuổi:
+
+| | τ=0 | τ=60 |
+|---|---|---|
+| p50 | 169 / 171 / 171 ms | 160 / 168 / 171 ms |
+| p95 | 216 / 223 / 232 ms | 212 / 222 / 219 ms |
+| `infer_ms` p50 | 97,5 / 99,3 / 99,4 | 94,0 / 98,7 / 99,5 |
+
+⇒ chênh giữa τ0 và τ60 **nằm trong nhiễu**; bộ làm mượt chỉ đổi **ô vẽ**, không đổi tuổi kết quả. Đúng như thiết kế (`result.bbox` không bị sửa).
+
+**Cảnh báo trung thực:** `loadavg` leo 1,09 → 1,58 → 2,34 → 2,20 → 2,95 → 2,64 **trong lúc chạy** (6 lượt nối tiếp, tự chính mình). Số `infer_ms`/tuổi dữ liệu vì thế **không dùng** để so cấu hình; chỉ phần lệch ô (tỉ lệ 0/143 vs 104/139) là **không phụ thuộc tải**.
+
+**Chưa kết luận được:** τ nào bám *đúng vật* hơn — vẫn cần GT. Con số trên chỉ nói τ=60 vẽ ô **khác** ô model nhiều hơn, không nói ô nào sát vật hơn.
+
+Artifact: `data/box_ab_real_v{1,2,3}_tau{0,60}_2026-12-05_metrics.json` (6 file, `git_rev ebae06c`, `git_dirty_code false`, `gt: null`).
+
 ## 📌 Việc cần làm tiếp (Next steps)
-- [ ] Chạy A/B **khi máy rảnh** (`loadavg < 1`, không agent khác), tối thiểu 3 vòng chèn kẽ, trên clip có GT → mới được kết luận τ.
+- [x] Chạy A/B khi máy rảnh (3 vòng chèn kẽ) — **đã làm**, xem mục 14; phần "lệch ô vẽ vs ô model" đã có số.
+- [ ] Vẫn cần **GT** mới kết luận τ nào bám đúng vật (mục 14 chỉ đo trễ do làm mượt).
 - [ ] Tạo GT theo `input_seq` cho một clip (≥100 frame nguồn phân biệt, có đảo hướng/dừng) rồi chấm bằng `measure_box_alignment.py`.
 - [ ] Chỉ sau hai việc trên mới quyết định có làm P3 (bù chuyển động) hay không.
 - [ ] Review độc lập trước khi mở PR; **chưa push** (máy không có credential/`gh`).
