@@ -60,7 +60,7 @@
 | Kiểm chứng | Kết quả |
 |---|---|
 | `./run lint` | All checks passed |
-| `./run test` (làn nhanh, worktree riêng) | **2744 passed, 2 skipped, 7 deselected** (399 s, sau 3 vòng review) |
+| `./run test` (làn nhanh, worktree riêng) | **2747 passed, 2 skipped, 7 deselected** (407 s, sau 4 vòng review) |
 | Smoke thật với SAM 2 tiny @192 trên `clip_be2` | `publish 2, render 14, so_render_co_o 2`; `age_data_ms 762,9`; bbox_draw khớp bbox_model |
 | Scorer trên trace smoke giả lập | in đủ 3 tầng + `frame_pair_gap_am_n` + false overlay; exit 0 |
 | Chứng minh nguồn paced có tác dụng | `FileVideoSource` 231 read/s vs `PacedVideoSource` 30,3 read/s (cùng 120 frame) |
@@ -132,6 +132,21 @@ Sau vòng 2: `./run lint` đạt; `./run test` **2740 passed, 2 skipped, 7 desel
 **Diễn tập đột biến vòng 3 — 4/4 ĐỎ:** khoá về `render_seq`; bỏ lọc `input_seq`; xoá `epoch=_epoch_buoc`; xoá riêng `bbox_draw=`.
 
 Sau vòng 3: `./run lint` đạt; `./run test` **2744 passed, 2 skipped, 7 deselected** (399 s).
+
+### 12. Vòng review 4 (commit `316def5`) — đóng P2 "render_seq toàn cục" + 3 P3
+
+| Mức | Lỗi | Sửa |
+|---|---|---|
+| P2 | `render_seq = so_lan_ve` là bộ đếm **toàn cục** nhưng khoá so cặp là `(input_seq, render_seq)` ⇒ hai phiên lệch **1 lần vẽ** mất **hết** cặp ⇒ `slot_chung_n < 30` ⇒ A/B **vĩnh viễn** `inconclusive` | `render_seq` = lần vẽ thứ k **của frame đó**; giữ `render_seq_toan_cuc` cho chẩn đoán |
+| P3 | Test chặn `box_trace` là **mirror test** (chép lại logic `main()`) ⇒ diễn tập vô hiệu | tách hàm thuần `_chot_box_trace(cli, cfg, smooth)` rồi test 3 nhóm trường hợp |
+| P3 | Còn 1 tautology (`assert first.epoch == ep1`) | thêm `moi.epoch > ep1` cho lần publish kế tiếp |
+| P3 | GT suy biến (diện tích 0) cho `nan` lọt `per_slot` ⇒ `mean_delta = NaN`, artifact ghi literal `NaN` | lọc khỏi `per_slot`, đếm `slot_gt_suy_bien`, `mean_delta = None` khi hết mẫu, `json.dumps(allow_nan=False)` |
+
+**Bài học quan trọng (đã ghi vào test):** test đếm `render_seq` **phải dùng nguồn phát theo nhịp**. Viết bằng nguồn file thuần thì `LatestFrameSource` đọc hết clip trong ~0,1 s và chỉ còn **một** frame để vẽ — test "xanh" mà không chứng minh gì. Đây đúng là bẫy đã làm hỏng phép A/B đầu tiên.
+
+**Diễn tập đột biến vòng 4 — 2/2 ĐỎ:** trả `_k = so_lan_ve`; đặt `if False:` ở nhánh chặn trace.
+
+Sau vòng 4: `./run lint` đạt; `./run test` **2747 passed, 2 skipped, 7 deselected** (407 s).
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
