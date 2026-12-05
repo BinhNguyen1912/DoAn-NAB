@@ -60,7 +60,7 @@
 | Kiểm chứng | Kết quả |
 |---|---|
 | `./run lint` | All checks passed |
-| `./run test` (làn nhanh, worktree riêng) | **2735 passed, 2 skipped, 7 deselected** (722 s, sau khi sửa review) |
+| `./run test` (làn nhanh, worktree riêng) | **2740 passed, 2 skipped, 7 deselected** (401 s, sau 2 vòng review) |
 | Smoke thật với SAM 2 tiny @192 trên `clip_be2` | `publish 2, render 14, so_render_co_o 2`; `age_data_ms 762,9`; bbox_draw khớp bbox_model |
 | Scorer trên trace smoke giả lập | in đủ 3 tầng + `frame_pair_gap_am_n` + false overlay; exit 0 |
 | Chứng minh nguồn paced có tác dụng | `FileVideoSource` 231 read/s vs `PacedVideoSource` 30,3 read/s (cùng 120 frame) |
@@ -100,6 +100,23 @@ Liệt kê file thay đổi (worktree `feat/box-latency-trace`):
 **Phát hiện thêm khi viết test (quan trọng):** khi "nghi", `visualizer.dang_an` là **True** nhưng nhánh vẽ ô **nét đứt** vẫn chạy ⇒ suy "có vẽ ô" từ `dang_an` là **sai**. Nay `Visualizer.o_da_ve` là cờ riêng, trace đọc thẳng cờ đó.
 
 Sau sửa: `./run lint` đạt; `./run test` **2735 passed, 2 skipped, 7 deselected** (722 s); overhead trace **9,1 µs/dòng** (2000 dòng = 18 ms trên `/mnt/d`) ⇒ không đáng kể so với bước VOS ~100 ms.
+
+### 10. Vòng review 2 (commit `5efa233`) — đóng 2 P2 + 4 P3
+
+| Mức | Lỗi | Sửa |
+|---|---|---|
+| P2 | Scorer **vẫn chỉ dùng `drawn`** ⇒ ô nét đứt vào phép so bám sát | `drawn_tin_cay` quyết định `err_ve`/`_per_slot`; `drawn` giữ cho all-visible và `so_render_co_o` |
+| P2 | `_ve_o` không bao giờ True ⇒ `drawn_chua_xac_minh` luôn False | dùng `_co_o and visualizer.dang_chua_xac_minh` |
+| P3 | `per_slot` khoá `input_seq` còn p50 đếm mỗi render ⇒ lệch đơn vị | khoá theo `render_seq` khi có |
+| P3 | `box_trace` từ YAML không bị chặn khi thiếu `--smooth` | chặn sau merge config |
+| P3 | Counter tăng ngoài lock; `close()` ngoài lock ⇒ "tắt trace" giả | cả hai trong lock |
+| P3 | Thiếu test chống đột biến | thêm 5 test `TestChongDotBien` |
+
+**Diễn tập đột biến đã chạy (mỗi cái ĐỎ như mong đợi):** `MIN_SLOTS = 0`; scorer dùng `drawn` thay `drawn_tin_cay`; xoá `drawn`/`bbox_draw` ở call site.
+
+**Diễn tập KHÔNG đỏ (ghi trung thực):** bỏ `with self._lock` trong `BoxTrace._ghi` — test 2 thread vẫn xanh vì **GIL** làm thao tác `write()` một dòng nhỏ gần như nguyên tử trong CPython. Lock vẫn giữ (đúng cho ngữ nghĩa, và để không phụ thuộc GIL), nhưng **không** được nói "test đã chứng minh lock cần thiết".
+
+Sau vòng 2: `./run lint` đạt; `./run test` **2740 passed, 2 skipped, 7 deselected** (401 s); smoke SAM 2 tiny @192: publish 4 / render 14, `bbox_draw` khác `bbox_model` (đúng: ô VẼ vs ô MODEL).
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
