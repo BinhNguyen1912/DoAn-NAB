@@ -355,6 +355,9 @@ class InteractiveSummary:
     # của đường web (`LiveStatus.cong_mat_tat_do_o_chon`); nhánh `confirm` của web cũng tắt cổng mà
     # KHÔNG đặt cờ ⇒ hở đã biết (`ticket-web-confirm-tat-cong-khong-khai`). `None` = không có cổng.
     cong_mat_tat_do_o_chon: Optional[bool] = None
+    # 05-12: số đếm của trace ghép ảnh→kết quả→lần vẽ (`--box-trace`). `None` = trace TẮT, KHÔNG
+    # phải "0 dòng" — phân biệt này là bắt buộc (AGENTS §6: `0` là "đo được 0", `None` là "chưa đo").
+    box_trace: Optional[dict] = None
 
 
 def _canh_bao_neu_chon_mat(frame, bbox, visualizer=None) -> None:

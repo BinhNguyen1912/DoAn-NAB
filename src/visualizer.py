@@ -193,6 +193,11 @@ class Visualizer:
         self._so_lan_ve = 0          # số lần gọi render() (frame hiển thị)
         self.lost_frames = 0     # tổng số frame mask rỗng (độ ổn định bám bắt)
         self.consecutive_lost = 0  # số frame mất dấu liền tiếp (hiện tại)
+        # Trạng thái vẽ của lần `render()` GẦN NHẤT — chỉ để BÊN NGOÀI đọc lại "lần vẽ này có
+        # thật sự vẽ ô/mask không" (trace, chẩn đoán). Không đổi hành vi vẽ. `None` = chưa vẽ lần nào.
+        self.dang_an = None
+        self.dang_nghi = None
+        self.dang_chua_xac_minh = None
         # Có bật re-ID hay không — CHỈ dùng để chọn CÂU ở banner mất dấu (ticket #43).
         # Vì sao phải biết: đo phiên `demoip_1123-144505` (re-ID TẮT, `git_rev 42efc56`) banner in
         # "MẤT DẤU — TỰ TÌM LẠI" trong khi hệ KHÔNG có re-ID ⇒ không tự tìm lại được gì, mà câu đó
@@ -354,6 +359,10 @@ class Visualizer:
         # xác nhận nó chỉ khoá cái sai vào engine.
         dang_bam_mat = bool(bam_mat)
         dang_an = dang_mat_dau or dang_bam_mat
+        # Ghi lại QUYẾT ĐỊNH của riêng lần vẽ này (không suy lại từ result ở nơi khác).
+        self.dang_an = bool(dang_an)
+        self.dang_nghi = bool(dang_nghi)
+        self.dang_chua_xac_minh = bool(dang_chua_xac_minh)
 
         # 1) tô mask bán trong suốt
         if not dang_an and not dang_nghi and result.mask is not None and result.mask.any():

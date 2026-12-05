@@ -1,0 +1,108 @@
+# Ngày 05-12-2026 — Dụng cụ đo ô bám sát trên demoip (trace + scorer + nguồn phát theo nhịp)
+
+## 🎯 Mục tiêu
+- Triển khai **P0/P1 của plan `docs/plan/05-12-2026-demoip-box-bam-sat-vat.md`** trong một worktree RIÊNG (người dùng đang cho agent khác chạy trên cây chính): tạo phép đo "ô vẽ ra có bám sát vật trên chính frame đang hiển thị không".
+- **Không** làm: train model, bật tracker bù chuyển động, đổi τ mặc định, hay tuyên bố đã chữa triệu chứng.
+
+## 📥 Input
+- Plan đã chốt 05-12 (3 góc nhìn + phản biện + 3 vòng review độc lập), cụ thể mục "Protocol đo", "Cây quyết định", "Tiêu chí nghiệm thu".
+- Code đọc: `src/smooth_display.py` (LatestFrameSource, InferenceWorker, run_smooth_display), `src/visualizer.py`, `src/live_pipeline.py`, `tools/run_live.py`, `src/video_source.py`, `src/provenance.py`.
+- Nhánh mới `feat/box-latency-trace`, worktree `.scratch/box-latency-trace/checkout` **rẽ từ `origin/main` (bdeaf15)** — cố ý **không** chứa các sửa đổi dirty của cây chính (τ60, raw recorder mới) để kết quả kiểm chứng thuộc về HEAD sạch.
+- Clip sẵn có để chạy thử: `data/clip_be2.mp4` (640×480, 30 fps, 444 frame), ô `197,136,134,254`.
+
+## 🔨 Công việc đã thực hiện
+
+### 1. `src/box_trace.py` (MỚI) — ghi dấu chuỗi ảnh→kết quả→lần vẽ
+- Một dòng JSONL cho mỗi lần publish và mỗi lần render; mốc thời gian `perf_counter_ns` **cùng một đồng hồ**.
+- Fail-open: lỗi đĩa/JSON chỉ cảnh báo một lần rồi tắt trace, không giết phiên.
+- `None` ≠ `0`: `BoxTrace(path=None)` là TẮT và `summary()` trả `{"bat": False}`.
+
+### 2. `src/smooth_display.py`
+- `LatestFrameSource`: thêm `_ts_ns` + `_seq` và `latest_stamped()` trả `(frame, seq, ts_ns)` **trong MỘT lock** (đọc `latest()` rồi hỏi `seq` là hai trạng thái khác nhau ⇒ trace ghi ảnh A trong khi model ăn ảnh B).
+- `InferenceWorker`: nhận `trace_path`, thêm `_epoch` (tăng mỗi start/reanchor/clear) + `epoch()`; publish ghi `vos_seq/input_seq/input_ts_ns/infer_ms/bbox/mask_area/score/bam_mat/epoch`.
+- `run_smooth_display`: nhận `trace_path`; mỗi lần vẽ ghi `input_seq/input_ts_ns/vos_seq/vos_epoch/worker_epoch/drawn/bbox_model/bbox_draw/hidden_*`. Ghi cả khi **không có visualizer** và cả ở nhánh `mode="select"` (nếu bỏ, mẫu số all-visible mất đúng những frame người xem thấy trống).
+- `summary.box_trace` = số đếm trace; **`None` khi trace tắt**.
+
+### 3. `src/visualizer.py`
+- Ghi lại quyết định của **chính lần vẽ này** (`dang_an`, `dang_nghi`, `dang_chua_xac_minh`) để trace đọc `drawn` từ sự thật của khung hình, không suy lại từ bbox.
+
+### 4. `tools/run_live.py`
+- Cờ `--box-trace PATH` + vào `_cfg_tu_cli` (khoá `box_trace`) + `run_info` echo; chỉ có tác dụng khi `--smooth` (ngược lại in cảnh báo và bỏ).
+- `_finish_metrics(..., trace=...)` in một dòng `[metrics] trace: N kết quả, M lần vẽ (K có ô)`.
+
+### 5. `scripts/measure_box_alignment.py` (MỚI) — scorer
+- Đọc trace + GT theo `input_seq`; chấm **ba tầng**: lỗi tâm của ô model so GT ảnh model ăn, lỗi tâm của ô VẼ so GT frame đang hiển thị, `alignment_loss_all_visible`.
+- `_per_slot` chỉ chứa slot **có ô** ⇒ so cặp tự động trên GIAO hai nhánh (ẩn ô xấu không được tính là bám sát hơn).
+- Decision margin `C − 0,70×B` cho ngưỡng −30 %; baseline ≈ 0 ⇒ `inconclusive` (0→0 không phải "giảm 30 %").
+- `frame_pair_gap_am_n` đếm gap ÂM (không clamp), `false_overlay` + `false_overlay_streak_max` khi vật vắng.
+- Artifact có `git_rev/git_dirty/git_dirty_code/git_dirty_bo_qua/lenh/do_luc` (git status gọi MỘT lần).
+
+### 6. `scripts/replay_paced.py` (MỚI) — nguồn phát theo nhịp thực
+- Bọc video file thành nguồn `read()` chờ theo **mốc đầu vòng**; `--he-so` để mô phỏng máy chậm; tự gọi `tools/run_live.main()` với argv còn lại.
+- Phải vá **ba** chỗ (`src.video_source`, `tools.run_live`, `src.smooth_display`) vì cả ba đều `from src.video_source import open_video_source`. Bản đầu chỉ vá `run_live` ⇒ nguồn paced **không được dùng**, `input_seq` nhảy 340 frame trong 0,6 s (đo được, xem mục 5).
+- Bỏ token `--` mà `parse_known_args` giữ lại (argparse 3.14) — nếu không, `run_live` thoát mã 2 dù lệnh in ra trông đúng.
+
+### 7. `scripts/va_trace.py` (MỚI) — in lệnh A/B, KHÔNG chạy model
+- Đọc geometry video rồi in 2 dòng lệnh (τ60 vs τ0) qua `replay_paced` + `--box-trace`, kèm dòng chấm điểm.
+
+### 8. `tests/test_box_trace.py` (MỚI, 15 test)
+- Trace: tắt ⇒ None không tạo file; schema publish/render; `drawn=False` vẫn có dòng; lỗi ghi không giết phiên; `ms(None) is None`.
+- Scorer: fixture **ẩn 20/100 ô xấu** ⇒ all-visible loss KHÔNG tốt lên và so cặp không `pass`; gap âm đếm riêng; thiếu GT ⇒ `n=0`; vật vắng mà vẽ ô ⇒ đếm false overlay + streak.
+- Margin: GT1 `0,10→0,06` cho margin −0,01 (pass) và GT2 `0,14→0,10` cùng Δ −0,04 nhưng margin > 0 (fail) — đúng counterexample của audit.
+- Cờ CLI: `--box-trace` vào `_cfg_tu_cli`, không truyền ⇒ `None`; `va_trace.lenh_ab` sinh lệnh có `replay_paced` + τ khác nhau.
+- Không đổi hành vi: bật trace ⇒ `processed` bằng tắt trace; tắt ⇒ `box_trace is None`.
+- `PacedVideoSource`: 10 frame @20 fps phải mất ≥0,35 s và không mất frame.
+
+## 📤 Output / Kết quả
+
+**Trạng thái: dụng cụ đo đã xong và có test; CHƯA có kết luận nào về τ / triệu chứng.**
+
+| Kiểm chứng | Kết quả |
+|---|---|
+| `./run lint` | All checks passed |
+| `./run test` (làn nhanh, worktree riêng) | **2730 passed, 2 skipped, 7 deselected** (458 s) |
+| Smoke thật với SAM 2 tiny @192 trên `clip_be2` | `publish 2, render 14, so_render_co_o 2`; `age_data_ms 762,9`; bbox_draw khớp bbox_model |
+| Scorer trên trace smoke giả lập | in đủ 3 tầng + `frame_pair_gap_am_n` + false overlay; exit 0 |
+| Chứng minh nguồn paced có tác dụng | `FileVideoSource` 231 read/s vs `PacedVideoSource` 30,3 read/s (cùng 120 frame) |
+
+**Số A/B thu được nhưng KHÔNG dùng được** (2 vòng, `--max-frames 12`, `clip_be2`):
+- `infer_ms p50`: vòng1 τ60 200,0 vs τ0 206,2; vòng2 τ60 259,5 vs τ0 122,1 ⇒ **hai vòng xếp ngược chiều nhau**.
+- Tuổi dữ liệu p50: vòng1 327 / 341 ms; vòng2 **502 / 218** ms.
+- Nguyên nhân: `loadavg` lúc đo **2,83 / 2,71 / 1,88** (agent khác đang chạy) ⇒ nhiễu giữa hai lần lớn hơn cả chênh lệch giữa hai cấu hình. Theo AGENTS §6: **không kết luận** khi n≥2 mà hai vòng xếp ngược chiều.
+
+Liệt kê file thay đổi (worktree `feat/box-latency-trace`):
+- `src/box_trace.py` — MỚI: bộ ghi trace JSONL.
+- `src/smooth_display.py` — `latest_stamped`, epoch, trace publish/render.
+- `src/visualizer.py` — ghi lại trạng thái vẽ của lần render gần nhất.
+- `src/live_pipeline.py` — `InteractiveSummary.box_trace`.
+- `tools/run_live.py` — `--box-trace`, echo `run_info`, in số đếm khi kết thúc.
+- `scripts/measure_box_alignment.py` — MỚI: scorer 3 tầng + margin.
+- `scripts/replay_paced.py` — MỚI: nguồn phát theo nhịp.
+- `scripts/va_trace.py` — MỚI: in lệnh A/B.
+- `tests/test_box_trace.py` — MỚI: 15 test.
+
+## 🐞 Vấn đề gặp phải & cách xử lý
+
+| Vấn đề | Bằng chứng | Xử lý |
+|---|---|---|
+| Scorer so cặp vẫn `pass` khi ẩn ô xấu | test fixture ban đầu `assert 'pass' != 'pass'` đỏ | Gốc: slot ẩn vẫn vào `_per_slot` với `err=1.0`. Nay chỉ slot **có ô** vào `_per_slot`; all-visible loss vẫn phạt 1.0 |
+| Fixture margin tính sai vì bbox lệch chéo | `p50_margin_30` ra 0,14 thay vì −0,01 | bbox test lệch theo cả x và y trong khi GT vuông ⇒ chia đường chéo; sửa fixture dịch **đúng** `d*diagonal` theo trục x |
+| `latest_stamped` unpack 4 giá trị | `ValueError: not enough values to unpack` trong thread | đổi về 3 giá trị `(frame, seq, ts_ns)` ở cả hai chỗ gọi |
+| `_stamped` bị xoá khỏi `__init__` khi thêm `_epoch` | `AttributeError: '_stamped'` làm 1 test đỏ | khôi phục `self._stamped = None` |
+| Nguồn paced không có tác dụng | `input_seq` nhảy 340 frame / 0,6 s ⇒ vẫn đọc hết tốc lực | vá cả `src.smooth_display.open_video_source` (module thật sự mở nguồn) |
+| `--` còn trong argv sau `parse_known_args` | `replay_paced.py: error: unrecognized arguments: -- …` | bỏ token `--` đầu tiên của phần còn lại |
+| Trace rỗng khi phiên chưa có kết quả | smoke lần 1: `so_render 0` | ghi cả nhánh `select` và cả khi không có visualizer |
+| Đã định thêm lệnh `./run vaitrace` rồi **revert** | `run` là file "nóng" (AGENTS §7b) | giữ nguyên `run`; dùng trực tiếp `scripts/va_trace.py` |
+
+## 📌 Việc cần làm tiếp (Next steps)
+- [ ] Chạy A/B **khi máy rảnh** (`loadavg < 1`, không agent khác), tối thiểu 3 vòng chèn kẽ, trên clip có GT → mới được kết luận τ.
+- [ ] Tạo GT theo `input_seq` cho một clip (≥100 frame nguồn phân biệt, có đảo hướng/dừng) rồi chấm bằng `measure_box_alignment.py`.
+- [ ] Chỉ sau hai việc trên mới quyết định có làm P3 (bù chuyển động) hay không.
+- [ ] Review độc lập trước khi mở PR; **chưa push** (máy không có credential/`gh`).
+- [ ] Cân nhắc mở rộng: `--box-trace` cho đường web (`live_tracking`) — hiện chỉ có CLI `--smooth`.
+
+## 📚 Tài liệu tham khảo
+- `docs/plan/05-12-2026-demoip-box-bam-sat-vat.md` (protocol, gate, counterexample).
+- `AGENTS.md` §6 (0 ≠ đã đo; A/B phải nêu ngưỡng nhiễu; loadavg), §7b (file nóng).
+- `docs/adr/0002-giu-laptop-cpu-demo-live-colab-cho-offline.md`.
+- `docs/task/05-12-2026-chan-doan-demo-lag-cham-bam-lau.md` (số cũ, không trộn).
