@@ -60,7 +60,7 @@
 | Kiểm chứng | Kết quả |
 |---|---|
 | `./run lint` | All checks passed |
-| `./run test` (làn nhanh, worktree riêng) | **2730 passed, 2 skipped, 7 deselected** (458 s) |
+| `./run test` (làn nhanh, worktree riêng) | **2735 passed, 2 skipped, 7 deselected** (722 s, sau khi sửa review) |
 | Smoke thật với SAM 2 tiny @192 trên `clip_be2` | `publish 2, render 14, so_render_co_o 2`; `age_data_ms 762,9`; bbox_draw khớp bbox_model |
 | Scorer trên trace smoke giả lập | in đủ 3 tầng + `frame_pair_gap_am_n` + false overlay; exit 0 |
 | Chứng minh nguồn paced có tác dụng | `FileVideoSource` 231 read/s vs `PacedVideoSource` 30,3 read/s (cùng 120 frame) |
@@ -80,6 +80,26 @@ Liệt kê file thay đổi (worktree `feat/box-latency-trace`):
 - `scripts/replay_paced.py` — MỚI: nguồn phát theo nhịp.
 - `scripts/va_trace.py` — MỚI: in lệnh A/B.
 - `tests/test_box_trace.py` — MỚI: 15 test.
+
+### 9. Sửa theo review độc lập (commit `feaf9c1`)
+
+| Mức | Lỗi | Sửa |
+|---|---|---|
+| P1 | Lỗi model chấm GT của frame **render** thay vì GT của `p["input_seq"]` | tra `gt[p["input_seq"]]`; test: pub input 5 + render input 8 |
+| P1 | `stamped_epoch = worker.epoch()` lúc render ⇒ luôn bằng `worker_epoch` | `StampedResult.epoch` chốt lúc publish |
+| P1 | `so_cap` không sàn mẫu ⇒ `pass` ở n=10 | `MIN_SLOTS = 30` ⇒ dưới sàn `inconclusive`; test 5 slot |
+| P1 | Dòng JSON hỏng bị bỏ **âm thầm**; `BoxTrace._ghi` không lock (2 thread ghi) | trả `so_dong_hong` + cảnh báo; thêm `threading.Lock` |
+| P2 | `box_trace` không có trong `DEFAULTS`/`run_info` | thêm cả hai |
+| P2 | `drawn` gộp cả nét đứt "chưa xác minh" | tách `drawn` / `drawn_tin_cay`; thêm `Visualizer.o_da_ve` |
+| P2 | `render_seq = summary.processed` (trùng khi vẽ lặp) | đếm riêng `so_lan_ve` |
+| P2 | `occluded` không đếm, streak false-overlay bắc qua đoạn bị che | `slot_gt_occluded` + cắt chuỗi |
+| P3 | `p50_delta` thực chất là mean; `false_overlay_n = 0` khi không có frame absent | đổi tên `mean_delta`; trả `None` |
+
+**Ba bug do chính mình gây ra khi sửa, đều đã bắt và sửa:** (1) thêm `with self._lock` **lồng** trong khối publish ⇒ **deadlock** (faulthandler chỉ đúng dòng); (2) `_co_o` dùng trước khi gán ⇒ `UnboundLocalError`; (3) `continue` đặt sai chỗ ⇒ streak false-overlay reset mỗi frame.
+
+**Phát hiện thêm khi viết test (quan trọng):** khi "nghi", `visualizer.dang_an` là **True** nhưng nhánh vẽ ô **nét đứt** vẫn chạy ⇒ suy "có vẽ ô" từ `dang_an` là **sai**. Nay `Visualizer.o_da_ve` là cờ riêng, trace đọc thẳng cờ đó.
+
+Sau sửa: `./run lint` đạt; `./run test` **2735 passed, 2 skipped, 7 deselected** (722 s); overhead trace **9,1 µs/dòng** (2000 dòng = 18 ms trên `/mnt/d`) ⇒ không đáng kể so với bước VOS ~100 ms.
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
