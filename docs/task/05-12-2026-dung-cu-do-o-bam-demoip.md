@@ -60,7 +60,7 @@
 | Kiểm chứng | Kết quả |
 |---|---|
 | `./run lint` | All checks passed |
-| `./run test` (làn nhanh, worktree riêng) | **2747 passed, 2 skipped, 7 deselected** (407 s, sau 4 vòng review) |
+| `./run test` (làn nhanh, worktree riêng) | **2748 passed, 2 skipped, 7 deselected** (488 s, sau 5 vòng review) |
 | Smoke thật với SAM 2 tiny @192 trên `clip_be2` | `publish 2, render 14, so_render_co_o 2`; `age_data_ms 762,9`; bbox_draw khớp bbox_model |
 | Scorer trên trace smoke giả lập | in đủ 3 tầng + `frame_pair_gap_am_n` + false overlay; exit 0 |
 | Chứng minh nguồn paced có tác dụng | `FileVideoSource` 231 read/s vs `PacedVideoSource` 30,3 read/s (cùng 120 frame) |
@@ -147,6 +147,20 @@ Sau vòng 3: `./run lint` đạt; `./run test` **2744 passed, 2 skipped, 7 desel
 **Diễn tập đột biến vòng 4 — 2/2 ĐỎ:** trả `_k = so_lan_ve`; đặt `if False:` ở nhánh chặn trace.
 
 Sau vòng 4: `./run lint` đạt; `./run test` **2747 passed, 2 skipped, 7 deselected** (407 s).
+
+### 13. Vòng review 5 (commit `d02c202`) — P2-1 + P2-2 + P3
+
+| Mức | Lỗi | Sửa |
+|---|---|---|
+| P2-1 | `center_error_model_p50` lấy từ `err_model` **không lọc NaN** (khác `err_ve`). GT suy biến (đường chéo 0) → `_pct` trả NaN → `json.dumps(allow_nan=False)` **ném ở cuối phiên** → mất artifact sau cả lượt A/B | lọc NaN + đếm `center_error_model_nan_n` |
+| P2-2 | `_chot_box_trace` chỉ chặn theo `smooth`; trace chỉ nối ở `_run_display` **và** `--smooth` (headless `run_tracking` không nhận `trace_path`) ⇒ `smooth_display: true` từ YAML + headless vẫn khai đường dẫn trong `run_info` mà không ghi file | hàm nhận thêm `display`, chặn đủ cả hai, nói rõ thiếu cờ nào |
+| P3 | `assert first.epoch == ep1` còn tautology | bỏ (đã có `moi.epoch > ep1`) |
+
+**Diễn tập đột biến:** bỏ lọc NaN ⇒ test `TestNaNTrongArtifact` **ĐỎ**; `_chot_box_trace` với `if False:` ⇒ **ĐỎ** (vòng 4).
+
+**Lỗi của chính mình khi viết test NaN:** fixture đầu dùng GT `[50,50,50,100]` (rộng 0, cao 50) — đường chéo **vẫn > 0** nên **không** sinh NaN, test xanh oan. Phải là **điểm** `[50,50,50,50]` mới có đường chéo 0.
+
+Sau vòng 5: `./run lint` đạt; `./run test` **2748 passed, 2 skipped, 7 deselected** (488 s).
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
