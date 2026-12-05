@@ -349,23 +349,74 @@ def _provenance() -> dict:
     }
 
 
+def _ghi_artifact(args, payload) -> None:
+    """Ghi artifact JSON. `allow_nan=False`: thà NÉM còn hơn ghi literal `NaN` (không phải JSON
+    chuẩn; `jq`/pandas đọc thành NA và mất dấu "chưa đo"). Mọi chỗ sinh NaN đã lọc."""
+    if not args.out:
+        return
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    print(f"[artifact] {args.out}")
+
+
+# --------------------------------------------------------------------------- không cần GT
+
+
+def tre_do_lam_muot(renders, pub) -> dict:
+    """Độ lệch giữa ô VẼ và ô MODEL của cùng kết quả — KHÔNG cần GT.
+
+    Vì sao có: muốn biết "τ có làm ô đuổi sau vật" thì phải chấm với vật thật (cần GT, tốn công
+    tô). Nhưng có một phần trả lời được ngay: bộ làm mượt (EMA) cố tình vẽ một ô **nằm giữa** ô cũ
+    và ô mới ⇒ lệch so với ô model chính là cái giá của làm mượt. Số này **không** nói ô có bám đúng
+    vật hay không (model có thể sai sẵn), chỉ nói làm mượt thêm bao nhiêu trễ. Đừng trích nó như
+    "độ chính xác" (AGENTS §6).
+    """
+    diffs, goc = [], []
+    for row in renders:
+        body = row.get("bbox_draw")
+        mb = row.get("bbox_model")
+        if not body or not mb or tuple(mb) == (0, 0, 0, 0):
+            continue
+        cheo = math.hypot(mb[2] - mb[0], mb[3] - mb[1])
+        if cheo <= 0:
+            continue
+        d = sai_so_tam(body, mb)
+        if math.isnan(d):
+            continue
+        diffs.append(d)
+        # Lệch TRUNG VỊ khi ô vẽ != ô model ⇒ chắc chắn do bộ lọc, không do model
+        goc.append(0.0 if tuple(body) == tuple(mb) else d)
+    p50, n = _pct(diffs, 0.50)
+    return {
+        "lech_ve_vs_model_p50": p50,
+        "lech_ve_vs_model_p95": _pct(diffs, 0.95)[0],
+        "lech_ve_vs_model_n": n,
+        "so_lan_ve_bang_model": sum(1 for g in goc if g == 0.0),
+        "so_lan_ve_lech_model": sum(1 for g in goc if g > 0.0),
+    }
+
+
 # --------------------------------------------------------------------------- CLI
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Chấm bám sát ô vẽ ra từ trace --box-trace + GT.")
     ap.add_argument("--trace", nargs="+", required=True, help="1 file (chấm) hoặc 2 file (so cặp)")
-    ap.add_argument("--gt", required=True, help="JSON GT theo input_seq")
+    ap.add_argument("--gt", default=None,
+                    help="JSON GT theo input_seq. BỎ TRỐNG ⇒ chỉ chạy phần không cần GT "
+                         "(trễ do làm mượt + tuổi dữ liệu, KHÔNG phải độ chính xác)")
     ap.add_argument("--out", default=None, help="ghi artifact JSON")
     args = ap.parse_args(argv)
     if len(args.trace) not in (1, 2):
         raise SystemExit("[LOI] --trace nhận 1 hoặc 2 file (2 file = so cặp)")
 
-    gt = doc_gt(args.gt)
+    gt = doc_gt(args.gt) if args.gt else None
     ket_qua = []
     for path in args.trace:
         pub, renders, hong = doc_trace(path)
-        cham_nhanh = cham(renders, pub, gt)
+        cham_nhanh = (cham(renders, pub, gt) if gt is not None
+                      else tre_do_lam_muot(renders, pub))
         cham_nhanh["trace"] = Path(path).name
         cham_nhanh["so_dong_hong"] = hong
         if hong:
@@ -380,6 +431,19 @@ def main(argv=None) -> int:
         bang["candidate"] = {k: v for k, v in ket_qua[1].items() if k != "_per_slot"}
         bang["so_cap"] = cap
 
+    if gt is None:
+        for row in ket_qua:
+            print(f"[{row['trace']}] ô vẽ vs ô model: p50 {row['lech_ve_vs_model_p50']} "
+                  f"(n={row['lech_ve_vs_model_n']}) · p95 {row['lech_ve_vs_model_p95']} · "
+                  f"vẽ đúng model {row['so_lan_ve_bang_model']} / lệch "
+                  f"{row['so_lan_ve_lech_model']} lần")
+        print("[lưu ý] đây là TRỄ DO LÀM MƯỢT (không cần GT), KHÔNG phải độ chính xác bám vật.")
+        _ghi_artifact(args, {"schema": 1, "lenh": sys.argv,
+                            "do_luc": datetime.now().isoformat(timespec="seconds"),
+                            **_provenance(), "gt": None,
+                            "ket_qua": [{k: v for k, v in r.items() if k != "_per_slot"}
+                                        for r in ket_qua]})
+        return 0
     for row in ket_qua:
         print(f"[{row['trace']}] {row['so_render']} lần vẽ · có ô {row['so_render_co_o']} · "
               f"GT thiếu {row['slot_thieu_gt']} · absent {row['slot_gt_absent']}")
@@ -401,14 +465,9 @@ def main(argv=None) -> int:
         return 1
 
     if args.out:
-        payload = {"schema": 1, "lenh": sys.argv, "do_luc": datetime.now().isoformat(timespec="seconds"),
-                   **_provenance(), "gt": str(args.gt), "ket_qua": bang}
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        # `allow_nan=False`: thà NÉM còn hơn ghi literal `NaN` (không phải JSON chuẩn, `jq`/pandas đọc
-        # thành NA và mất dấu "chưa đo"). Mọi chỗ sinh NaN đã lọc ở trên.
-        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
-                                  encoding="utf-8")
-        print(f"[artifact] {args.out}")
+        _ghi_artifact(args, {"schema": 1, "lenh": sys.argv,
+                             "do_luc": datetime.now().isoformat(timespec="seconds"),
+                             **_provenance(), "gt": str(args.gt), "ket_qua": bang})
     return 0
 
 
