@@ -60,7 +60,7 @@
 | Kiểm chứng | Kết quả |
 |---|---|
 | `./run lint` | All checks passed |
-| `./run test` (làn nhanh, worktree riêng) | **2740 passed, 2 skipped, 7 deselected** (401 s, sau 2 vòng review) |
+| `./run test` (làn nhanh, worktree riêng) | **2744 passed, 2 skipped, 7 deselected** (399 s, sau 3 vòng review) |
 | Smoke thật với SAM 2 tiny @192 trên `clip_be2` | `publish 2, render 14, so_render_co_o 2`; `age_data_ms 762,9`; bbox_draw khớp bbox_model |
 | Scorer trên trace smoke giả lập | in đủ 3 tầng + `frame_pair_gap_am_n` + false overlay; exit 0 |
 | Chứng minh nguồn paced có tác dụng | `FileVideoSource` 231 read/s vs `PacedVideoSource` 30,3 read/s (cùng 120 frame) |
@@ -117,6 +117,21 @@ Sau sửa: `./run lint` đạt; `./run test` **2735 passed, 2 skipped, 7 deselec
 **Diễn tập KHÔNG đỏ (ghi trung thực):** bỏ `with self._lock` trong `BoxTrace._ghi` — test 2 thread vẫn xanh vì **GIL** làm thao tác `write()` một dòng nhỏ gần như nguyên tử trong CPython. Lock vẫn giữ (đúng cho ngữ nghĩa, và để không phụ thuộc GIL), nhưng **không** được nói "test đã chứng minh lock cần thiết".
 
 Sau vòng 2: `./run lint` đạt; `./run test` **2740 passed, 2 skipped, 7 deselected** (401 s); smoke SAM 2 tiny @192: publish 4 / render 14, `bbox_draw` khác `bbox_model` (đúng: ô VẼ vs ô MODEL).
+
+### 11. Vòng review 3 (commit `c28302f`) — đóng P2 còn lại + 3 P3
+
+| Mức | Lỗi | Sửa |
+|---|---|---|
+| P2 | Khoá slot bằng `render_seq` **một mình** ⇒ hai phiên lệch nhịp ghép "lần vẽ i" của A với frame **nguồn khác** của B | khoá `(input_seq, render_seq)` + lọc `sa[k].input_seq == sb[k].input_seq` |
+| P3 | Test epoch là **tautology** (`ep1 = first.epoch` rồi assert lại chính nó); `epoch` mặc định 0 nên bỏ `epoch=_epoch_buoc` vẫn xanh | `assert ep1 >= 1` |
+| P3 | Chỉ có ca KHÔNG vẽ ⇒ bỏ riêng `bbox_draw=` vẫn xanh (mặc định None) | thêm ca CÓ vẽ, assert `bbox_draw == bbox_model` khi τ tắt |
+| P3 | Docstring test 2 thread khai sai (nói lock được chứng minh) | sửa: chỉ canh "không mất/không hỏng dòng", **GIL** làm đột biến bỏ lock vẫn xanh |
+| P3 | Counter tăng ở lần acquire lock thứ hai ⇒ `summary()` có thể hụt 1 dòng | đếm trong cùng lock với lần ghi |
+| P3 | Ô nét đứt bị chấm `all_vis = 1.0` như "không vẽ" ⇒ không phân biệt được | công bố `so_render_net_dut` |
+
+**Diễn tập đột biến vòng 3 — 4/4 ĐỎ:** khoá về `render_seq`; bỏ lọc `input_seq`; xoá `epoch=_epoch_buoc`; xoá riêng `bbox_draw=`.
+
+Sau vòng 3: `./run lint` đạt; `./run test` **2744 passed, 2 skipped, 7 deselected** (399 s).
 
 ## 🐞 Vấn đề gặp phải & cách xử lý
 
