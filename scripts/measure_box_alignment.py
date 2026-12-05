@@ -148,6 +148,7 @@ def cham(renders, pub, gt) -> dict:
     slot_thieu_gt = 0
     slot_absent = 0
     slot_occluded = 0
+    so_net_dut = 0
     false_overlay = 0
     streak = longest = 0
     per_slot = {}
@@ -202,6 +203,8 @@ def cham(renders, pub, gt) -> dict:
         tin_cay = bool(row.get("drawn_tin_cay", drawn))
         if drawn and body:
             co_o += 1          # mẫu số "có ô vẽ ra" — gồm cả nét đứt
+        if drawn and body and not tin_cay:
+            so_net_dut += 1        # có vẽ nhưng là ô nét đứt (chưa kiểm) — phải báo riêng
         if tin_cay and body:
             e = sai_so_tam(body, g)
             err_ve.append(e)
@@ -211,9 +214,12 @@ def cham(renders, pub, gt) -> dict:
             # Khoá slot theo `render_seq` (một LẦN VẼ) khi có, để p50 (đếm mỗi lần vẽ) và phép so
             # cặp dùng CÙNG đơn vị mẫu. Khoá theo `input_seq` thì nguồn chậm hơn nhịp vẽ (frame bị
             # lặp) làm p50 nặng ký mà `slot_chung_n` thì không (P3#6 vòng 2 review 05-12).
-            _khoa = row.get("render_seq")
-            per_slot[int(_khoa) if _khoa is not None else int(seq)] = {
-                "err": e, "iou": iou(body, g), "input_seq": int(seq)}
+            # Khoá slot = (input_seq, lần vẽ thứ k của frame đó). Dùng MỘT mình `render_seq` thì
+            # hai phiên không đồng bộ nhịp (SAM 2 không tất định) ghép "lần vẽ thứ i" của A với
+            # frame NGUỒN khác của B ⇒ so cặp so hai ảnh khác nhau (P2 vòng 3 review 05-12).
+            _lan_ve = row.get("render_seq")
+            _khoa = (int(seq), int(_lan_ve) if _lan_ve is not None else None)
+            per_slot[_khoa] = {"err": e, "iou": iou(body, g), "input_seq": int(seq)}
         else:
             # Không có ô TIN CẬY khi GT CÓ vật ⇒ phạt đúng 1 cho all-visible loss (KHÔNG lấy khỏi
             # mẫu số), nhưng KHÔNG vào `_per_slot` — nếu vào, ẩn ô sẽ "cải thiện" phép so cặp.
@@ -228,6 +234,9 @@ def cham(renders, pub, gt) -> dict:
         "slot_thieu_gt": slot_thieu_gt,
         "slot_gt_absent": slot_absent,
         "slot_gt_occluded": slot_occluded,
+        # Ô NÉT ĐỨT (nghi/chưa xác minh): hiện bị chấm `all_vis = 1.0` như "không vẽ gì" ⇒ phải
+        # công bố số này, nếu không "vẽ nét đứt đúng vật" không phân biệt được với "không vẽ".
+        "so_render_net_dut": so_net_dut,
         # `None` khi KHÔNG có frame absent nào — "0 lần vẽ nhầm" trên 0 frame absent là 0 GIẢ
         # (AGENTS §6). Muốn đọc 0 thật thì phải có `slot_gt_absent > 0`.
         "false_overlay_n": false_overlay if slot_absent else None,
@@ -267,7 +276,10 @@ def so_cap(a: dict, b: dict) -> dict:
     KHÔNG định nghĩa (0 → 0 không phải "giảm 30 %") ⇒ `inconclusive`, không phải `pass`.
     """
     sa, sb = a["_per_slot"], b["_per_slot"]
-    chung = sorted(set(sa) & set(sb))
+    # Giao theo CÙNG frame nguồn. Với khoá (input_seq, lần vẽ) thì `set & set` đã đủ; nếu trace cũ
+    # chỉ có `input_seq` thì điều kiện dưới vẫn đúng, còn nếu khoá lệch kiểu thì lọc thêm cho chắc.
+    chung = sorted(k for k in (set(sa) & set(sb))
+                   if sa[k]["input_seq"] == sb[k]["input_seq"])
     if not chung:
         return {"slot_chung_n": 0, "p50_baseline": None, "p50_candidate": None, "mean_delta": None,
                 "delta_cung_dau_n": 0, "p50_margin_30": None, "ket_luan": "inconclusive",

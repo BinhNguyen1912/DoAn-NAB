@@ -83,23 +83,17 @@ class BoxTrace:
 
     def publish(self, **fields) -> None:
         """Một kết quả suy luận vừa được chốt (chưa chắc đã được vẽ)."""
-        if self._ghi({"loai": "publish", **fields}):
-            with self._lock:
-                self._n_publish += 1
+        self._ghi({"loai": "publish", **fields})
 
     def render(self, *, bbox_model=None, bbox_draw=None, drawn=True, **fields) -> None:
         """Một lần vẽ overlay. `drawn=False` (ẩn/không có ô) vẫn ghi — mẫu số không được rơi."""
-        if self._ghi({
+        self._ghi({
             "loai": "render",
             "drawn": bool(drawn),
             "bbox_model": None if bbox_model is None else [int(v) for v in bbox_model],
             "bbox_draw": None if bbox_draw is None else [int(v) for v in bbox_draw],
             **fields,
-        }):
-            with self._lock:
-                self._n_render += 1
-                if drawn:
-                    self._n_render_co_o += 1
+        })
 
     def summary(self) -> dict:
         """Số đếm + trạng thái cho `summary.json`. `None` = trace tắt hoặc chưa ghi dòng nào."""
@@ -137,6 +131,15 @@ class BoxTrace:
                 return False
             try:
                 self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                # Đếm TRONG CÙNG lock với lần ghi: bản trước tăng ở lần acquire thứ hai ⇒
+                # `summary()` có thể hụt 1 dòng nếu ai đó đọc đúng lúc đang ghi.
+                ty = row.get("loai")
+                if ty == "publish":
+                    self._n_publish += 1
+                elif ty == "render":
+                    self._n_render += 1
+                    if row.get("drawn"):
+                        self._n_render_co_o += 1
                 return True
             except (OSError, TypeError, ValueError) as exc:
                 # TypeError: một trường không serialize được (vd numpy scalar lọt vào) — cảnh báo

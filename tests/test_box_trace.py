@@ -370,6 +370,9 @@ class TestEpochChotLucPublish:
             first = worker.latest_result()
             assert first is not None
             ep1 = first.epoch
+            # `>= 1` để KHÔNG tautology: `StampedResult.epoch` mặc định 0 ⇒ xoá `epoch=_epoch_buoc`
+            # ở call site vẫn cho `ep1 == first.epoch` và test cũ xanh oan (P3 vòng 3 review 05-12).
+            assert ep1 >= 1
             worker.set_bbox((10, 10, 26, 26))     # đổi vật ⇒ epoch tăng
             _t.sleep(0.25)
             assert worker.epoch() > ep1
@@ -467,7 +470,12 @@ class TestChongDotBien:
     """Các test dưới đây ghim đúng những chỗ mà ĐỘT BIẾN đã sống sót ở vòng review 05-12."""
 
     def test_hai_thread_ghi_khong_lam_hong_file(self, tmp_path):
-        """Đột biến: bỏ `with self._lock` trong `BoxTrace._ghi` ⇒ file có dòng đan ký tự."""
+        """Hai thread cùng ghi ⇒ không mất dòng, không hỏng dòng.
+
+        GIỚI HẠN ĐÃ ĐO: bỏ `with self._lock` trong `BoxTrace._ghi` thì test này **vẫn xanh** trên
+        CPython (GIL làm `write()` một dòng nhỏ gần như nguyên tử). Vì vậy nó canh "không mất/không
+        hỏng dòng", **không** chứng minh lock là cần thiết — đừng trích nó như bằng chứng đó.
+        """
         import threading
 
         from src.box_trace import BoxTrace
@@ -587,3 +595,101 @@ class TestChongDotBien:
         from scripts import measure_box_alignment as m
 
         assert m.MIN_SLOTS >= 30
+
+
+    def test_trace_that_co_bbox_draw_khi_ve(self, tmp_path, write_video):
+        """Đột biến: xoá RIÊNG `bbox_draw=...` ở call site (giữ `drawn`) — test "chỉ ca không vẽ"
+        không bắt được vì `bbox_draw` mặc định None ⇒ phải có ca CÓ vẽ."""
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[20:60, 20:60] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(20, 20, 60, 60),
+                                      score=1.0, elapsed_ms=10.0)
+
+        fx = generate_tracking_sequence(num_frames=8, frame_size=(120, 200),
+                                        square_size=40, start=(20, 20))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        state = {"d": 0}
+
+        def display(img, mode):
+            state["d"] += 1
+            return list(QUIT_KEYS)[0] if state["d"] >= 8 else -1
+
+        out = tmp_path / "t.jsonl"
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(20, 20, 60, 60),
+                           visualizer=Visualizer(), trace_path=str(out))
+        rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+        renders = [r for r in rows if r["loai"] == "render" and r["drawn"]]
+        assert renders, "phải có ít nhất 1 lần vẽ ô"
+        assert all(r["bbox_draw"] is not None for r in renders)
+        assert all(r["bbox_model"] is not None for r in renders)
+        assert all(r["bbox_draw"] == r["bbox_model"] for r in renders)   # τ tắt ⇒ vẽ đúng ô model
+
+
+class TestKhoaSlotTheoCaFrame:
+    def test_khong_so_cap_khi_hai_nhanh_lech_frame(self):
+        """P2 vòng 3: `render_seq` một mình ghép "lần vẽ thứ i" của A với frame NGUỒN khác của B."""
+        from scripts.measure_box_alignment import cham, so_cap
+
+        cheo = (100 ** 2 + 100 ** 2) ** 0.5
+        gt = {i: [0.0, 0.0, 100.0, 100.0] for i in range(60)}
+        a_rows, b_rows = [], []
+        for i in range(40):
+            a_rows.append(_row(vos_seq=i, render_seq=i, input_seq=i, bbox_draw=[0, 0, 100, 100]))
+        # nhánh B bắt đầu lệch 20 frame nguồn nhưng CÙNG render_seq ⇒ không được ghép cặp
+        for i in range(40):
+            d = 0.2 * cheo
+            b_rows.append(_row(vos_seq=i, render_seq=i, input_seq=i + 20,
+                               bbox_draw=[d, 0, 100 + d, 100]))
+        cap = so_cap(cham(a_rows, {}, gt), cham(b_rows, {}, gt))
+        assert cap["slot_chung_n"] == 0
+        assert cap["ket_luan"] == "inconclusive"
+
+    def test_cung_frame_thi_moi_ghep(self):
+        from scripts.measure_box_alignment import cham, so_cap
+
+        gt = {i: [0.0, 0.0, 100.0, 100.0] for i in range(60)}
+        a_rows = [_row(vos_seq=i, render_seq=i, input_seq=i, bbox_draw=[0, 0, 100, 100])
+                  for i in range(40)]
+        b_rows = [_row(vos_seq=i, render_seq=i, input_seq=i, bbox_draw=[0, 0, 100, 100])
+                  for i in range(40)]
+        cap = so_cap(cham(a_rows, {}, gt), cham(b_rows, {}, gt))
+        assert cap["slot_chung_n"] == 40      # cùng frame ⇒ ghép được đủ slot
+        # Baseline = 0 (ô hoàn hảo) ⇒ TỈ LỆ không định nghĩa, đúng luật `_SAN_BASELINE`:
+        # 0 → 0 KHÔNG phải "giảm 30 %" ⇒ inconclusive, không pass.
+        assert cap["p50_baseline"] == pytest.approx(0.0, abs=1e-9)
+        assert cap["ket_luan"] == "inconclusive"
+
+
+class TestNetDutDuocCongBo:
+    def test_so_render_net_dut_vao_artifact(self):
+        """P3 vòng 3: nét đứt bị chấm all_vis=1.0 như "không vẽ" ⇒ phải công bố số riêng."""
+        from scripts.measure_box_alignment import cham
+
+        gt = {i: [0.0, 0.0, 100.0, 100.0] for i in range(40)}
+        rows = [{"loai": "render", "drawn": True, "drawn_tin_cay": False,
+                 "vos_seq": i, "render_seq": i, "input_seq": i, "bbox_draw": [0, 0, 100, 100]}
+                for i in range(40)]
+        out = cham(rows, {}, gt)
+        assert out["so_render_net_dut"] == 40
+        assert out["so_render_co_o"] == 40          # vẫn tính là CÓ vẽ (mẫu số)
+        assert out["center_error_p50_n"] == 0       # nhưng không vào phép so bám sát
