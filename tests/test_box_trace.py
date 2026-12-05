@@ -84,6 +84,18 @@ class TestScorerChongSoDepGia:
 
         return cham(renders, pub, gt)
 
+    def test_loi_model_cham_gt_cua_input_chu_khong_phai_frame_render(self):
+        """P1 review 05-12: model trễ 3 frame ⇒ lỗi model phải so GT của CHÍNH ảnh nó ăn."""
+        gt = {5: [0.0, 0.0, 100.0, 100.0], 8: [400.0, 400.0, 500.0, 500.0]}
+        pub = {1: {"vos_seq": 1, "input_seq": 5, "bbox": [0, 0, 100, 100],
+                   "input_ts_ns": 1_000, "publish_ns": 2_000}}
+        renders = [_row(vos_seq=1, input_seq=8, bbox_draw=[400, 400, 500, 500])]
+        out = self._cham(renders, pub, gt)
+        # Nếu chấm nhầm sang GT của frame 8 thì lỗi model ~0 (vì bbox trùng GT8); đúng ra ô model
+        # trùng khít GT5 nên lỗi model phải là 0.
+        assert out["center_error_model_p50"] == pytest.approx(0.0, abs=1e-9)
+
+
     def test_an_o_xau_KHONG_duoc_tinh_la_bam_sat_hon(self):
         """Ẩn ô xấu KHÔNG được biến thành "bám sát hơn" (P1 audit plan 05-12).
 
@@ -140,6 +152,9 @@ class TestScorerChongSoDepGia:
         assert out["false_overlay_n"] == 3
         assert out["false_overlay_streak_max"] == 3
         assert out["slot_gt_absent"] == 3
+        # Không có frame absent nào ⇒ "0 lần vẽ nhầm" là 0 GIẢ (AGENTS §6) ⇒ phải là None.
+        out2 = self._cham(renders, {}, {0: [0, 0, 5, 5], 1: [0, 0, 5, 5], 2: [0, 0, 5, 5]})
+        assert out2["false_overlay_n"] is None
 
 
 class TestScorerMargin:
@@ -148,10 +163,10 @@ class TestScorerMargin:
         from scripts.measure_box_alignment import so_cap
 
         # GT1: baseline 0,10 → 0,06 (Δ −0,04, margin −0,01)
-        gt1 = {i: [0.0, 0.0, 100.0, 100.0] for i in range(10)}
+        gt1 = {i: [0.0, 0.0, 100.0, 100.0] for i in range(40)}
         cheo = (100 ** 2 + 100 ** 2) ** 0.5
         a_rows, b_rows = [], []
-        for i in range(10):
+        for i in range(40):
             d_a, d_b = 0.10 * cheo, 0.06 * cheo
             a_rows.append(_row(vos_seq=i, input_seq=i, bbox_draw=[d_a, 0, 100 + d_a, 100]))
             b_rows.append(_row(vos_seq=i, input_seq=i, bbox_draw=[d_b, 0, 100 + d_b, 100]))
@@ -165,14 +180,14 @@ class TestScorerMargin:
         from scripts.measure_box_alignment import cham, so_cap
 
         cheo = (100 ** 2 + 100 ** 2) ** 0.5
-        gt2 = {i: [0.0, 0.0, 100.0, 100.0] for i in range(10)}
+        gt2 = {i: [0.0, 0.0, 100.0, 100.0] for i in range(40)}
         a_rows, b_rows = [], []
-        for i in range(10):
+        for i in range(40):
             d_a, d_b = 0.14 * cheo, 0.10 * cheo     # Δ = −0,04 như trên nhưng B lớn hơn
             a_rows.append(_row(vos_seq=i, input_seq=i, bbox_draw=[d_a, 0, 100 + d_a, 100]))
             b_rows.append(_row(vos_seq=i, input_seq=i, bbox_draw=[d_b, 0, 100 + d_b, 100]))
         cap = so_cap(cham(a_rows, {}, gt2), cham(b_rows, {}, gt2))
-        assert round(cap["p50_delta"], 3) == -0.04
+        assert round(cap["mean_delta"], 3) == -0.04
         assert cap["p50_margin_30"] > 0
         assert cap["ket_luan"] == "fail"   # điểm estimate nằm trên ngưỡng ⇒ KHÔNG claim −30 %
 
@@ -302,3 +317,147 @@ class TestCoTraceDiDuongCauHinh:
         assert all("scripts/replay_paced.py" in d for d in dong)
         assert "--box-smooth-tau-ms 60" in dong[0] and "--box-smooth-tau-ms 0" in dong[1]
         assert all("--box-trace" in d for d in dong)
+
+    def test_duoi_san_mau_thi_inconclusive_du_margin_am(self):
+        """P1 review 05-12: thiếu mẫu thì phải `inconclusive`, KHÔNG được `pass` dù margin âm."""
+        from scripts.measure_box_alignment import cham, so_cap
+
+        cheo = (100 ** 2 + 100 ** 2) ** 0.5
+        gt = {i: [0.0, 0.0, 100.0, 100.0] for i in range(5)}      # 5 slot < MIN_SLOTS
+        a_rows, b_rows = [], []
+        for i in range(5):
+            a_rows.append(_row(vos_seq=i, input_seq=i,
+                               bbox_draw=[0.30 * cheo, 0, 100 + 0.30 * cheo, 100]))
+            b_rows.append(_row(vos_seq=i, input_seq=i, bbox_draw=[0.0, 0, 100, 100]))
+        cap = so_cap(cham(a_rows, {}, gt), cham(b_rows, {}, gt))
+        assert cap["p50_margin_30"] < 0          # điểm ước lượng nói "tốt hơn"
+        assert cap["ket_luan"] == "inconclusive"  # nhưng thiếu mẫu ⇒ không được kết luận
+
+class TestEpochChotLucPublish:
+    def test_epoch_lay_cua_ket_qua_khong_phai_cua_worker(self, tmp_path, write_video):
+        """P1 review 05-12: `worker.epoch()` lúc render luôn == epoch hiện tại ⇒ mất ca cần bắt."""
+        from src.smooth_display import InferenceWorker
+        from src.tracker_engine import TrackingResult
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((48, 64), bool)
+                mask[8:24, 8:24] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(8, 8, 24, 24),
+                                      score=1.0, elapsed_ms=10.0)
+
+        from tests.test_smooth_display import FakeSource as _FS
+
+        src = _FS(size=(48, 64), delay=0.005).__class__   # noqa: F841 — chỉ để rõ nguồn giả
+        from src.smooth_display import LatestFrameSource
+
+        frames = LatestFrameSource(_FS(size=(48, 64), delay=0.005)).start()
+        worker = InferenceWorker(Eng(), frames).start()
+        try:
+            worker.set_bbox((8, 8, 24, 24))
+            import time as _t
+
+            _t.sleep(0.2)
+            first = worker.latest_result()
+            assert first is not None
+            ep1 = first.epoch
+            worker.set_bbox((10, 10, 26, 26))     # đổi vật ⇒ epoch tăng
+            _t.sleep(0.25)
+            assert worker.epoch() > ep1
+            # Kết quả CŨ đã publish trước đó vẫn phải mang epoch CŨ của nó.
+            assert first.epoch == ep1
+        finally:
+            worker.stop()
+            frames.stop()
+
+    def test_khong_co_visualizer_van_ghi_dong_render(self, tmp_path, write_video):
+        """Trace phải có MẪU SỐ kể cả phiên headless (không `visualizer`) — nếu không,
+        all-visible loss bỏ đúng những frame không ai vẽ."""
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[20:60, 20:60] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(20, 20, 60, 60),
+                                      score=1.0, elapsed_ms=20.0)
+
+        fx = generate_tracking_sequence(num_frames=8, frame_size=(120, 200),
+                                        square_size=40, start=(20, 20))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        state = {"d": 0}
+
+        def display(img, mode):
+            state["d"] += 1
+            return list(QUIT_KEYS)[0] if state["d"] >= 6 else -1
+
+        out = tmp_path / "t.jsonl"
+        summary = run_smooth_display(source=str(path), engine=Eng(),
+                                     selector=PromptSelector(frame_shape=(120, 200, 3)),
+                                     display=display, preselect_bbox=(20, 20, 60, 60),
+                                     visualizer=None, trace_path=str(out))
+        assert summary.box_trace["so_render"] >= 4
+        rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+        renders = [r for r in rows if r["loai"] == "render"]
+        assert renders and all(r["co_visualizer"] is False for r in renders)
+        # headless: không có visualizer ⇒ không vẽ ô ⇒ `drawn` False nhưng dòng VẪN có
+        assert all(r["drawn"] is False for r in renders)
+
+
+class TestDrawnKhiBiAn:
+    def test_nghi_va_bam_mat_thi_drawn_false_bbox_none(self):
+        """P3/P2 review 05-12: nếu call site quên truyền `drawn`/`bbox_draw` thì KHÔNG test nào
+        đỏ (bản trước chỉ đếm `>=5`). Test này dùng `Visualizer` THẬT và ép trạng thái ẩn."""
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        viz = Visualizer()
+        frame = np.zeros((120, 200, 3), np.uint8)
+        mask = np.zeros((120, 200), bool)
+        mask[20:60, 20:60] = True
+        res = TrackingResult(frame_idx=0, mask=mask, bbox=(20, 20, 60, 60),
+                             score=1.0, elapsed_ms=20.0)
+
+        # mất dấu 2 frame ⇒ visualizer ẩn hẳn ô/mask
+        viz.consume(TrackingResult(frame_idx=0, mask=np.zeros((120, 200), bool),
+                                   bbox=(0, 0, 0, 0), score=0.0, elapsed_ms=10.0))
+        viz.consume(TrackingResult(frame_idx=0, mask=np.zeros((120, 200), bool),
+                                   bbox=(0, 0, 0, 0), score=0.0, elapsed_ms=10.0))
+        viz.render(frame, res, switch_warning=False, bam_mat=False)
+        assert viz.dang_an is True          # ẩn vì mất dấu
+
+        viz2 = Visualizer()
+        viz2.consume(res)
+        viz2.render(frame, res, bam_mat=True)
+        assert viz2.dang_an is True         # ẩn vì cổng MẶT
+
+        # `switch_warning=True` ⇒ `dang_mat_dau` cũng True (nhánh `or switch_warning`) nên `dang_an`
+        # True; NHƯNG nhánh vẽ ô NÉT ĐỨT vẫn chạy (`dang_nghi and not dang_bam_mat`). Đây chính là lý
+        # do `o_da_ve` phải là cờ RIÊNG: suy "có vẽ ô" từ `dang_an` là SAI (đo 05-12).
+        viz3 = Visualizer()
+        viz3.consume(res)
+        viz3.render(frame, res, switch_warning=True)
+        assert viz3.dang_nghi is True
+        assert viz3.o_da_ve is True

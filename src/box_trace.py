@@ -24,6 +24,7 @@ Lưu ý:
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -52,6 +53,9 @@ class BoxTrace:
         self.path = None if not path else str(path)
         self._fh = None
         self._loi = False
+        # HAI thread cùng ghi: `publish` ở luồng suy luận, `render` ở vòng hiển thị. Thiếu khoá thì
+        # hai dòng JSON có thể chen ký tự vào nhau ⇒ file hỏng và scorer đọc ra "thiếu slot".
+        self._lock = threading.Lock()
         self._n_publish = 0
         self._n_render = 0
         self._n_render_co_o = 0
@@ -124,12 +128,19 @@ class BoxTrace:
     # ------------------------------------------------------------------ nội bộ
 
     def _ghi(self, row) -> None:
-        if self._fh is None or self._loi:
-            return
-        try:
-            self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-        except (OSError, TypeError, ValueError) as exc:
-            # TypeError: một trường không serialize được (vd numpy scalar lọt vào) — cảnh báo một
-            # lần rồi tắt, KHÔNG nuốt im lặng để người đọc tưởng trace đã đủ dòng.
-            self._loi = True
-            print(f"[canh-bao] ghi trace thất bại ({type(exc).__name__}: {exc}) — tắt trace")
+        """Ghi một dòng JSON. Khoá vì HAI thread cùng ghi (publish ở luồng suy luận, render ở vòng
+        hiển thị): thiếu khoá thì hai dòng có thể chen ký tự vào nhau ⇒ file hỏng và scorer đọc ra
+        "thiếu slot" thay vì "trace hỏng"."""
+        loi = None
+        with self._lock:
+            if self._fh is None or self._loi:
+                return
+            try:
+                self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                return
+            except (OSError, TypeError, ValueError) as exc:
+                # TypeError: một trường không serialize được (vd numpy scalar lọt vào) — cảnh báo
+                # một lần rồi tắt, KHÔNG nuốt im lặng để người đọc tưởng trace đã đủ dòng.
+                self._loi = True
+                loi = exc
+        print(f"[canh-bao] ghi trace thất bại ({type(loi).__name__}: {loi}) — tắt trace")

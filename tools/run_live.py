@@ -880,6 +880,9 @@ def _write_run_info(args, metrics=None):
         # 100 điểm ⇒ "quỹ đạo trong video dài 5 s" không tái lập được (P2 review 24-11).
         trajectory_seconds=getattr(args, "trajectory_seconds", None),
         max_trajectory=getattr(args, "max_trajectory", None),
+        # 05-12: đường trace (`--box-trace`). Thiếu trường này thì artifact tự sinh số "ô bám sát"
+        # mà KHÔNG khai nó có bật trace hay không ⇒ không tái lập được (P2 review 05-12).
+        box_trace=getattr(args, "box_trace", None),
         record_pace_realtime=getattr(args, "_record_pace", None),
         reid_cue=getattr(args, "reid_cue", None),
         reid_obj_threshold=getattr(args, "reid_obj_threshold", None),

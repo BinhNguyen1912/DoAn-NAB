@@ -143,6 +143,11 @@ class StampedResult:
     # cùng nguồn với `hieu_luc()`; cộng ở vòng hiển thị thì hai khoá của cùng một câu hỏi có hai nguồn và
     # `hieu_luc = true` + `cham_n = 0` vẫn xuất hiện (review độc lập 30-11, P2-1).
     cham_cong: bool = False
+    # EPOCH xử lý của ĐÚNG kết quả này, chốt lúc publish (05-12). Phải nằm ở đây, không đọc
+    # `worker.epoch()` lúc render: worker có thể đã nhận `set_bbox()` cho vật MỚI trong lúc vòng vẽ
+    # còn đang cầm kết quả CŨ ⇒ hai số luôn bằng nhau và trace mất đúng ca nó sinh ra để bắt
+    # (review độc lập 05-12, P1#2).
+    epoch: int = 0
 
     @property
     def age_ms(self) -> float:
@@ -395,9 +400,13 @@ class InferenceWorker:
             # 1) Xử lý yêu cầu từ main thread (chỉ nơi này được chạm vào engine)
             with self._lock:
                 pending, self._pending = self._pending, None
+                if pending is not None:
+                    # EPOCH phải tăng TRONG lock: `epoch()` đọc dưới lock, tăng ngoài lock là hai lời
+                    # hứa khác nhau (review độc lập 05-12, P3). Yêu cầu mới ⇒ mọi kết quả "đang bay"
+                    # trở thành epoch cũ.
+                    self._epoch += 1
             if pending is not None:
                 action, bbox_req = pending
-                self._epoch += 1   # yêu cầu mới ⇒ mọi kết quả "đang bay" trở thành epoch cũ
                 try:
                     self._engine.reset()
                 except Exception as exc:
@@ -578,9 +587,14 @@ class InferenceWorker:
                     # của bước N lại lấy số của bước N+1.
                     "ly_do": self._ly_do,
                 }
+                # Đang Ở TRONG `with self._lock` của khối publish ⇒ đọc trực tiếp. Thêm một
+                # `with self._lock` nữa là LOCK LỒNG (threading.Lock không reentrant) ⇒ DEADLOCK
+                # — đã sập đúng như vậy và faulthandler chỉ ra dòng này.
+                _epoch_buoc = int(self._epoch)
                 self._stamped = StampedResult(self._seq, result, time.monotonic(),
                                               bam_mat=bam_mat, gan_day=_gd_buoc,
-                                              reid=_reid_buoc, cham_cong=cham_cong)
+                                              reid=_reid_buoc, cham_cong=cham_cong,
+                                              epoch=_epoch_buoc)
                 if self._trace is not None:
                     # `computed_at` là MONOTONIC còn trace dùng PERF_COUNTER_NS — hai đồng hồ, không
                     # trừ chéo. `infer_ms` đo bằng perf_counter để cùng thang với `input_ts_ns`.
@@ -649,6 +663,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     # EPOCH của kết quả đang hiển thị — chụp CÙNG lúc với `latest_result()` để trace không lấy
     # epoch mới hơn của một kết quả khác (lỗi ghép kiểu P1 audit plan 05-12).
     stamped_epoch = None
+    # Số thứ tự LẦN VẼ (khác `summary.processed` = số kết quả đã tiêu thụ). Trace định nghĩa đơn vị
+    # mẫu là "một lần render", nên hai bộ đếm này phải tách (review độc lập 05-12, P3#11).
+    so_lan_ve = 0
     consumed_seq = 0
     last_bbox = None
     # Ô VẼ RA được làm mượt (chỉ đường hiển thị; xem `src/box_smoother.py`). Tách khỏi `last_bbox`
@@ -726,7 +743,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
 
             stamped = worker.latest_result() if worker.is_tracking() else None
             if stamped is not None:
-                stamped_epoch = worker.epoch()
+                stamped_epoch = getattr(stamped, "epoch", None)   # epoch CỦA kết quả, không phải hiện tại
             # Cổng MẶT (28-11) đọc MỖI frame hiển thị: cùng một phán quyết được dán lên mọi frame
             # vẽ cho tới khi có kết quả suy luận mới (§ADR-0002: overlay là của lần suy luận gần nhất).
             # 30-11: lấy từ `stamped` (chốt lúc publish) — `worker.bam_mat()` là trạng thái của bước
@@ -831,7 +848,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
             if stamped is not None:
                 mode = "track"
                 ve = stamped.result
-                _ve_o = False
+                _co_o = False      # có vẽ ô (kể cả nét đứt)
+                _ve_o = False      # vẽ ô tin cậy (nét liền)
+                _tin_cay = False
                 if visualizer is not None:
                     elapsed = max(time.monotonic() - disp_t0, 1e-6)
                     display_fps = disp_count / elapsed if disp_count else 0.0
@@ -856,8 +875,16 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                             reid_vetoed=reid_vetoed)
                     # `drawn` = visualizer THẬT SỰ vẽ ô/mask lần này không (ẩn do mất dấu /
                     # nghi / cổng MẶT). Lấy từ quyết định của chính `render()` — không suy lại.
-                    _ve_o = bool(not visualizer.dang_an and not visualizer.dang_nghi
-                                 and ve.bbox and tuple(ve.bbox) != (0, 0, 0, 0))
+                    # `drawn` = có VẼ một ô (kể cả nét đứt "chưa xác minh"); `drawn_tin_cay` = ô
+                    # nét LIỀN (không nghi, không chưa-xác-minh). Scorer loại nét đứt khỏi phép so
+                    # "bám sát" — gộp chúng vào là cho phép một nhánh nhiều frame chưa xác minh đổi
+                    # kết luận (review độc lập 05-12, P2#6).
+                    # Lấy SỰ THẬT từ `visualizer.o_da_ve` (nhánh nào đã vẽ ô, kể cả nét đứt), không
+                    # suy từ `dang_an`: nhánh "nghi" vẫn vẽ nét đứt TRONG KHI `dang_an` True ⇒ suy
+                    # từ đó ghi sai vào trace (đo 05-12).
+                    _co_o = bool(visualizer.o_da_ve)
+                    _tin_cay = bool(_co_o and not visualizer.dang_nghi
+                                    and not visualizer.dang_chua_xac_minh)
                 else:                       # không có HUD: vẫn phải giữ chế độ track
                     img = frame.copy()
                 if trace is not None:
@@ -865,15 +892,19 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # không" để mẫu số all-visible không bị rơi (plan 05-12).
                     trace.render(
                         render_ns=time.perf_counter_ns(),
-                        render_seq=summary.processed,
+                        render_seq=so_lan_ve,
                         input_seq=frame_seq,
                         input_ts_ns=frame_ts_ns,
                         vos_seq=stamped.seq,
                         vos_epoch=stamped_epoch,
                         worker_epoch=worker.epoch(),
-                        drawn=_ve_o,
+                        # `drawn` = CÓ VẼ ô (kể cả nét đứt); `drawn_tin_cay` = nét LIỀN.
+                        # Mẫu số all-visible dùng `drawn`; phép so "bám sát" dùng `drawn_tin_cay`.
+                        drawn=_co_o,
+                        drawn_tin_cay=_tin_cay,
+                        drawn_chua_xac_minh=bool(_ve_o and visualizer.dang_chua_xac_minh),
                         bbox_model=tuple(stamped.result.bbox),
-                        bbox_draw=(tuple(ve.bbox) if _ve_o else None),
+                        bbox_draw=(tuple(ve.bbox) if _co_o else None),
                         hidden_nghi=bool(switch),
                         hidden_mat=bool(dang_bam_mat),
                         chua_xac_minh=bool(watch.chua_xac_minh),
@@ -888,7 +919,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # ô" — nếu bỏ, mẫu số all-visible mất đúng những frame người xem thấy trống.
                     trace.render(
                         render_ns=time.perf_counter_ns(),
-                        render_seq=summary.processed,
+                        render_seq=so_lan_ve,
                         input_seq=frame_seq,
                         input_ts_ns=frame_ts_ns,
                         vos_seq=None,
@@ -907,6 +938,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
                             0.55, (255, 255, 255), 1, cv2.LINE_AA)
 
+            so_lan_ve += 1
             key = chuan_hoa_phim(display(img, mode))
             disp_count += 1
             if time.monotonic() - disp_t0 > 2.0:      # cửa sổ trượt 2 giây

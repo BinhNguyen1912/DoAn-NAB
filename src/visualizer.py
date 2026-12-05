@@ -198,6 +198,10 @@ class Visualizer:
         self.dang_an = None
         self.dang_nghi = None
         self.dang_chua_xac_minh = None
+        # Ô có THẬT SỰ được vẽ ở lần `render()` gần nhất không (kể cả nét đứt). Ba cờ trên KHÔNG
+        # trả lời được câu này: nhánh "nghi" vẽ nét đứt TRONG KHI `dang_an` vẫn True (vì `dang_an`
+        # gộp cả `switch_warning`) ⇒ suy từ chúng sẽ ghi sai vào trace (đo 05-12).
+        self.o_da_ve = False
         # Có bật re-ID hay không — CHỈ dùng để chọn CÂU ở banner mất dấu (ticket #43).
         # Vì sao phải biết: đo phiên `demoip_1123-144505` (re-ID TẮT, `git_rev 42efc56`) banner in
         # "MẤT DẤU — TỰ TÌM LẠI" trong khi hệ KHÔNG có re-ID ⇒ không tự tìm lại được gì, mà câu đó
@@ -381,18 +385,22 @@ class Visualizer:
         # phiên `demoip_1125-100334` t≈37,8 s). Banner dài ở `y=104` LUÔN được vẽ ở cả hai trạng thái
         # này, nên bỏ nhãn ngắn không mất thông tin.
         co_cho_nhan = (y1 - 6) >= _HUD_DAY
+        self.o_da_ve = False       # gán lại mỗi lần vẽ; nhánh nào vẽ ô thì bật True
         if not dang_an and not dang_nghi and dang_chua_xac_minh and x2 > x1 and y2 > y1:
             ve_o_net_dut(img, x1, y1, x2, y2)
+            self.o_da_ve = True
             if co_cho_nhan:
                 self._put_text(img, "CHUA XAC MINH", (x1, y1 - 6))
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             cv2.rectangle(img, (x1, y1), (x2, y2), _COLOR_BOX, _LINE_THICKNESS)
+            self.o_da_ve = True
         elif dang_nghi and not dang_bam_mat and x2 > x1 and y2 > y1:
             # 27-11: KHÔNG dán nhãn lên ô nữa — chữ "NGHI" đã bỏ khỏi HUD (xem mục 4).
             # 28-11: cổng MẶT có thể NHẢY latch (`dang_nghi`) trong khi mask vẫn còn ⇒ thiếu
             # `not dang_bam_mat` thì ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp đồng "bam_mat ⇒ không vẽ ô"
             # (review độc lập 28-11).
             ve_o_net_dut(img, x1, y1, x2, y2)
+            self.o_da_ve = True
 
         # 3) QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12). Không còn nhánh nào vẽ polyline/marker;
         #    `show_trajectory` chỉ còn là tham số TƯƠNG THÍCH (True cũng không vẽ gì).

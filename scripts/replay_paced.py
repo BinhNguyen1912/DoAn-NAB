@@ -130,6 +130,7 @@ def main(argv=None) -> int:
     if con_lai and con_lai[0] == "--":
         con_lai = con_lai[1:]
 
+    import src.live_pipeline as lp
     import src.smooth_display as sd
     import src.video_source as vs
 
@@ -140,17 +141,42 @@ def main(argv=None) -> int:
     # Chỉ vá `run_live` (bản đầu) ⇒ nguồn paced KHÔNG được dùng và vòng "latest frame" nuốt hết
     # clip trong một giây — đo được: `input_seq` nhảy 340 frame trong 0,6 s.
     goc = vs.open_video_source
+    da_dung = [False]
+    so_frame_da_phat = [0]
 
     def _mo(source, *a, **kw):
         if str(source) == args.source:
-            return PacedVideoSource(source, fps=args.fps, he_so=args.he_so, lap=args.lap)
+            src = PacedVideoSource(source, fps=args.fps, he_so=args.he_so, lap=args.lap)
+            da_dung[0] = True
+
+            _goc_read = src.read
+
+            def _read():
+                f = _goc_read()
+                if f is not None:
+                    so_frame_da_phat[0] += 1
+                return f
+
+            src.read = _read
+            return src
         return goc(source, *a, **kw)
 
     vs.open_video_source = _mo
     rl.open_video_source = _mo
     sd.open_video_source = _mo
+    lp.open_video_source = _mo    # chỗ thứ TƯ: `--display` không `--smooth` đi qua đây
     sys.argv = [sys.argv[0], *con_lai]
-    return rl.main()
+    ma = rl.main()
+    # Kiểm vá đã ăn: nguồn paced phải đã phục vụ ít nhất 1 frame. Bản đầu chỉ vá `run_live` ⇒
+    # `smooth_display` vẫn mở nguồn THẬT, A/B chạy hết tốc lực mà không ai biết (đo được:
+    # `input_seq` nhảy 340 frame trong 0,6 s). In RÕ để không đọc số vô nghĩa.
+    if da_dung:
+        print(f"[paced] nguồn phát theo nhịp phục vụ {so_frame_da_phat[0]} frame — "
+              f"nhịp {args.fps or 'theo file'} fps, he_so {args.he_so}")
+    else:
+        print("[CANH-BAO] nguồn PACE KHÔNG được dùng (vá `open_video_source` trượt) ⇒ phiên này "
+              "đọc file hết tốc lực, KHÔNG dùng số đo để kết luận A/B")
+    return ma
 
 
 if __name__ == "__main__":

@@ -44,13 +44,20 @@ from src.provenance import BO_QUA, la_code_ban  # noqa: E402
 _GIT_TIMEOUT_S = 60
 #: Dưới ngưỡng này coi baseline là 0 ⇒ KHÔNG suy tỉ lệ cải thiện (0→0 không phải "giảm 30 %").
 _SAN_BASELINE = 1e-9
+#: Sàn mẫu cho phép so cặp (plan 05-12 §"Quy tắc uncertainty"): dưới ngưỡng ⇒ `inconclusive`.
+#: Vì sao 30: cùng ngưỡng `drift_samples.MIN_SAMPLES` của repo cho mọi p05/p95 công bố.
+MIN_SLOTS = 30
 
 
 # --------------------------------------------------------------------------- đọc dữ liệu
 
 
-def doc_trace(path) -> tuple[dict, list]:
-    """Đọc JSONL → `(publish theo vos_seq, danh sách render)`. Dòng hỏng bị BỎ và đếm."""
+def doc_trace(path) -> tuple[dict, list, int]:
+    """Đọc JSONL → `(publish theo vos_seq, danh sách render, số dòng hỏng)`.
+
+    Số dòng hỏng PHẢI trả ra (P1 review 05-12): trace bị hai thread ghi; nếu file hỏng mà im lặng
+    thì scorer báo "thiếu slot" và người đọc tưởng model bỏ frame, thay vì "trace hỏng".
+    """
     pub, renders, hong = {}, [], 0
     with open(path, encoding="utf-8") as fh:
         for line in fh:
@@ -68,7 +75,7 @@ def doc_trace(path) -> tuple[dict, list]:
                 pub[row.get("vos_seq")] = row
             elif row.get("loai") == "render":
                 renders.append(row)
-    return pub, renders
+    return pub, renders, hong
 
 
 def doc_gt(path) -> dict:
@@ -140,6 +147,7 @@ def cham(renders, pub, gt) -> dict:
     co_o = 0
     slot_thieu_gt = 0
     slot_absent = 0
+    slot_occluded = 0
     false_overlay = 0
     streak = longest = 0
     per_slot = {}
@@ -162,6 +170,12 @@ def cham(renders, pub, gt) -> dict:
                     longest = max(longest, streak)
                 else:
                     streak = 0
+                continue        # KHÔNG reset streak ở đây: chuỗi absent liền nhau phải nối tiếp
+            else:
+                # Bị che mà vẫn vẽ ô: KHÔNG phải "báo sai" (vật vẫn ở đó) nhưng cũng KHÔNG chấm
+                # được vị trí ⇒ đếm riêng và cắt chuỗi false-overlay (P2#8 review 05-12).
+                slot_occluded += 1
+            streak = 0
             continue
         streak = 0
         # Độ tuổi dữ liệu (chỉ có nghĩa khi dòng render trỏ tới một kết quả suy luận).
@@ -175,9 +189,13 @@ def cham(renders, pub, gt) -> dict:
                 age_pub.append((r_ns - p_ns) / 1e6)
             if row.get("input_ts_ns") is not None and i_ts is not None:
                 frame_gap.append((row["input_ts_ns"] - i_ts) / 1e6)
+            # Lỗi MODEL phải chấm với GT của CHÍNH ảnh mà model đã ăn (`p["input_seq"]`), không
+            # phải `g` của frame đang render. Model trễ 3 frame ⇒ dùng `g` sẽ cộng lag vào lỗi model
+            # và đọc thành "model tệ" (P1 review 05-12).
             mb = p.get("bbox")
-            if mb and tuple(mb) != (0, 0, 0, 0):
-                err_model.append(sai_so_tam(mb, g))
+            g_in = gt.get(int(p["input_seq"])) if p.get("input_seq") is not None else None
+            if mb and tuple(mb) != (0, 0, 0, 0) and isinstance(g_in, list):
+                err_model.append(sai_so_tam(mb, g_in))
         if drawn and body:
             co_o += 1
             e = sai_so_tam(body, g)
@@ -199,8 +217,11 @@ def cham(renders, pub, gt) -> dict:
         "so_render_co_o": co_o,
         "slot_thieu_gt": slot_thieu_gt,
         "slot_gt_absent": slot_absent,
-        "false_overlay_n": false_overlay,
-        "false_overlay_streak_max": longest,
+        "slot_gt_occluded": slot_occluded,
+        # `None` khi KHÔNG có frame absent nào — "0 lần vẽ nhầm" trên 0 frame absent là 0 GIẢ
+        # (AGENTS §6). Muốn đọc 0 thật thì phải có `slot_gt_absent > 0`.
+        "false_overlay_n": false_overlay if slot_absent else None,
+        "false_overlay_streak_max": longest if slot_absent else None,
         "center_error_p50": p50,
         "center_error_p50_n": n50,
         "center_error_p95": p95,
@@ -216,7 +237,9 @@ def cham(renders, pub, gt) -> dict:
         "result_publish_age_ms_n": len(age_pub),
         "frame_pair_gap_ms_p50": _pct(frame_gap, 0.50)[0],
         "frame_pair_gap_ms_n": len(frame_gap),
-        # Gap ÂM = ảnh đang vẽ CŨ hơn ảnh model ăn ⇒ mapping sai thứ tự. Không clamp về 0.
+        # Gap âm = ảnh đang vẽ CŨ hơn ảnh input của kết quả ⇒ bình thường khi kết quả tươi hơn frame
+        # đang hiển thị, KHÔNG tự là "mapping sai". Chỉ đếm, không clamp về 0; xem `frame_pair_gap_am_n`
+        # cùng dấu với `vos_seq`/`input_seq` để phán đoán.
         "frame_pair_gap_am_n": len(gap_am),
         "frame_pair_gap_am_min": round(min(gap_am), 3) if gap_am else None,
         "_per_slot": per_slot,
@@ -236,7 +259,7 @@ def so_cap(a: dict, b: dict) -> dict:
     sa, sb = a["_per_slot"], b["_per_slot"]
     chung = sorted(set(sa) & set(sb))
     if not chung:
-        return {"slot_chung_n": 0, "p50_baseline": None, "p50_candidate": None, "p50_delta": None,
+        return {"slot_chung_n": 0, "p50_baseline": None, "p50_candidate": None, "mean_delta": None,
                 "delta_cung_dau_n": 0, "p50_margin_30": None, "ket_luan": "inconclusive",
                 "ly_do": "không có slot nào có ô ở CẢ hai nhánh"}
     ea = [sa[k]["err"] for k in chung]
@@ -249,10 +272,14 @@ def so_cap(a: dict, b: dict) -> dict:
         "slot_chung_n": len(chung),
         "p50_baseline": base_p50,
         "p50_candidate": cand_p50,
-        "p50_delta": round(st.mean(da), 6),
+        "mean_delta": round(st.mean(da), 6),
         "delta_cung_dau_n": sum(1 for d in da if d < 0),
         "p50_margin_30": margin,
     }
+    if len(chung) < MIN_SLOTS:
+        out["ket_luan"] = "inconclusive"
+        out["ly_do"] = f"chỉ {len(chung)} slot chung (< {MIN_SLOTS}) ⇒ chưa đủ mẫu, không pass"
+        return out
     if base_p50 is None or base_p50 <= _SAN_BASELINE:
         out["ket_luan"] = "inconclusive"
         out["ly_do"] = "baseline≈0 ⇒ tỉ lệ không định nghĩa (KHÔNG phải 'đã giảm 30 %')"
@@ -302,9 +329,13 @@ def main(argv=None) -> int:
     gt = doc_gt(args.gt)
     ket_qua = []
     for path in args.trace:
-        pub, renders = doc_trace(path)
+        pub, renders, hong = doc_trace(path)
         cham_nhanh = cham(renders, pub, gt)
         cham_nhanh["trace"] = Path(path).name
+        cham_nhanh["so_dong_hong"] = hong
+        if hong:
+            print(f"[canh-bao] {Path(path).name}: bỏ {hong} dòng JSON hỏng — số slot dưới đây THIẾU "
+                  f"theo đúng số đó, không phải model bỏ frame")
         ket_qua.append(cham_nhanh)
 
     bang = {k: v for k, v in ket_qua[0].items() if k != "_per_slot"}
