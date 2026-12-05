@@ -165,6 +165,22 @@ def main(argv=None) -> int:
     rl.open_video_source = _mo
     sd.open_video_source = _mo
     lp.open_video_source = _mo    # chỗ thứ TƯ: `--display` không `--smooth` đi qua đây
+    # A/B trên file LUÔN phải dừng khi clip hết: để chạy tiếp là suy luận lặp trên cùng ảnh cuối
+    # (đo được 1 790 bước / 182 s trên MỘT ảnh, bbox đứng yên 1 756 frame) ⇒ mẫu bị nhân bản.
+    import src.smooth_display as _sd
+
+    _goc_rsd = _sd.run_smooth_display
+
+    def _rsd(*a, **kw):
+        kw.setdefault("stop_on_source_end", True)
+        return _goc_rsd(*a, **kw)
+
+    _sd.run_smooth_display = _rsd
+    try:
+        import tools.run_live as _rl
+        _rl.run_smooth_display = _rsd
+    except Exception:                     # noqa: BLE001 — không chặn đường chạy
+        pass
     sys.argv = [sys.argv[0], *con_lai]
     ma = rl.main()
     # Kiểm vá đã ăn: nguồn paced phải đã phục vụ ít nhất 1 frame. Bản đầu chỉ vá `run_live` ⇒
@@ -172,7 +188,8 @@ def main(argv=None) -> int:
     # `input_seq` nhảy 340 frame trong 0,6 s). In RÕ để không đọc số vô nghĩa.
     if da_dung:
         print(f"[paced] nguồn phát theo nhịp phục vụ {so_frame_da_phat[0]} frame — "
-              f"nhịp {args.fps or 'theo file'} fps, he_so {args.he_so}")
+              f"nhịp {args.fps or 'theo file'} fps, he_so {args.he_so}; "
+              f"DỪNG khi hết clip (không quay vòng)")
     else:
         print("[CANH-BAO] nguồn PACE KHÔNG được dùng (vá `open_video_source` trượt) ⇒ phiên này "
               "đọc file hết tốc lực, KHÔNG dùng số đo để kết luận A/B")

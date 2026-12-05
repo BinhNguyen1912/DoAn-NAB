@@ -43,7 +43,7 @@ _LOI_THU_LAI = 3
 class LatestFrameSource:
     """Luồng capture: luôn giữ frame MỚI NHẤT + mốc thời gian (không xếp hàng frame cũ)."""
 
-    def __init__(self, source, max_fps=None):
+    def __init__(self, source, max_fps=None, stop_when_exhausted=False):
         """source: đối tượng có read()/close() (VideoSource đã open).
 
         `max_fps`: TRẦN số lần đọc nguồn mỗi giây (`None` = không chặn).
@@ -62,6 +62,13 @@ class LatestFrameSource:
         # `_ts` giữ nguyên nghĩa cũ cho artifact hiện có.
         self._ts_ns = None
         self._seq = 0
+        # Nguồn CẠN (file hết) khác nguồn LIVE hỏng tạm thời. Mặc định `False` = giữ hành vi cũ
+        # (nguồn file quay vòng/treo ở frame cuối) để artifact cũ tái lập được. `True` = dừng hẳn
+        # khi nguồn cạn — cần cho A/B trên file: đo được 1 790 bước suy luận trên CÙNG một ảnh cuối
+        # trong 182 s, bbox đứng yên 1 756 frame mà score vẫn 7,2 ⇒ "số" đó không phải phép đo.
+        self._stop_when_exhausted = bool(stop_when_exhausted)
+        self.exhausted = False
+        self._so_lan_trat = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -78,9 +85,17 @@ class LatestFrameSource:
         while not self._stop.is_set():
             moc = time.monotonic()               # mốc ĐẦU vòng, trước khi đọc
             frame = self._source.read()
-            if frame is None:                    # nguồn cạn (file) → nghỉ ngắn rồi thử lại
+            if frame is None:
+                if self._stop_when_exhausted:
+                    # Hai lần trượt LIÊN TIẾP mới kết luận cạn: nguồn mạng có thể trượt một nhịp.
+                    self._so_lan_trat += 1
+                    if self._so_lan_trat >= 2:
+                        self.exhausted = True
+                        return
+                # nguồn cạn (file) → nghỉ ngắn rồi thử lại (hành vi cũ)
                 time.sleep(0.02)
                 continue
+            self._so_lan_trat = 0
             with self._lock:
                 self._frame = frame
                 self._ts = time.monotonic()
@@ -633,7 +648,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                        settle_steps=None, max_jump_ratio=None,
                        lost_reset_streak=None, box_smooth_tau_ms=None,
                        round_trip_steps=None, tu_ve_do_steps=None,
-                       cong_mat=None, trace_path=None) -> InteractiveSummary:
+                       cong_mat=None, trace_path=None,
+                       stop_on_source_end=False) -> InteractiveSummary:
     """Vòng lặp hiển thị mượt: video ~30 FPS, overlay cập nhật mỗi lần suy luận xong.
 
     display: callable(img, mode) -> key (int) — với chạy thật là cv2.imshow + waitKey.
@@ -656,7 +672,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     # `source_max_fps` chỉ nên đặt cho nguồn LIVE (relay/webcam/RTSP): nguồn FILE phải đọc nhanh
     # nhất có thể để replay đúng thứ tự frame.
     frames = LatestFrameSource(open_video_source(source).open(),
-                               max_fps=source_max_fps).start()
+                               max_fps=source_max_fps,
+                               stop_when_exhausted=stop_on_source_end).start()
     worker = InferenceWorker(engine, frames, reid_session=reid_session,
                              cong_mat=cong_mat, trace_path=trace_path).start()
     trace = worker._trace      # cùng một bộ ghi: publish ở worker, render ở vòng vẽ
@@ -958,6 +975,10 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
             disp_count += 1
             if time.monotonic() - disp_t0 > 2.0:      # cửa sổ trượt 2 giây
                 disp_count, disp_t0 = 0, time.monotonic()
+            if stop_on_source_end and frames.exhausted:
+                # Nguồn đã cạn: vòng này đã vẽ frame CUỐI. Thoát thay vì chạy suy luận lặp lại trên
+                # cùng một ảnh (đo được 1 790 bước trên 1 ảnh ⇒ mẫu bị nhân bản).
+                break
             if key in QUIT_KEYS:
                 break
             if key == CONTINUE_KEY and (watch.nghi or watch.chua_xac_minh):

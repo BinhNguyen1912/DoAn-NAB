@@ -820,3 +820,102 @@ class TestNaNTrongArtifact:
         # artifact phải serialize được (không có NaN)
         payload = {k: v for k, v in out.items() if k != "_per_slot"}
         json.dumps(payload, allow_nan=False)              # ném nếu còn NaN
+
+
+class TestNguonCanThiDung:
+    """Lỗi thật đo 05-12: clip 444 frame nhưng pipeline chạy 1 790 bước suy luận trên CÙNG ảnh
+    cuối trong 182 s (bbox đứng yên 1 756 frame, score vẫn 7,2) ⇒ mẫu bị nhân bản."""
+
+    def test_mac_dinh_giu_hanh_vi_cu(self):
+        """`stop_when_exhausted=False` (mặc định) phải GIỮ hành vi cũ ⇒ artifact cũ tái lập được."""
+        from src.smooth_display import LatestFrameSource
+
+        class HetNgay:
+            def __init__(self):
+                self.n = 0
+
+            def read(self):
+                self.n += 1
+                return None if self.n > 1 else np.zeros((8, 8, 3), np.uint8)
+
+            def close(self):
+                pass
+
+        src = LatestFrameSource(HetNgay()).start()
+        try:
+            import time as _t
+
+            _t.sleep(0.15)
+            assert src.exhausted is False      # không dừng ⇒ vẫn phục vụ frame cuối
+            frame, _ts, _seq, _ns = (None, None, None, None)
+            frame = src.latest()[0]
+            assert frame is not None
+        finally:
+            src.stop()
+
+    def test_bat_co_thi_dung_khi_can(self):
+        from src.smooth_display import LatestFrameSource
+
+        class HetNgay:
+            def __init__(self):
+                self.n = 0
+
+            def read(self):
+                self.n += 1
+                return None if self.n > 1 else np.zeros((8, 8, 3), np.uint8)
+
+            def close(self):
+                pass
+
+        src = LatestFrameSource(HetNgay(), stop_when_exhausted=True).start()
+        try:
+            import time as _t
+
+            _t.sleep(0.2)
+            assert src.exhausted is True
+        finally:
+            src.stop()
+
+    def test_vong_lap_thoat_khi_nguon_can(self, tmp_path, write_video):
+        """Không có test này thì `--max-frames` là đường thoát DUY NHẤT ⇒ chạy mãi."""
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[20:60, 20:60] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(20, 20, 60, 60),
+                                      score=1.0, elapsed_ms=10.0)
+
+        fx = generate_tracking_sequence(num_frames=8, frame_size=(120, 200),
+                                        square_size=40, start=(20, 20))
+        path = write_video(tmp_path / "ngan.avi", fx.frames, fps=60)
+        dem = {"d": 0}
+
+        def display(img, mode):
+            dem["d"] += 1
+            if dem["d"] > 300:                 # chốt an toàn: nếu không tự dừng thì test đỏ
+                return list(QUIT_KEYS)[0]
+            return -1
+
+        out = tmp_path / "t.jsonl"
+        summary = run_smooth_display(source=str(path), engine=Eng(),
+                                     selector=PromptSelector(frame_shape=(120, 200, 3)),
+                                     display=display, preselect_bbox=(20, 20, 60, 60),
+                                     trace_path=str(out), stop_on_source_end=True)
+        assert dem["d"] < 300, "vòng lặp KHÔNG tự dừng khi nguồn cạn"
+        # mẫu không được nhân bản: số lần render không vượt quá xa số kết quả
+        assert summary.box_trace["so_render"] < 200
