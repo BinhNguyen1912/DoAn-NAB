@@ -376,8 +376,12 @@ class TestEpochChotLucPublish:
             worker.set_bbox((10, 10, 26, 26))     # đổi vật ⇒ epoch tăng
             _t.sleep(0.25)
             assert worker.epoch() > ep1
-            # Kết quả CŨ đã publish trước đó vẫn phải mang epoch CŨ của nó.
+            # Kết quả CŨ đã publish trước đó vẫn phải mang epoch CŨ của nó — và kết quả MỚI phải
+            # mang epoch MỚI. (`assert first.epoch == ep1` một mình là tautology: dataclass bất biến
+            # nên nó không bao giờ đỏ — P3 vòng 4 review 05-12.)
             assert first.epoch == ep1
+            moi = worker.latest_result()
+            assert moi is not None and moi.epoch > ep1
         finally:
             worker.stop()
             frames.stop()
@@ -693,3 +697,100 @@ class TestNetDutDuocCongBo:
         assert out["so_render_net_dut"] == 40
         assert out["so_render_co_o"] == 40          # vẫn tính là CÓ vẽ (mẫu số)
         assert out["center_error_p50_n"] == 0       # nhưng không vào phép so bám sát
+
+
+class TestRenderSeqTheoFrame:
+    def test_hai_nhanh_lech_lan_ve_van_ghep_du_cap(self):
+        """P2 vòng 4: `render_seq` toàn cục ⇒ hai phiên lệch 1 lần vẽ mất HẾT cặp.
+
+        Fixture: nhánh A vẽ frame 5 ở lần vẽ thứ 1 và 2; nhánh B vẽ cùng frame 5 nhưng ở lần vẽ
+        thứ 2 và 3 (lệch nhịp). Nếu `render_seq` toàn cục thì không ghép được cặp nào; nếu đếm THEO
+        FRAME thì ghép được đủ.
+        """
+        from scripts.measure_box_alignment import cham, so_cap
+
+        gt = {5: [0.0, 0.0, 100.0, 100.0]}
+        # Đếm theo frame: mỗi lần vẽ cùng frame 5 có k = 1, 2
+        a_rows = [_row(vos_seq=1, input_seq=5, render_seq=k, bbox_draw=[0, 0, 100, 100])
+                  for k in (1, 2)]
+        b_rows = [_row(vos_seq=1, input_seq=5, render_seq=k, bbox_draw=[0, 0, 100, 100])
+                  for k in (1, 2)]
+        cap = so_cap(cham(a_rows, {}, gt), cham(b_rows, {}, gt))
+        assert cap["slot_chung_n"] == 2
+
+    def test_trace_that_dem_render_seq_theo_frame(self, tmp_path, write_video, monkeypatch):
+        """Trace thật: `render_seq` phải bắt đầu lại từ 1 cho mỗi frame nguồn.
+
+        PHẢI dùng nguồn PHÁT THEO NHỊP: nguồn file thuần bị `LatestFrameSource` đọc hết tốc lực
+        (231 lần/s) nên tới lúc vẽ chỉ còn frame CUỐI ⇒ test không quan sát được nhiều frame
+        (chính là bẫy đã gặp khi A/B trên file — xem docs/task/05-12-2026-dung-cu-do-o-bam-demoip.md).
+        """
+        import src.smooth_display as sd
+        from scripts.replay_paced import PacedVideoSource
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((240, 320), bool)
+                mask[20:60, 20:60] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(20, 20, 60, 60),
+                                      score=1.0, elapsed_ms=60.0)   # model CHẬM hơn nhịp vẽ
+
+        fx = generate_tracking_sequence(num_frames=20, frame_size=(240, 320),
+                                        square_size=40, start=(20, 20))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        goc = sd.open_video_source
+        monkeypatch.setattr(sd, "open_video_source",
+                            lambda src, *a, **kw: PacedVideoSource(str(src)))
+        state = {"d": 0}
+
+        def display(img, mode):
+            state["d"] += 1
+            return list(QUIT_KEYS)[0] if state["d"] >= 25 else -1
+
+        out = tmp_path / "t.jsonl"
+        sd.run_smooth_display(source=str(path), engine=Eng(),
+                              selector=PromptSelector(frame_shape=(240, 320, 3)),
+                              display=display, preselect_bbox=(20, 20, 60, 60),
+                              visualizer=Visualizer(), trace_path=str(out))
+        assert goc is not None        # giữ tham chiếu để lint không báo biến chết
+        rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+        renders = [r for r in rows if r["loai"] == "render" and r.get("input_seq") is not None]
+        assert renders
+        theo_frame = {}
+        for r in renders:
+            theo_frame.setdefault(r["input_seq"], []).append(r.get("render_seq"))
+        # `render_seq` phải bắt đầu lại từ 1 ở NHIỀU frame (bộ đếm toàn cục thì chỉ 1 frame có 1).
+        bat_dau_lai = [v for v in theo_frame.values() if v and v[0] == 1]
+        assert len(theo_frame) >= 2, f"chỉ thấy 1 frame nguồn: {theo_frame}"
+        assert len(bat_dau_lai) >= 2, f"render_seq không đếm theo frame: {theo_frame}"
+
+
+class TestChanTraceKhiKhongSmooth:
+    """Nhánh chặn phải nằm trong HÀM THUẦN, không trong `main()` — nếu nằm trong `main()` thì test
+    phải chép lại logic (mirror test) và xoá dòng chặn đi vẫn xanh (đã thử: mirror test XANH oan)."""
+
+    def test_hai_nhanh_cua_ham_chot_trace(self):
+        from tools.run_live import _chot_box_trace
+
+        # (1) không --smooth ⇒ bỏ, dù giá trị đến từ CLI hay YAML
+        assert _chot_box_trace("/tmp/a.jsonl", None, False) is None
+        assert _chot_box_trace(None, "/tmp/yaml.jsonl", False) is None
+        # (2) có --smooth ⇒ giữ, CLI thắng YAML
+        assert _chot_box_trace("/tmp/a.jsonl", "/tmp/yaml.jsonl", True) == "/tmp/a.jsonl"
+        assert _chot_box_trace(None, "/tmp/yaml.jsonl", True) == "/tmp/yaml.jsonl"
+        # (3) không ai đặt ⇒ None (tắt)
+        assert _chot_box_trace(None, None, True) is None

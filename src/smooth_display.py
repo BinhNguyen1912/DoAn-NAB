@@ -666,6 +666,11 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     # Số thứ tự LẦN VẼ (khác `summary.processed` = số kết quả đã tiêu thụ). Trace định nghĩa đơn vị
     # mẫu là "một lần render", nên hai bộ đếm này phải tách (review độc lập 05-12, P3#11).
     so_lan_ve = 0
+    # Đếm RIÊNG theo từng frame nguồn: `render_seq` phải là "lần vẽ thứ k CỦA FRAME NÀY", không phải
+    # bộ đếm toàn cục. Khoá so cặp là `(input_seq, render_seq)`; nếu `render_seq` là toàn cục thì hai
+    # phiên lệch 1 lần vẽ (SAM 2 không tất định) sẽ KHÔNG ghép được cặp nào ⇒ `slot_chung_n` sụp dưới
+    # sàn ⇒ A/B vĩnh viễn `inconclusive` (P2 vòng 4 review 05-12).
+    dem_ve_theo_frame = {}
     consumed_seq = 0
     last_bbox = None
     # Ô VẼ RA được làm mượt (chỉ đường hiển thị; xem `src/box_smoother.py`). Tách khỏi `last_bbox`
@@ -889,9 +894,13 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if trace is not None:
                     # Trace chạy CẢ khi không có visualizer: vẫn cần biết "lần vẽ này có ô hay
                     # không" để mẫu số all-visible không bị rơi (plan 05-12).
+                    _k = dem_ve_theo_frame.get(frame_seq, 0) + 1
+                    dem_ve_theo_frame[frame_seq] = _k
                     trace.render(
                         render_ns=time.perf_counter_ns(),
-                        render_seq=so_lan_ve,
+                        render_seq=_k,                  # lần vẽ thứ k CỦA FRAME NÀY
+                        render_seq_toan_cuc=so_lan_ve,  # để chẩn đoán, KHÔNG dùng làm khoá
+
                         input_seq=frame_seq,
                         input_ts_ns=frame_ts_ns,
                         vos_seq=stamped.seq,
@@ -920,9 +929,12 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 if trace is not None:
                     # Bước CHƯA có kết quả (hoặc đã bị clear): vẫn ghi một dòng render "không có
                     # ô" — nếu bỏ, mẫu số all-visible mất đúng những frame người xem thấy trống.
+                    _k = dem_ve_theo_frame.get(frame_seq, 0) + 1
+                    dem_ve_theo_frame[frame_seq] = _k
                     trace.render(
                         render_ns=time.perf_counter_ns(),
-                        render_seq=so_lan_ve,
+                        render_seq=_k,
+                        render_seq_toan_cuc=so_lan_ve,
                         input_seq=frame_seq,
                         input_ts_ns=frame_ts_ns,
                         vos_seq=None,

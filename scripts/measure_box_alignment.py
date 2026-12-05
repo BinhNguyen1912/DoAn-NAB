@@ -149,6 +149,7 @@ def cham(renders, pub, gt) -> dict:
     slot_absent = 0
     slot_occluded = 0
     so_net_dut = 0
+    slot_gt_suy_bien = 0
     false_overlay = 0
     streak = longest = 0
     per_slot = {}
@@ -219,7 +220,12 @@ def cham(renders, pub, gt) -> dict:
             # frame NGUỒN khác của B ⇒ so cặp so hai ảnh khác nhau (P2 vòng 3 review 05-12).
             _lan_ve = row.get("render_seq")
             _khoa = (int(seq), int(_lan_ve) if _lan_ve is not None else None)
-            per_slot[_khoa] = {"err": e, "iou": iou(body, g), "input_seq": int(seq)}
+            # GT suy biến (ô rộng/cao 0) cho `sai_so_tam = nan`; để lọt vào `per_slot` thì `mean_delta`
+            # thành NaN và artifact ghi literal `NaN` (JSON không chuẩn). Bỏ slot đó, đếm riêng.
+            if math.isnan(e):
+                slot_gt_suy_bien += 1
+            else:
+                per_slot[_khoa] = {"err": e, "iou": iou(body, g), "input_seq": int(seq)}
         else:
             # Không có ô TIN CẬY khi GT CÓ vật ⇒ phạt đúng 1 cho all-visible loss (KHÔNG lấy khỏi
             # mẫu số), nhưng KHÔNG vào `_per_slot` — nếu vào, ẩn ô sẽ "cải thiện" phép so cặp.
@@ -237,6 +243,8 @@ def cham(renders, pub, gt) -> dict:
         # Ô NÉT ĐỨT (nghi/chưa xác minh): hiện bị chấm `all_vis = 1.0` như "không vẽ gì" ⇒ phải
         # công bố số này, nếu không "vẽ nét đứt đúng vật" không phân biệt được với "không vẽ".
         "so_render_net_dut": so_net_dut,
+        # GT có diện tích 0 ⇒ khoảng cách tâm không định nghĩa; đếm để không mất dấu âm thầm.
+        "slot_gt_suy_bien": slot_gt_suy_bien,
         # `None` khi KHÔNG có frame absent nào — "0 lần vẽ nhầm" trên 0 frame absent là 0 GIẢ
         # (AGENTS §6). Muốn đọc 0 thật thì phải có `slot_gt_absent > 0`.
         "false_overlay_n": false_overlay if slot_absent else None,
@@ -286,7 +294,8 @@ def so_cap(a: dict, b: dict) -> dict:
                 "ly_do": "không có slot nào có ô ở CẢ hai nhánh"}
     ea = [sa[k]["err"] for k in chung]
     eb = [sb[k]["err"] for k in chung]
-    da = [sb[k]["err"] - sa[k]["err"] for k in chung]
+    da = [sb[k]["err"] - sa[k]["err"] for k in chung
+          if not (math.isnan(sa[k]["err"]) or math.isnan(sb[k]["err"]))]
     base_p50, _ = _pct(ea, 0.50)
     cand_p50, _ = _pct(eb, 0.50)
     margin = None if base_p50 is None else round(cand_p50 - 0.70 * base_p50, 6)
@@ -294,7 +303,7 @@ def so_cap(a: dict, b: dict) -> dict:
         "slot_chung_n": len(chung),
         "p50_baseline": base_p50,
         "p50_candidate": cand_p50,
-        "mean_delta": round(st.mean(da), 6),
+        "mean_delta": round(st.mean(da), 6) if da else None,
         "delta_cung_dau_n": sum(1 for d in da if d < 0),
         "p50_margin_30": margin,
     }
@@ -391,7 +400,10 @@ def main(argv=None) -> int:
         payload = {"schema": 1, "lenh": sys.argv, "do_luc": datetime.now().isoformat(timespec="seconds"),
                    **_provenance(), "gt": str(args.gt), "ket_qua": bang}
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        # `allow_nan=False`: thà NÉM còn hơn ghi literal `NaN` (không phải JSON chuẩn, `jq`/pandas đọc
+        # thành NA và mất dấu "chưa đo"). Mọi chỗ sinh NaN đã lọc ở trên.
+        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
+                                  encoding="utf-8")
         print(f"[artifact] {args.out}")
     return 0
 

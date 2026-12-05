@@ -1032,6 +1032,21 @@ def _guess_bbox_file(args):
             args.bbox_file = neighbor
 
 
+def _chot_box_trace(cli_value, cfg_value, smooth):
+    """Giá trị HIỆU LỰC của `--box-trace` sau khi merge CLI/YAML.
+
+    Vì sao có hàm riêng: trace chỉ có nghĩa trên đường `--smooth` (nơi overlay lấy lại kết quả CŨ).
+    Chặn trong `main()` thì (a) không test được, (b) `box_trace` đến từ YAML **lọt** và `run_info`
+    khai có trace trong khi không file nào được ghi (P3 review 05-12). Hàm này THUẦN để test canh
+    đúng cả hai nhánh mà không cần dựng engine/mở nguồn.
+    """
+    gia_tri = cli_value or cfg_value
+    if gia_tri and not smooth:
+        print("[pipeline] --box-trace/box_trace chỉ có tác dụng khi có --smooth: bỏ qua trace")
+        return None
+    return gia_tri
+
+
 def _co_cho_run_interactive(args):
     """Bốn cờ CỔNG NGHI mà `run_interactive` nhận — tách ra để TEST canh được dòng forward (#58).
 
@@ -1575,14 +1590,10 @@ def main():
     args.record = args.record or (cfg["record_path"] if cfg["record_enabled"] else None)
     args.metrics_csv = args.metrics_csv or cfg["metrics_csv"]
     args.metrics_summary = args.metrics_summary or cfg["metrics_summary"]
-    # Trace ghép frame: chỉ có tác dụng trên đường `--smooth` (nơi overlay lấy lại kết quả cũ).
-    # `None` = tắt ⇒ mọi artifact cũ tái lập được y nguyên.
-    args.box_trace = getattr(args, "box_trace", None) or cfg.get("box_trace")
-    # Chặn SAU merge: `box_trace` đến từ YAML cũng phải bị bỏ khi không `--smooth`, nếu không
-    # `run_info` khai có trace trong khi không file nào được ghi (P3 vòng 2 review 05-12).
-    if args.box_trace and not args.smooth:
-        print("[pipeline] --box-trace/box_trace chỉ có tác dụng khi có --smooth: bỏ qua trace")
-        args.box_trace = None
+    # Trace ghép frame: hàm THUẦN để test canh được (bài học `_co_cho_run_interactive`, ticket #58 —
+    # nhánh nằm trong `main()` thì không test được mà xoá đi cũng không ai biết).
+    args.box_trace = _chot_box_trace(getattr(args, "box_trace", None), cfg.get("box_trace"),
+                                     args.smooth)
     # Tri-state: CLI nói rõ (True/False) thì THẮNG; không nói (None) mới lấy từ YAML.
     args.reid = bool(cfg["reid_enabled"]) if args.reid is None else bool(args.reid)
     args.reid_threshold = cfg["reid_threshold"]
