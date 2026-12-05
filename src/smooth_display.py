@@ -849,8 +849,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 mode = "track"
                 ve = stamped.result
                 _co_o = False      # có vẽ ô (kể cả nét đứt)
-                _ve_o = False      # vẽ ô tin cậy (nét liền)
-                _tin_cay = False
+                _tin_cay = False   # vẽ ô NÉT LIỀN (đã kiểm)
                 if visualizer is not None:
                     elapsed = max(time.monotonic() - disp_t0, 1e-6)
                     display_fps = disp_count / elapsed if disp_count else 0.0
@@ -902,7 +901,11 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         # Mẫu số all-visible dùng `drawn`; phép so "bám sát" dùng `drawn_tin_cay`.
                         drawn=_co_o,
                         drawn_tin_cay=_tin_cay,
-                        drawn_chua_xac_minh=bool(_ve_o and visualizer.dang_chua_xac_minh),
+                        # Nét đứt "chưa xác minh": ô CÓ được vẽ nhưng không phải ô tin cậy.
+                        # Bản trước dùng `_ve_o` — biến đó KHÔNG BAO GIỜ được gán True ⇒ trường
+                        # luôn False (P2 vòng 2 review 05-12).
+                        drawn_chua_xac_minh=bool(_co_o and visualizer is not None
+                                                 and visualizer.dang_chua_xac_minh),
                         bbox_model=tuple(stamped.result.bbox),
                         bbox_draw=(tuple(ve.bbox) if _co_o else None),
                         hidden_nghi=bool(switch),

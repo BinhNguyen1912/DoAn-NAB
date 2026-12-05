@@ -83,41 +83,41 @@ class BoxTrace:
 
     def publish(self, **fields) -> None:
         """Một kết quả suy luận vừa được chốt (chưa chắc đã được vẽ)."""
-        if self._fh is None:
-            return
-        self._n_publish += 1
-        self._ghi({"loai": "publish", **fields})
+        if self._ghi({"loai": "publish", **fields}):
+            with self._lock:
+                self._n_publish += 1
 
     def render(self, *, bbox_model=None, bbox_draw=None, drawn=True, **fields) -> None:
         """Một lần vẽ overlay. `drawn=False` (ẩn/không có ô) vẫn ghi — mẫu số không được rơi."""
-        if self._fh is None:
-            return
-        self._n_render += 1
-        if drawn:
-            self._n_render_co_o += 1
-        self._ghi({
+        if self._ghi({
             "loai": "render",
             "drawn": bool(drawn),
             "bbox_model": None if bbox_model is None else [int(v) for v in bbox_model],
             "bbox_draw": None if bbox_draw is None else [int(v) for v in bbox_draw],
             **fields,
-        })
+        }):
+            with self._lock:
+                self._n_render += 1
+                if drawn:
+                    self._n_render_co_o += 1
 
     def summary(self) -> dict:
         """Số đếm + trạng thái cho `summary.json`. `None` = trace tắt hoặc chưa ghi dòng nào."""
         if not self.path:
             return {"bat": False}
-        return {
+        with self._lock:
+            return {
             "bat": True,
             "duong_dan": self.path,
-            "so_publish": self._n_publish,
-            "so_render": self._n_render,
-            "so_render_co_o": self._n_render_co_o,
-            "loi_ghi": bool(self._loi),
-        }
+                "so_publish": self._n_publish,
+                "so_render": self._n_render,
+                "so_render_co_o": self._n_render_co_o,
+                "loi_ghi": bool(self._loi),
+            }
 
     def close(self) -> None:
-        fh, self._fh = self._fh, None
+        with self._lock:
+            fh, self._fh = self._fh, None
         if fh is None:
             return
         try:
@@ -127,20 +127,21 @@ class BoxTrace:
 
     # ------------------------------------------------------------------ nội bộ
 
-    def _ghi(self, row) -> None:
-        """Ghi một dòng JSON. Khoá vì HAI thread cùng ghi (publish ở luồng suy luận, render ở vòng
+    def _ghi(self, row) -> bool:
+        """Ghi một dòng JSON; trả True nếu ĐÃ ghi được (counter phải tăng trong cùng lock). Khoá vì HAI thread cùng ghi (publish ở luồng suy luận, render ở vòng
         hiển thị): thiếu khoá thì hai dòng có thể chen ký tự vào nhau ⇒ file hỏng và scorer đọc ra
         "thiếu slot" thay vì "trace hỏng"."""
         loi = None
         with self._lock:
             if self._fh is None or self._loi:
-                return
+                return False
             try:
                 self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-                return
+                return True
             except (OSError, TypeError, ValueError) as exc:
                 # TypeError: một trường không serialize được (vd numpy scalar lọt vào) — cảnh báo
                 # một lần rồi tắt, KHÔNG nuốt im lặng để người đọc tưởng trace đã đủ dòng.
                 self._loi = True
                 loi = exc
         print(f"[canh-bao] ghi trace thất bại ({type(loi).__name__}: {loi}) — tắt trace")
+        return False

@@ -196,17 +196,27 @@ def cham(renders, pub, gt) -> dict:
             g_in = gt.get(int(p["input_seq"])) if p.get("input_seq") is not None else None
             if mb and tuple(mb) != (0, 0, 0, 0) and isinstance(g_in, list):
                 err_model.append(sai_so_tam(mb, g_in))
+        # Ô NÉT LIỀN (`drawn_tin_cay`) mới được tính vào phép "bám sát"; nét đứt "nghi"/"chưa xác
+        # minh" vẫn là một ô ĐƯỢC VẼ (vào `all_vis`/false-overlay) nhưng KHÔNG phải ô đã kiểm
+        # (P2#6 vòng 2 review 05-12). Trace cũ/thiếu khoá ⇒ rơi về `drawn`.
+        tin_cay = bool(row.get("drawn_tin_cay", drawn))
         if drawn and body:
-            co_o += 1
+            co_o += 1          # mẫu số "có ô vẽ ra" — gồm cả nét đứt
+        if tin_cay and body:
             e = sai_so_tam(body, g)
             err_ve.append(e)
             all_vis.append(1.0 - iou(body, g))
             # CHỈ slot có ô mới vào `_per_slot` ⇒ phép so cặp tự động chạy trên giao "có ô ở cả
             # hai nhánh". Ẩn ô sẽ KHÔNG làm nó rơi khỏi mẫu số chung mà chỉ làm mất slot đó.
-            per_slot[int(seq)] = {"err": e, "iou": iou(body, g)}
+            # Khoá slot theo `render_seq` (một LẦN VẼ) khi có, để p50 (đếm mỗi lần vẽ) và phép so
+            # cặp dùng CÙNG đơn vị mẫu. Khoá theo `input_seq` thì nguồn chậm hơn nhịp vẽ (frame bị
+            # lặp) làm p50 nặng ký mà `slot_chung_n` thì không (P3#6 vòng 2 review 05-12).
+            _khoa = row.get("render_seq")
+            per_slot[int(_khoa) if _khoa is not None else int(seq)] = {
+                "err": e, "iou": iou(body, g), "input_seq": int(seq)}
         else:
-            # Không vẽ ô khi GT CÓ vật ⇒ phạt đúng 1 cho all-visible loss (KHÔNG lấy khỏi mẫu số),
-            # nhưng KHÔNG vào `_per_slot` — nếu vào, ẩn ô sẽ "cải thiện" phép so cặp.
+            # Không có ô TIN CẬY khi GT CÓ vật ⇒ phạt đúng 1 cho all-visible loss (KHÔNG lấy khỏi
+            # mẫu số), nhưng KHÔNG vào `_per_slot` — nếu vào, ẩn ô sẽ "cải thiện" phép so cặp.
             all_vis.append(1.0)
 
     p50, n50 = _pct([e for e in err_ve if not math.isnan(e)], 0.50)

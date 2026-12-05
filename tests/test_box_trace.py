@@ -461,3 +461,129 @@ class TestDrawnKhiBiAn:
         viz3.render(frame, res, switch_warning=True)
         assert viz3.dang_nghi is True
         assert viz3.o_da_ve is True
+
+
+class TestChongDotBien:
+    """Các test dưới đây ghim đúng những chỗ mà ĐỘT BIẾN đã sống sót ở vòng review 05-12."""
+
+    def test_hai_thread_ghi_khong_lam_hong_file(self, tmp_path):
+        """Đột biến: bỏ `with self._lock` trong `BoxTrace._ghi` ⇒ file có dòng đan ký tự."""
+        import threading
+
+        from src.box_trace import BoxTrace
+
+        out = tmp_path / "2thread.jsonl"
+        trace = BoxTrace(out)
+
+        def ghi_publish():
+            for i in range(200):
+                trace.publish(vos_seq=i, bbox=[0, 0, 10, 10], input_seq=i, payload="x" * 200)
+
+        def ghi_render():
+            for i in range(200):
+                trace.render(vos_seq=i, render_seq=i, input_seq=i, drawn=True,
+                             bbox_draw=[0, 0, 10, 10], payload="y" * 200)
+
+        t1 = threading.Thread(target=ghi_publish)
+        t2 = threading.Thread(target=ghi_render)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        trace.close()
+
+        lines = out.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 400                       # không mất dòng nào
+        for line in lines:
+            json.loads(line)                            # mọi dòng phải parse được (không đan nhau)
+        from scripts.measure_box_alignment import doc_trace
+
+        _pub, _ren, hong = doc_trace(out)
+        assert hong == 0
+
+    def test_dem_dong_json_hong_vao_artifact(self, tmp_path):
+        """Đột biến: `hong += 1` bị bỏ ⇒ số dòng hỏng không được khai."""
+        from scripts.measure_box_alignment import doc_trace
+
+        p = tmp_path / "hong.jsonl"
+        p.write_text('{"loai":"render","drawn":false}\n{ hỏng\n[1,2]\n'
+                     '{"loai":"publish","vos_seq":1}\n', encoding="utf-8")
+        pub, ren, hong = doc_trace(p)
+        assert hong == 2 and len(ren) == 1 and 1 in pub
+
+    def test_trace_that_co_bbox_draw_none_khi_khong_ve(self, tmp_path, write_video):
+        """Đột biến: call site bỏ `drawn`/`bbox_draw` ⇒ dòng render không nói được đã vẽ hay chưa."""
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                # mask RỖNG ⇒ visualizer ẩn ô sau 2 frame
+                return self._res(rong=True)
+
+            def reset(self):
+                pass
+
+            def _res(self, rong=False):
+                mask = np.zeros((120, 200), bool)
+                if not rong:
+                    mask[20:60, 20:60] = True
+                return TrackingResult(frame_idx=0, mask=mask,
+                                      bbox=(20, 20, 60, 60) if not rong else (0, 0, 0, 0),
+                                      score=1.0, elapsed_ms=10.0)
+
+        fx = generate_tracking_sequence(num_frames=10, frame_size=(120, 200),
+                                        square_size=40, start=(20, 20))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        state = {"d": 0}
+
+        def display(img, mode):
+            state["d"] += 1
+            return list(QUIT_KEYS)[0] if state["d"] >= 10 else -1
+
+        out = tmp_path / "t.jsonl"
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(20, 20, 60, 60),
+                           visualizer=Visualizer(), trace_path=str(out))
+        rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+        renders = [r for r in rows if r["loai"] == "render"]
+        assert renders
+        # Không có frame nào vẽ ô ⇒ `drawn` False và `bbox_draw` phải None (không phải bbox cũ)
+        assert all(r["drawn"] is False for r in renders)
+        assert all(r["bbox_draw"] is None for r in renders)
+
+    def test_scorer_dung_drawn_tin_cay_khong_phai_drawn(self):
+        """Đột biến: scorer dùng `drawn` ⇒ ô NÉT ĐỨT (chưa xác minh) bị tính là ô đã kiểm."""
+        from scripts.measure_box_alignment import cham
+
+        gt = {i: [0.0, 0.0, 100.0, 100.0] for i in range(40)}
+        good, dashed = [], []
+        for i in range(40):
+            good.append({"loai": "render", "drawn": True, "drawn_tin_cay": True,
+                         "vos_seq": i, "input_seq": i, "bbox_draw": [0, 0, 100, 100]})
+            # nét đứt, lệch 0,4 đường chéo: VẪN là ô được vẽ nhưng KHÔNG phải ô đã kiểm
+            d = 0.4 * (100 ** 2 + 100 ** 2) ** 0.5
+            dashed.append({"loai": "render", "drawn": True, "drawn_tin_cay": False,
+                           "vos_seq": i, "input_seq": i,
+                           "bbox_draw": [d, 0, 100 + d, 100]})
+        a = cham(good, {}, gt)
+        b = cham(dashed, {}, gt)
+        # `drawn` (mẫu số all-visible) vẫn thấy ô ở cả hai
+        assert a["so_render_co_o"] == b["so_render_co_o"] == 40
+        # nhưng chỉ nhánh "tin cậy" mới có mẫu số cho phép so bám sát
+        assert a["center_error_p50_n"] == 40
+        assert b["center_error_p50_n"] == 0
+
+    def test_min_slots_khong_the_bi_ha_ve_0(self):
+        """Đột biến: `MIN_SLOTS = 0` ⇒ phép so cặp pass bằng vài slot."""
+        from scripts import measure_box_alignment as m
+
+        assert m.MIN_SLOTS >= 30

@@ -1577,11 +1577,12 @@ def main():
     args.metrics_summary = args.metrics_summary or cfg["metrics_summary"]
     # Trace ghép frame: chỉ có tác dụng trên đường `--smooth` (nơi overlay lấy lại kết quả cũ).
     # `None` = tắt ⇒ mọi artifact cũ tái lập được y nguyên.
-    if getattr(args, "box_trace", None) and not args.smooth:
-        print("[pipeline] --box-trace chỉ có tác dụng khi có --smooth: bỏ qua trace")
+    args.box_trace = getattr(args, "box_trace", None) or cfg.get("box_trace")
+    # Chặn SAU merge: `box_trace` đến từ YAML cũng phải bị bỏ khi không `--smooth`, nếu không
+    # `run_info` khai có trace trong khi không file nào được ghi (P3 vòng 2 review 05-12).
+    if args.box_trace and not args.smooth:
+        print("[pipeline] --box-trace/box_trace chỉ có tác dụng khi có --smooth: bỏ qua trace")
         args.box_trace = None
-    else:
-        args.box_trace = getattr(args, "box_trace", None) or cfg.get("box_trace")
     # Tri-state: CLI nói rõ (True/False) thì THẮNG; không nói (None) mới lấy từ YAML.
     args.reid = bool(cfg["reid_enabled"]) if args.reid is None else bool(args.reid)
     args.reid_threshold = cfg["reid_threshold"]
