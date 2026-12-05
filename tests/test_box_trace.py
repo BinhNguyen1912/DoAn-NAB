@@ -376,10 +376,8 @@ class TestEpochChotLucPublish:
             worker.set_bbox((10, 10, 26, 26))     # đổi vật ⇒ epoch tăng
             _t.sleep(0.25)
             assert worker.epoch() > ep1
-            # Kết quả CŨ đã publish trước đó vẫn phải mang epoch CŨ của nó — và kết quả MỚI phải
-            # mang epoch MỚI. (`assert first.epoch == ep1` một mình là tautology: dataclass bất biến
-            # nên nó không bao giờ đỏ — P3 vòng 4 review 05-12.)
-            assert first.epoch == ep1
+            # Kết quả MỚI phải mang epoch MỚI. (Bỏ `assert first.epoch == ep1`: đó là tautology —
+            # dataclass bất biến nên nó không bao giờ đỏ; P3 vòng 5 review 05-12.)
             moi = worker.latest_result()
             assert moi is not None and moi.epoch > ep1
         finally:
@@ -786,11 +784,39 @@ class TestChanTraceKhiKhongSmooth:
     def test_hai_nhanh_cua_ham_chot_trace(self):
         from tools.run_live import _chot_box_trace
 
-        # (1) không --smooth ⇒ bỏ, dù giá trị đến từ CLI hay YAML
-        assert _chot_box_trace("/tmp/a.jsonl", None, False) is None
-        assert _chot_box_trace(None, "/tmp/yaml.jsonl", False) is None
-        # (2) có --smooth ⇒ giữ, CLI thắng YAML
-        assert _chot_box_trace("/tmp/a.jsonl", "/tmp/yaml.jsonl", True) == "/tmp/a.jsonl"
-        assert _chot_box_trace(None, "/tmp/yaml.jsonl", True) == "/tmp/yaml.jsonl"
+        # (1) thiếu --smooth HOẶC thiếu --display ⇒ bỏ, dù giá trị đến từ CLI hay YAML.
+        assert _chot_box_trace("/tmp/a.jsonl", None, False, True) is None
+        assert _chot_box_trace(None, "/tmp/yaml.jsonl", False, True) is None
+        # P2-2 vòng 5: `smooth_display: true` từ YAML + HEADLESS ⇒ `run_tracking` không nhận
+        # `trace_path` ⇒ không file nào ghi, mà `run_info` vẫn khai đường dẫn.
+        assert _chot_box_trace("/tmp/a.jsonl", None, True, False) is None
+        assert _chot_box_trace(None, "/tmp/yaml.jsonl", True, False) is None
+        # (2) đủ cả hai ⇒ giữ, CLI thắng YAML
+        assert _chot_box_trace("/tmp/a.jsonl", "/tmp/yaml.jsonl", True, True) == "/tmp/a.jsonl"
+        assert _chot_box_trace(None, "/tmp/yaml.jsonl", True, True) == "/tmp/yaml.jsonl"
         # (3) không ai đặt ⇒ None (tắt)
-        assert _chot_box_trace(None, None, True) is None
+        assert _chot_box_trace(None, None, True, True) is None
+
+
+class TestNaNTrongArtifact:
+    def test_gt_suy_bien_khong_lam_chem_artifact(self):
+        """P2-1 vòng 5: `sai_so_tam` trả NaN khi GT suy biến; lọt vào `center_error_model_p50` thì
+        `json.dumps(allow_nan=False)` ném ở CUỐI phiên ⇒ mất artifact sau cả lượt A/B."""
+        import json
+
+        from scripts.measure_box_alignment import cham
+
+        # GT suy biến: ĐIỂM (rộng = cao = 0) ⇒ đường chéo 0 ⇒ `sai_so_tam` trả NaN.
+        # Lưu ý: rộng 0 mà cao > 0 vẫn có đường chéo > 0 nên KHÔNG sinh NaN.
+        gt = {i: [50.0, 50.0, 50.0, 50.0] for i in range(5)}
+        pub = {1: {"vos_seq": 1, "input_seq": 0, "bbox": [50, 50, 50, 50],
+                   "input_ts_ns": 1_000, "publish_ns": 2_000}}
+        renders = [_row(vos_seq=1, input_seq=i, render_seq=1, bbox_draw=[50, 50, 50, 50])
+                   for i in range(5)]
+        out = cham(renders, pub, gt)
+        assert out["center_error_model_p50"] is None      # không phải NaN
+        assert out["center_error_model_n"] == 0
+        assert out["slot_gt_suy_bien"] >= 1
+        # artifact phải serialize được (không có NaN)
+        payload = {k: v for k, v in out.items() if k != "_per_slot"}
+        json.dumps(payload, allow_nan=False)              # ném nếu còn NaN

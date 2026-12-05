@@ -253,8 +253,12 @@ def cham(renders, pub, gt) -> dict:
         "center_error_p50_n": n50,
         "center_error_p95": p95,
         "center_error_p95_n": n95,
-        "center_error_model_p50": _pct(err_model, 0.50)[0],
-        "center_error_model_n": len(err_model),
+        # Lọc NaN ở ĐÂY nữa: `sai_so_tam` trả NaN khi GT suy biến (đường chéo 0) và GT đó CHẠM TỚI
+        # được nhánh model — để lọt thì `_pct` trả NaN và `json.dumps(allow_nan=False)` NÉM ở cuối
+        # phiên, mất cả artifact sau một lượt A/B dài (P2-1 vòng 5 review 05-12).
+        "center_error_model_p50": _pct([e for e in err_model if not math.isnan(e)], 0.50)[0],
+        "center_error_model_n": sum(1 for e in err_model if not math.isnan(e)),
+        "center_error_model_nan_n": sum(1 for e in err_model if math.isnan(e)),
         "alignment_loss_all_visible": round(st.mean(all_vis), 6) if all_vis else None,
         "alignment_loss_n": len(all_vis),
         "result_data_age_ms_p50": _pct(age_data, 0.50)[0],
