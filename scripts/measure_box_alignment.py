@@ -42,8 +42,22 @@ if str(_REPO_ROOT) not in sys.path:
 from src.provenance import BO_QUA, la_code_ban  # noqa: E402
 
 _GIT_TIMEOUT_S = 60
-#: Dưới ngưỡng này coi baseline là 0 ⇒ KHÔNG suy tỉ lệ cải thiện (0→0 không phải "giảm 30 %").
-_SAN_BASELINE = 1e-9
+#: Sàn baseline: dưới ngưỡng này coi như 0 ⇒ KHÔNG suy tỉ lệ cải thiện.
+#:
+#: Vì sao KHÔNG phải 1e-9 (bản đầu): 1e-9 chỉ bắt được baseline ĐÚNG BẰNG 0. Đo được baseline
+#: 0,001 (= 0,29 px trên ô 134×254 của clip_be2) vẫn cho `pass` — đúng bẫy mà docstring của hàm
+#: này nói phải chặn.
+#:
+#: Căn cứ chọn 0,053: nhiễu của CHÍNH GT, quy về lỗi tâm, đo trên `clip_be2`
+#: (`data/gt_noise_be2_2026-11-24_metrics.json`, intra-labeler, `git_dirty_code=false`):
+#:   IoU(GT,GT) mean 0,8772 ⇒ ngưỡng "không kết luận" 0,1228 (nhiễu **diện tích**)
+#:   Diện tích tô lại lệch 9,1 % / 9,7 % trên cùng 2 frame ⇒ quy ra tâm lệch
+#:   ~15,2 px (f0) và ~28,0 px (f344) trên ô chéo 287 px ⇒ **0,053–0,097 chéo**
+#: Lấy cận DƯỚI (0,053, frame 0 — frame dễ tô hơn) làm sàn: baseline nhỏ hơn nhiễu annotation
+#: thì không phân biệt được với "tô lại cùng frame", nên tỉ lệ giảm 30 % vô nghĩa.
+#: Đây là sàn của CHÍNH clip_be2; clip khác phải đo `scripts/gt_noise.py` riêng rồi truyền
+#: `--san-baseline` (AGENTS §6: nhiễu GT phải đo theo từng clip).
+_SAN_BASELINE = 0.053
 #: Sàn mẫu cho phép so cặp (plan 05-12 §"Quy tắc uncertainty"): dưới ngưỡng ⇒ `inconclusive`.
 #: Vì sao 30: cùng ngưỡng `drift_samples.MIN_SAMPLES` của repo cho mọi p05/p95 công bố.
 MIN_SLOTS = 30
@@ -280,7 +294,7 @@ def cham(renders, pub, gt) -> dict:
 # --------------------------------------------------------------------------- so cặp
 
 
-def so_cap(a: dict, b: dict) -> dict:
+def so_cap(a: dict, b: dict, san_baseline: float | None = None) -> dict:
     """So CẶP trên GIAO slot có ô ở cả hai nhánh — chống "ẩn ô xấu cho median đẹp".
 
     Ngưỡng tương đối dùng **decision margin** `C − 0,70×B` (plan 05-12): đo `Δ` một mình thì hai
@@ -315,9 +329,11 @@ def so_cap(a: dict, b: dict) -> dict:
         out["ket_luan"] = "inconclusive"
         out["ly_do"] = f"chỉ {len(chung)} slot chung (< {MIN_SLOTS}) ⇒ chưa đủ mẫu, không pass"
         return out
-    if base_p50 is None or base_p50 <= _SAN_BASELINE:
+    _san = _SAN_BASELINE if san_baseline is None else float(san_baseline)
+    if base_p50 is None or base_p50 <= _san:
         out["ket_luan"] = "inconclusive"
-        out["ly_do"] = "baseline≈0 ⇒ tỉ lệ không định nghĩa (KHÔNG phải 'đã giảm 30 %')"
+        out["ly_do"] = (f"baseline ≤ sàn {_san:g} ⇒ không phân biệt được với nhiễu GT, "
+                        f"tỉ lệ KHÔNG định nghĩa (KHÔNG phải 'đã giảm 30 %')")
         return out
     out["ket_luan"] = "pass" if margin <= 0 else "fail"
     out["ly_do"] = "margin≤0 ⇒ đạt ngưỡng giảm 30 %" if margin <= 0 else "margin>0 ⇒ chưa đạt"
@@ -400,14 +416,27 @@ def tre_do_lam_muot(renders, pub) -> dict:
 # --------------------------------------------------------------------------- CLI
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Dựng parser — tách khỏi `main()` để test được cờ mà không cần chạy chấm điểm.
+
+    Cùng lý do `tools/run_live.build_parser`: test gọi `build_parser().parse_args([...])` thay vì
+    `main()` (main đọc file trace/GT thật).
+    """
     ap = argparse.ArgumentParser(description="Chấm bám sát ô vẽ ra từ trace --box-trace + GT.")
     ap.add_argument("--trace", nargs="+", required=True, help="1 file (chấm) hoặc 2 file (so cặp)")
     ap.add_argument("--gt", default=None,
                     help="JSON GT theo input_seq. BỎ TRỐNG ⇒ chỉ chạy phần không cần GT "
                          "(trễ do làm mượt + tuổi dữ liệu, KHÔNG phải độ chính xác)")
     ap.add_argument("--out", default=None, help="ghi artifact JSON")
-    args = ap.parse_args(argv)
+    ap.add_argument("--san-baseline", type=float, default=_SAN_BASELINE,
+                    help=f"sàn baseline (đơn vị: lỗi tâm chuẩn hoá). Dưới ngưỡng ⇒ inconclusive "
+                         f"vì không phân biệt được với nhiễu GT. Mặc định {_SAN_BASELINE} = nhiễu "
+                         f"tâm của chính clip_be2; clip khác dùng `scripts/gt_noise.py` để đo")
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
     if len(args.trace) not in (1, 2):
         raise SystemExit("[LOI] --trace nhận 1 hoặc 2 file (2 file = so cặp)")
 
@@ -427,7 +456,7 @@ def main(argv=None) -> int:
     bang = {k: v for k, v in ket_qua[0].items() if k != "_per_slot"}
     cap = None
     if len(ket_qua) == 2:
-        cap = so_cap(ket_qua[0], ket_qua[1])
+        cap = so_cap(ket_qua[0], ket_qua[1], san_baseline=args.san_baseline)
         bang["candidate"] = {k: v for k, v in ket_qua[1].items() if k != "_per_slot"}
         bang["so_cap"] = cap
 

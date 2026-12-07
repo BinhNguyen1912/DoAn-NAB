@@ -919,3 +919,48 @@ class TestNguonCanThiDung:
         assert dem["d"] < 300, "vòng lặp KHÔNG tự dừng khi nguồn cạn"
         # mẫu không được nhân bản: số lần render không vượt quá xa số kết quả
         assert summary.box_trace["so_render"] < 200
+
+
+class TestSanBaseline:
+    """P1 review độc lập 07-12: `_SAN_BASELINE = 1e-9` chỉ bắt được baseline ĐÚNG BẰNG 0.
+
+    Đo được baseline 0,001 (= 0,29 px trên ô 134×254 của clip_be2) vẫn cho `pass` — đúng bẫy
+    mà docstring của `so_cap` nói phải chặn. Nay sàn = 0,053 = nhiễu TÂM của chính clip_be2,
+    quy từ nhiễu diện tích intra-labeler (`data/gt_noise_be2_2026-11-24_metrics.json`:
+    IoU(GT,GT) 0,8772 ⇒ diện tích lệch 9,1–9,7 % ⇒ tâm lệch 15–28 px trên chéo 287 px).
+    """
+
+    @staticmethod
+    def _cap(baseline):
+        from scripts.measure_box_alignment import so_cap
+
+        a = {"_per_slot": {i: {"err": baseline, "iou": 1 - baseline, "input_seq": i}
+                           for i in range(40)}}
+        b = {"_per_slot": {i: {"err": baseline * 0.7, "iou": 1 - baseline, "input_seq": i}
+                           for i in range(40)}}
+        return so_cap(a, b)
+
+    def test_baseline_nho_hon_nhieu_gt_thi_inconclusive(self):
+        # Các mức TỪNG cho `pass` với sàn 1e-9 — nay phải inconclusive
+        for bl in (0.0, 1e-9, 1e-6, 0.001, 0.01, 0.05):
+            r = self._cap(bl)
+            assert r["ket_luan"] == "inconclusive", f"baseline={bl} phải inconclusive"
+
+    def test_baseline_lon_hon_san_thi_moi_xet_ti_le(self):
+        r = self._cap(0.06)          # > 0,053
+        assert r["ket_luan"] == "pass"
+        r = self._cap(0.1)
+        assert r["ket_luan"] == "pass"
+
+    def test_san_dung_can_cu_nhieu_gt_chu_khong_phai_1e_9(self):
+        from scripts.measure_box_alignment import _SAN_BASELINE
+
+        assert _SAN_BASELINE >= 0.05, (
+            "sàn phải ≥ nhiễu tâm của clip_be2 (0,053) — 1e-9 là lỗi P1 đã bị review bắt")
+
+    def test_co_the_truyen_san_qua_cli(self):
+        """Clip khác có nhiễu GT khác ⇒ phải override được (AGENTS §6)."""
+        from scripts.measure_box_alignment import build_parser
+
+        a = build_parser().parse_args(["--trace", "x.jsonl", "--san-baseline", "0.2"])
+        assert a.san_baseline == 0.2
