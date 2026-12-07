@@ -45,19 +45,24 @@ _GIT_TIMEOUT_S = 60
 #: Sàn baseline: dưới ngưỡng này coi như 0 ⇒ KHÔNG suy tỉ lệ cải thiện.
 #:
 #: Vì sao KHÔNG phải 1e-9 (bản đầu): 1e-9 chỉ bắt được baseline ĐÚNG BẰNG 0. Đo được baseline
-#: 0,001 (= 0,29 px trên ô 134×254 của clip_be2) vẫn cho `pass` — đúng bẫy mà docstring của hàm
-#: này nói phải chặn.
+#: 0,001 (= 0,29 px) vẫn cho `pass` — đúng bẫy mà docstring của `so_cap` nói phải chặn.
 #:
-#: Căn cứ chọn 0,053: nhiễu của CHÍNH GT, quy về lỗi tâm, đo trên `clip_be2`
-#: (`data/gt_noise_be2_2026-11-24_metrics.json`, intra-labeler, `git_dirty_code=false`):
-#:   IoU(GT,GT) mean 0,8772 ⇒ ngưỡng "không kết luận" 0,1228 (nhiễu **diện tích**)
-#:   Diện tích tô lại lệch 9,1 % / 9,7 % trên cùng 2 frame ⇒ quy ra tâm lệch
-#:   ~15,2 px (f0) và ~28,0 px (f344) trên ô chéo 287 px ⇒ **0,053–0,097 chéo**
-#: Lấy cận DƯỚI (0,053, frame 0 — frame dễ tô hơn) làm sàn: baseline nhỏ hơn nhiễu annotation
-#: thì không phân biệt được với "tô lại cùng frame", nên tỉ lệ giảm 30 % vô nghĩa.
-#: Đây là sàn của CHÍNH clip_be2; clip khác phải đo `scripts/gt_noise.py` riêng rồi truyền
-#: `--san-baseline` (AGENTS §6: nhiễu GT phải đo theo từng clip).
-_SAN_BASELINE = 0.053
+#: Căn cứ chọn 0,02: nhiễu TÂM của CHÍNH GT, đo bằng centroid THẬT của 2 mask tô lại trên cùng
+#: frame của `clip_be2` (`docs/gt/vat_be_vaolai` vs `docs/gt/be2_lan2`, intra-labeler):
+#:
+#:   frame    tâm A          tâm B          lệch    hộp        chéo    chuẩn hoá
+#:   0        (262,5;262,6)  (264,7;260,9)   2,8 px  134×254    287,2   0,0099
+#:   344      (353,5;270,8)  (353,2;278,8)   8,0 px  285×414    502,6   0,0159
+#:
+#: ⇒ nhiễu tâm THẬT là **0,0099–0,0159**, KHÔNG phải 0,053. Bản trước suy tâm từ chênh DIỆN TÍCH
+#: (9,1–9,7 %) → ra 0,053–0,097, **sai 4–6 lần**: diện tích lệch vì BIÊN mask khác nhau, centroid
+#: gần như không đổi. Artifact `gt_noise_be2` không chứa toạ độ tâm nên không được suy ra từ nó.
+#:
+#: 0,02 = ~5,7 px trên ô clip_be2 = khoảng 2× nhiễu tâm tối đa (0,0159) — đủ lớn để chặn
+#: baseline nằm trong dải nhiễu, đủ nhỏ để không chặn baseline thật (≥ 0,02 = ≥ 5,7 px vẫn phát
+#: hiện được). Clip khác PHẢI đo `scripts/gt_noise.py` riêng rồi truyền `--san-baseline`
+#: (AGENTS §6: nhiễu GT đo theo từng clip).
+_SAN_BASELINE = 0.02
 #: Sàn mẫu cho phép so cặp (plan 05-12 §"Quy tắc uncertainty"): dưới ngưỡng ⇒ `inconclusive`.
 #: Vì sao 30: cùng ngưỡng `drift_samples.MIN_SAMPLES` của repo cho mọi p05/p95 công bố.
 MIN_SLOTS = 30

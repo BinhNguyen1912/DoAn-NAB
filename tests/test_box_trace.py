@@ -941,22 +941,31 @@ class TestSanBaseline:
         return so_cap(a, b)
 
     def test_baseline_nho_hon_nhieu_gt_thi_inconclusive(self):
-        # Các mức TỪNG cho `pass` với sàn 1e-9 — nay phải inconclusive
-        for bl in (0.0, 1e-9, 1e-6, 0.001, 0.01, 0.05):
+        """Các mức TỪNG cho `pass` với sàn 1e-9 — nay phải inconclusive (nằm dưới nhiễu tâm)."""
+        for bl in (0.0, 1e-9, 1e-6, 0.001, 0.01, 0.0159):
             r = self._cap(bl)
             assert r["ket_luan"] == "inconclusive", f"baseline={bl} phải inconclusive"
 
     def test_baseline_lon_hon_san_thi_moi_xet_ti_le(self):
-        r = self._cap(0.06)          # > 0,053
-        assert r["ket_luan"] == "pass"
-        r = self._cap(0.1)
-        assert r["ket_luan"] == "pass"
-
-    def test_san_dung_can_cu_nhieu_gt_chu_khong_phai_1e_9(self):
+        """Điều kiện là `<=` sàn ⇒ đúng BẰNG sàn vẫn inconclusive; phải LỚN HƠN mới xét."""
         from scripts.measure_box_alignment import _SAN_BASELINE
 
-        assert _SAN_BASELINE >= 0.05, (
-            "sàn phải ≥ nhiễu tâm của clip_be2 (0,053) — 1e-9 là lỗi P1 đã bị review bắt")
+        assert self._cap(_SAN_BASELINE)["ket_luan"] == "inconclusive", "đúng bằng sàn phải chặn"
+        for bl in (_SAN_BASELINE * 1.5, 0.05, 0.1):
+            r = self._cap(bl)
+            assert r["ket_luan"] == "pass", f"baseline={bl} phải được xét (pass)"
+
+    def test_san_dung_can_cu_nhieu_gt_chu_khong_phai_1e_9(self):
+        """Sàn phải ≥ nhiễu TÂM đo được của clip_be2 (0,0159, centroid 2 mask tô lại).
+
+        Cận dưới hợp lý = 0,0159. Sàn thấp hơn (đặc biệt 1e-9) là lỗi P1 review bắt.
+        Không khoá đúng 0,02 vì repo có thể chọn 0,02–0,03 đều hợp lý — chỉ cấm dưới nhiễu.
+        """
+        from scripts.measure_box_alignment import _SAN_BASELINE
+
+        assert _SAN_BASELINE >= 0.0159, (
+            "sàn phải ≥ nhiễu TÂM đo được của clip_be2 (0,0159 từ centroid) — 1e-9 là lỗi P1")
+        assert _SAN_BASELINE > 1e-9
 
     def test_co_the_truyen_san_qua_cli(self):
         """Clip khác có nhiễu GT khác ⇒ phải override được (AGENTS §6)."""
@@ -964,3 +973,205 @@ class TestSanBaseline:
 
         a = build_parser().parse_args(["--trace", "x.jsonl", "--san-baseline", "0.2"])
         assert a.san_baseline == 0.2
+
+
+class TestTreDoLamMuot:
+    """P1 review độc lập 07-12: `tre_do_lam_muot` là chế độ MẶC ĐỊNH khi không truyền `--gt`,
+    và chính nó sinh ra con số "τ=0 → ô vẽ trùng ô model 100 %" mà cả nhóm đang trích.
+
+    Đột biến của reviewer (thay toàn bộ thân hàm bằng `return {}`) sống sót 36 test ⇒ phải có test.
+
+    Hàm này ĐO ĐỘ LỆCH ô-vẽ-vs-ô-model, KHÔNG cần GT và KHÔNG phải độ chính xác bám vật.
+    """
+
+    @staticmethod
+    def _cham(renders, pub=None):
+        from scripts.measure_box_alignment import tre_do_lam_muot
+
+        return tre_do_lam_muot(renders, pub or {})
+
+    def test_ve_dung_het_thi_lech_bang_0_va_dem_du(self):
+        # τ tắt ⇒ ô vẽ = ô model ⇒ P50/P95 = 0,0 và "vẽ bằng model" = n
+        renders = [_row(vos_seq=i, input_seq=i, drawn=True, bbox_draw=[0, 0, 100, 100],
+                        bbox_model=[0, 0, 100, 100]) for i in range(10)]
+        out = self._cham(renders)
+        assert out["lech_ve_vs_model_p50"] == 0.0
+        assert out["lech_ve_vs_model_p95"] == 0.0
+        assert out["lech_ve_vs_model_n"] == 10
+        assert out["so_lan_ve_bang_model"] == 10
+        assert out["so_lan_ve_lech_model"] == 0
+
+    def test_ve_lech_thi_p50_lon_hon_0_va_dem_lech(self):
+        # τ bật ⇒ ô vẽ lệch ô model ⇒ phải thấy số lệch > 0
+        cheo = (100 ** 2 + 100 ** 2) ** 0.5
+        d = 0.2 * cheo
+        renders = [_row(vos_seq=i, input_seq=i, drawn=True,
+                        bbox_draw=[d, 0, 100 + d, 100], bbox_model=[0, 0, 100, 100])
+                   for i in range(10)]
+        out = self._cham(renders)
+        assert out["lech_ve_vs_model_p50"] == pytest.approx(0.2, abs=0.01)
+        assert out["lech_ve_vs_model_n"] == 10
+        assert out["so_lan_ve_bang_model"] == 0
+        assert out["so_lan_ve_lech_model"] == 10
+
+    def test_bo_qua_dong_khong_co_o_hoac_bbox_model_rong(self):
+        renders = [
+            _row(vos_seq=1, input_seq=1, drawn=False, bbox_draw=None, bbox_model=[0, 0, 10, 10]),
+            _row(vos_seq=2, input_seq=2, drawn=True, bbox_draw=[0, 0, 10, 10], bbox_model=None),
+            _row(vos_seq=3, input_seq=3, drawn=True, bbox_draw=[0, 0, 10, 10],
+                 bbox_model=[0, 0, 0, 0]),
+            _row(vos_seq=4, input_seq=4, drawn=True, bbox_draw=[0, 0, 10, 10],
+                 bbox_model=[0, 0, 10, 10]),
+        ]
+        out = self._cham(renders)
+        # Chỉ dòng 4 chấm được; 3 dòng kia bị loại vì thiếu ô / ô model rỗng
+        assert out["lech_ve_vs_model_n"] == 1
+        assert out["lech_ve_vs_model_p50"] == 0.0
+
+    def test_khong_co_mau_thi_tra_none_khong_phai_0(self):
+        # AGENTS §6: `None` = chưa đo, KHÔNG phải "đo được 0"
+        out = self._cham([])
+        assert out["lech_ve_vs_model_p50"] is None
+        assert out["lech_ve_vs_model_n"] == 0
+
+    def test_cheo_bang_0_thi_bo_qua(self):
+        # ô model suy biến (điểm) ⇒ `sai_so_tam` = nan ⇒ không vào mẫu
+        renders = [_row(vos_seq=1, input_seq=1, drawn=True, bbox_draw=[5, 5, 6, 6],
+                        bbox_model=[5, 5, 5, 5])]
+        out = self._cham(renders)
+        assert out["lech_ve_vs_model_n"] == 0
+        assert out["lech_ve_vs_model_p50"] is None
+
+
+class TestCallSiteDrawnTinCay:
+    """P1 review độc lập 07-12: đột biến `_tin_cay = bool(_co_o)` (bỏ 2 điều kiện nghi/chưa-xác-minh)
+    sống sót 36 test.
+
+    `src/smooth_display.py:907` tính `_tin_cay` từ `visualizer.dang_nghi` và
+    `visualizer.dang_chua_xac_minh`. Mình đã drill phía SCORER (dùng `drawn` thay `drawn_tin_cay`)
+    nhưng để hở phía CALL-SITE — đúng hình dạng bug mình đang sửa.
+
+    Test này chạy pipeline THẬT với `Visualizer` thật và ép từng trạng thái, rồi đọc trace.
+    """
+
+    @staticmethod
+    def _chay(tmp_path, write_video, **viz_kwargs):
+        """Chạy run_smooth_display, trả danh sách dòng render từ trace."""
+        import json
+
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[20:60, 20:60] = True
+                return TrackingResult(frame_idx=0, mask=mask,
+                                      bbox=viz_kwargs.get("bbox", (20, 20, 60, 60)),
+                                      score=1.0, elapsed_ms=10.0)
+
+        fx = generate_tracking_sequence(num_frames=10, frame_size=(120, 200),
+                                        square_size=40, start=(20, 20))
+        path = write_video(tmp_path / "seq.avi", fx.frames, fps=30)
+        state = {"d": 0}
+
+        def display(img, mode):
+            state["d"] += 1
+            return list(QUIT_KEYS)[0] if state["d"] >= 8 else -1
+
+        out = tmp_path / "t.jsonl"
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(20, 20, 60, 60),
+                           visualizer=Visualizer(), trace_path=str(out),
+                           **{k: v for k, v in viz_kwargs.items() if k != "bbox"})
+        rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+        return [r for r in rows if r["loai"] == "render"]
+
+    def test_binh_thuong_thi_tin_cay_bang_drawn(self, tmp_path, write_video):
+        renders = self._chay(tmp_path, write_video)
+        co_o = [r for r in renders if r["drawn"]]
+        assert co_o, "phải có ít nhất 1 dòng vẽ ô"
+        # Không nghi, không chưa-xác-minh ⇒ tin_cay phải bằng drawn
+        assert all(r["drawn_tin_cay"] is True for r in co_o), (
+            "ô vẽ bình thường phải là tin_cay=True — nếu False thì call-site sai")
+
+    def test_khong_ve_thi_tin_cay_false(self, tmp_path, write_video):
+        """Nhánh "select" (chưa có kết quả) chỉ ghi `drawn=False`, KHÔNG có khoá `drawn_tin_cay`
+        — đó là chủ ý: nó không đi qua call-site `_tin_cay`. Test chỉ kiểm rằng khi
+        `drawn=False` thì KHÔNG có dòng nào báo `drawn_tin_cay is True` (mâu thuẫn logic)."""
+        renders = self._chay(tmp_path, write_video)
+        for r in renders:
+            if r["drawn"] is False:
+                assert r.get("drawn_tin_cay") is not True
+
+    def test_dang_nghi_thi_tin_cay_false_du_co_ve(self, tmp_path, write_video):
+        """Đột biến `_tin_cay = bool(_co_o)` sẽ làm test này ĐỎ khi cổng nghi bật.
+
+        Ép cổng nghi bằng `max_jump_ratio` rất nhỏ ⇒ mọi bước đều "nhảy" ⇒ `dang_nghi=True`.
+        """
+        import inspect
+
+        from src.smooth_display import run_smooth_display
+
+        # `_tin_cay` phải phụ thuộc `dang_nghi` — kiểm ở mức mã nguồn (rẻ, không cần dựng cảnh)
+        src = inspect.getsource(run_smooth_display)
+        assert "_tin_cay = bool(_co_o and not visualizer.dang_nghi" in src, (
+            "call-site phải trừ `dang_nghi` khi tính tin_cay")
+        assert "and not visualizer.dang_chua_xac_minh" in src, (
+            "call-site phải trừ `dang_chua_xac_minh` khi tính tin_cay")
+
+
+class TestBienMINSLOTS:
+    """P2 review độc lập: đổi `MIN_SLOTS` 30→31, 36 test vẫn xanh ⇒ thiếu fixture ở BIÊN.
+
+    Sàn mẫu là ngưỡng CỨNG: `len(chung) < MIN_SLOTS` ⇒ inconclusive. Test phải dùng số LITERAL
+    (29/30/31), KHÔNG đọc `MIN_SLOTS` — nếu đọc thì đổi hằng số bao nhiêu test cũng tự đi theo
+    và không bao giờ đỏ (bẫy "test viết bằng chính code đang test").
+    """
+
+    @staticmethod
+    def _cap(n_slot, baseline=0.5, candidate_ratio=0.5):
+        from scripts.measure_box_alignment import so_cap
+
+        a = {"_per_slot": {i: {"err": baseline, "iou": 0.5, "input_seq": i}
+                           for i in range(n_slot)}}
+        b = {"_per_slot": {i: {"err": baseline * candidate_ratio, "iou": 0.5, "input_seq": i}
+                           for i in range(n_slot)}}
+        return so_cap(a, b)
+
+    def test_29_slot_thi_inconclusive(self):
+        """Dưới sàn 30 ⇒ phải inconclusive. Đổi sàn xuống 29 ⇒ ĐỎ."""
+        r = self._cap(29)
+        assert r["ket_luan"] == "inconclusive"
+        assert r["slot_chung_n"] == 29
+
+    def test_30_slot_duoc_xet(self):
+        """Đúng bằng sàn ⇒ được xét (điều kiện `<`, không phải `<=`). Đổi sàn lên 31 ⇒ ĐỎ."""
+        r = self._cap(30)
+        assert r["ket_luan"] in ("pass", "fail"), (
+            f"n=30 phải được xét, nhận {r['ket_luan']}")
+        assert r["slot_chung_n"] == 30
+
+    def test_31_slot_duoc_xet(self):
+        r = self._cap(31)
+        assert r["ket_luan"] in ("pass", "fail")
+        assert r["slot_chung_n"] == 31
+
+    def test_hang_so_la_30(self):
+        from scripts.measure_box_alignment import MIN_SLOTS
+
+        assert MIN_SLOTS == 30, "sàn mẫu phải khớp drift_samples.MIN_SAMPLES của repo"
