@@ -510,7 +510,7 @@ def _finish_outputs(viz, metrics, args, reid_session=None):
         args._reid_veto_n = int(getattr(reid_session, "veto_mat_n", 0) or 0)
     try:
         if metrics is not None:
-            _finish_metrics(metrics, args, viz)
+            _finish_metrics(metrics, args, viz, trace=getattr(args, "_box_trace", None))
     finally:
         _finish_recording(viz, args)
 
@@ -532,7 +532,7 @@ def _make_metrics(args):
     return MetricsLogger(sampler=sampler)
 
 
-def _finish_metrics(metrics, args, viz=None):
+def _finish_metrics(metrics, args, viz=None, trace=None):
     """Xuất CSV + (tuỳ chọn) summary JSON — gọi trong finally để Ctrl+C không mất số liệu.
 
     Nếu phiên KHÔNG có frame nào (mở camera lỗi, Ctrl+C quá sớm) thì **không ghi**, để không
@@ -552,8 +552,18 @@ def _finish_metrics(metrics, args, viz=None):
             extra = viz.phat_stats() or {}
         except Exception as exc:            # không được chặn việc ghi số chính
             print(f"[canh bao] không lấy được nhịp phát: {type(exc).__name__}: {exc}")
+    # Trace ghép frame→kết quả→lần vẽ: `None` = trace TẮT (không phải "0 dòng").
+    if trace is not None:
+        try:
+            extra["box_trace"] = trace.summary()
+        except Exception as exc:            # số đo phụ không được giết việc ghi số chính
+            print(f"[canh bao] không lấy được box_trace: {type(exc).__name__}: {exc}")
     if args.metrics_summary:
         metrics.write_summary_json(args.metrics_summary, extra=extra)
+    if isinstance(extra.get("box_trace"), dict) and extra["box_trace"].get("bat"):
+        _bt = extra["box_trace"]
+        print(f"[metrics] trace: {_bt.get('so_publish')} kết quả, {_bt.get('so_render')} lần vẽ "
+              f"({_bt.get('so_render_co_o')} có ô) → {_bt.get('duong_dan')}")
     if extra.get("ti_le_thoi_luong") is not None:
         print(f"[metrics] nhịp phát: {extra['frames_rendered']} lần vẽ / {extra['wall_s']:.1f} s "
               f"= {extra['display_fps_mean']:.1f} FPS | video {extra.get('video_s', 0):.1f} s "
@@ -870,6 +880,9 @@ def _write_run_info(args, metrics=None):
         # 100 điểm ⇒ "quỹ đạo trong video dài 5 s" không tái lập được (P2 review 24-11).
         trajectory_seconds=getattr(args, "trajectory_seconds", None),
         max_trajectory=getattr(args, "max_trajectory", None),
+        # 05-12: đường trace (`--box-trace`). Thiếu trường này thì artifact tự sinh số "ô bám sát"
+        # mà KHÔNG khai nó có bật trace hay không ⇒ không tái lập được (P2 review 05-12).
+        box_trace=getattr(args, "box_trace", None),
         record_pace_realtime=getattr(args, "_record_pace", None),
         reid_cue=getattr(args, "reid_cue", None),
         reid_obj_threshold=getattr(args, "reid_obj_threshold", None),
@@ -1019,6 +1032,25 @@ def _guess_bbox_file(args):
             args.bbox_file = neighbor
 
 
+def _chot_box_trace(cli_value, cfg_value, smooth, display):
+    """Giá trị HIỆU LỰC của `--box-trace` sau khi merge CLI/YAML.
+
+    Vì sao có hàm riêng: trace chỉ nối ở `_run_display` + `--smooth` (`run_tracking` của headless
+    KHÔNG nhận `trace_path`). Chặn trong `main()` thì (a) không test được, (b) `box_trace` đến từ YAML
+    **lọt** và `run_info` khai có trace trong khi không file nào được ghi (P3 review 05-12), hoặc
+    `smooth_display: true` từ YAML + headless ⇒ cũng không ghi file mà vẫn khai đường dẫn (P2-2 vòng
+    5). Hàm này THUẦN về quyết định (chỉ `print` cảnh báo, không I/O file, không đụng engine) để test
+    canh đúng mọi nhánh mà không cần dựng engine/mở nguồn.
+    """
+    gia_tri = cli_value or cfg_value
+    if gia_tri and not (smooth and display):
+        thieu = " --smooth" if not smooth else ""
+        print(f"[pipeline] --box-trace/box_trace chỉ có tác dụng khi có --smooth VÀ --display"
+              f" (thiếu{thieu or ' --display'}): bỏ qua trace")
+        return None
+    return gia_tri
+
+
 def _co_cho_run_interactive(args):
     """Bốn cờ CỔNG NGHI mà `run_interactive` nhận — tách ra để TEST canh được dòng forward (#58).
 
@@ -1122,6 +1154,7 @@ def _run_display(engine, args):
                 box_smooth_tau_ms=getattr(args, "box_smooth_tau_ms", None),
                 cong_mat=cong_mat,
                 source_max_fps=30.0 if _la_nguon_live(getattr(args, "source", None)) else None,
+                trace_path=getattr(args, "box_trace", None),
             )
             args._prompt_bbox = summary.prompt_bbox
             args._reselect_n = summary.reselect_n
@@ -1139,6 +1172,8 @@ def _run_display(engine, args):
             # cổng ⇒ `bam_mat_n = 0` không phải "chưa gặp mặt"). Mặc định `None` = chưa đo được.
             args._cong_mat_cham_n = getattr(summary, "cong_mat_cham_n", None)
             args._cong_mat_tat_do_o_chon = getattr(summary, "cong_mat_tat_do_o_chon", None)
+            # Trace: `None` = TẮT (KHÔNG phải "0 dòng") — phân biệt này là bắt buộc theo AGENTS §6.
+            args._box_trace = getattr(summary, "box_trace", None)
         else:
             summary = run_interactive(
                 source=args.source,
@@ -1454,6 +1489,9 @@ def build_parser():
                     help="ghi metrics từng frame ra CSV (đè config)")
     ap.add_argument("--metrics-summary", default=None,
                     help="ghi summary JSON (mean/p95/tỷ lệ mất dấu) — cần --metrics-csv")
+    ap.add_argument("--box-trace", default=None,
+                    help="ghi JSONL trace ghép ảnh→kết quả→lần vẽ bbox (chỉ đường --smooth); "
+                         "mặc định KHÔNG ghi (hành vi/artifact cũ giữ nguyên)")
     ap.add_argument("--progress-json", default=None,
                     help="ghi tiến trình từng frame ra JSON ({\"frames\",\"total\"}) — backend "
                          "web đọc để hiện progress bar; không truyền = hành vi cũ")
@@ -1502,6 +1540,7 @@ def _cfg_tu_cli(args) -> dict:
         "record_fps": args.record_fps,
         "metrics_csv": args.metrics_csv,
         "metrics_summary": args.metrics_summary,
+        "box_trace": getattr(args, "box_trace", None),
         "reid_enabled": args.reid,   # tri-state: None = không nói, False = --no-reid
         "reid_threshold": args.reid_threshold,
         "lost_after_frames": args.lost_after_frames,
@@ -1555,6 +1594,10 @@ def main():
     args.record = args.record or (cfg["record_path"] if cfg["record_enabled"] else None)
     args.metrics_csv = args.metrics_csv or cfg["metrics_csv"]
     args.metrics_summary = args.metrics_summary or cfg["metrics_summary"]
+    # Trace ghép frame: hàm THUẦN để test canh được (bài học `_co_cho_run_interactive`, ticket #58 —
+    # nhánh nằm trong `main()` thì không test được mà xoá đi cũng không ai biết).
+    args.box_trace = _chot_box_trace(getattr(args, "box_trace", None), cfg.get("box_trace"),
+                                     args.smooth, args.display)
     # Tri-state: CLI nói rõ (True/False) thì THẮNG; không nói (None) mới lấy từ YAML.
     args.reid = bool(cfg["reid_enabled"]) if args.reid is None else bool(args.reid)
     args.reid_threshold = cfg["reid_threshold"]
