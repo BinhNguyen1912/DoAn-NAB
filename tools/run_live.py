@@ -413,6 +413,27 @@ def _la_nguon_live(source):
     return text.startswith(("rtsp://", "rtspt://", "http://", "https://"))
 
 
+def _fps_nguon(source):
+    """fps khai báo của nguồn; `0.0` khi không đọc được (caller tự fallback).
+
+    Vì sao KHÔNG tự `cv2.VideoCapture`: `VideoSource` đã có property `source_fps` đọc đúng
+    `CAP_PROP_FPS`. Mở nguồn lần hai bằng cv2 là thêm một chỗ có thể lỗi và (với webcam) tranh
+    thiết bị. Cách mở-rồi-đóng ở đây theo đúng tiền lệ `_run_headless` (dòng ~1228,
+    comment "nguồn mở 2 lần — chấp nhận được với webcam").
+
+    CHỈ được gọi cho nguồn FILE: với webcam/RTSP, mở lần hai là tranh thiết bị (AGENTS §6
+    "Device busy"). Caller (`_run_display`) chặn bằng `_la_nguon_live` trước.
+    """
+    try:
+        vs = open_video_source(source).open()
+        try:
+            return float(vs.source_fps or 0.0)
+        finally:
+            vs.close()
+    except Exception:                 # noqa: BLE001 — nguồn lạ không được làm chết phiên
+        return 0.0
+
+
 def _make_visualizer(args, record_size=None, record_fps=30.0):
     """Tạo Visualizer (HUD luôn bật); nếu --record chỉ định thì bật ghi mp4.
 
@@ -1070,6 +1091,29 @@ def _co_cho_run_interactive(args):
     }
 
 
+def _co_cho_smooth(args):
+    """Hai tham số NHỊP NGUỒN mà `run_smooth_display` nhận — tách hàm THUẦN để test canh được.
+
+    Vì sao phải tách (cùng lý do `_co_cho_run_interactive`, ticket #58): nhánh này nằm trong
+    `_run_display` — hàm mở cửa sổ OpenCV nên KHÔNG test headless được; để nguyên trong đó thì
+    xoá mất fix cũng không test nào đỏ.
+
+    Hai lỗi đã đo (07-12, `./run video` trên clip 444 frame @30 fps):
+      (1) `source_max_fps=None` cho nguồn FILE ⇒ `LatestFrameSource` đọc hết tốc lực: clip 14,8 s
+          bị nuốt trong ~1 s, mỗi lần vẽ nhảy **4,8** frame nguồn ⇒ "vật đứng yên rồi giật".
+      (2) `stop_on_source_end` KHÔNG được truyền bao giờ (mặc định False) ⇒ hết clip vẫn suy luận
+          lặp trên frame CUỐI (đo được 1 790 bước / 182 s trên MỘT ảnh).
+
+    Nguồn LIVE (webcam/RTSP/HTTP) KHÔNG đọc fps: mở lần hai là tranh thiết bị (AGENTS §6
+    "Device busy"). Và nguồn live không có khái niệm "cạn".
+    """
+    live = _la_nguon_live(getattr(args, "source", None))
+    return {
+        "source_max_fps": 30.0 if live else (_fps_nguon(args.source) or 30.0),
+        "stop_on_source_end": not live,
+    }
+
+
 def _run_display(engine, args):
     """Chế độ --display: cửa sổ OpenCV, kéo chuột chọn đối tượng + phím r chọn lại (ticket 05)."""
     selector = PromptSelector(frame_shape=(480, 640, 3))  # shape thật được bind lại khi chạy
@@ -1133,6 +1177,7 @@ def _run_display(engine, args):
             # ≈ 20 fps; đo trên phiên `demoip_1123-144505`: 625 frame / 30,76 s = **20,3 fps**.
             print("[pipeline] chế độ MƯỢT: overlay cập nhật mỗi lần suy luận xong "
                   "(HUD hiện tuổi overlay); FPS thật in ở cuối phiên")
+            _nhip = _co_cho_smooth(args)
             summary = run_smooth_display(
                 source=args.source,
                 engine=engine,
@@ -1153,7 +1198,9 @@ def _run_display(engine, args):
                 max_jump_ratio=args.max_jump_ratio,
                 box_smooth_tau_ms=getattr(args, "box_smooth_tau_ms", None),
                 cong_mat=cong_mat,
-                source_max_fps=30.0 if _la_nguon_live(getattr(args, "source", None)) else None,
+                # Nhịp nguồn: fps thật cho FILE, 30 cho LIVE, dừng khi file cạn. Xem
+                # `_co_cho_smooth` (hàm thuần, có test).
+                **_nhip,
                 trace_path=getattr(args, "box_trace", None),
             )
             args._prompt_bbox = summary.prompt_bbox
