@@ -1097,3 +1097,139 @@ def test_run_info_ghi_cua_so_quy_dao(tmp_path):
 
     src = inspect.getsource(run_live._write_run_info)
     assert "trajectory_seconds" in src and "max_trajectory" in src
+
+
+class TestVideoFileKhongBiNen:
+    """Nguồn FILE trước 07-12 nhận `source_max_fps=None` ⇒ `LatestFrameSource` đọc hết tốc lực:
+    clip 444 frame @30 fps (14,8 s) bị nuốt trong ~1 s, mỗi lần vẽ nhảy **4,8** frame nguồn ⇒
+    người dùng thấy "vật đứng yên rồi giật" (`./run video`).
+
+    Hai lỗi, cùng vùng dòng (~1156) trong `_run_display`:
+      (1) `source_max_fps` = None cho file  ⇒ phải là fps THẬT của clip
+      (2) `stop_on_source_end` không bao giờ được truyền (grep = 0 lần) ⇒ mặc định False ⇒
+          đọc hết clip rồi suy luận lặp trên frame CUỐI (đo được 1 790 bước / 182 s / 1 ảnh)
+    """
+
+    def test_fps_nguon_doc_dung_fps_cua_file(self, write_video):
+        import numpy as np
+
+        from tools.run_live import _fps_nguon
+
+        frames = np.zeros((10, 48, 64, 3), np.uint8)
+        path = write_video("c.mp4", frames, fps=25)
+        assert _fps_nguon(str(path)) == pytest.approx(25.0, abs=0.5)
+
+    def test_fps_nguon_tra_0_khi_khong_doc_duoc(self, tmp_path):
+        """File không tồn tại / codec lạ ⇒ 0.0 để caller fallback, KHÔNG ném."""
+        from tools.run_live import _fps_nguon
+
+        assert _fps_nguon(str(tmp_path / "khong_co.mp4")) == 0.0
+        # file rác, không phải video
+        rac = tmp_path / "rac.mp4"
+        rac.write_bytes(b"khong phai video")
+        assert _fps_nguon(str(rac)) == 0.0
+
+    def test_chi_doc_fps_cho_nguon_file(self):
+        """Webcam/RTSP **không được** mở lần hai (AGENTS §6 "Device busy") ⇒ `_la_nguon_live`
+        phải chặn TRƯỚC khi gọi `_fps_nguon`. Test này khoá thứ tự đó."""
+        from tools.run_live import _la_nguon_live
+
+        # Ba loại nguồn phải được phân loại đúng
+        assert _la_nguon_live("0") is True                # webcam
+        assert _la_nguon_live(0) is True
+        assert _la_nguon_live("rtsp://x/y") is True
+        assert _la_nguon_live("http://x/y.jpg") is True
+        assert _la_nguon_live("data/clip.mp4") is False    # file
+        assert _la_nguon_live(None) is False               # stub/test
+
+    def test_nguon_file_chay_dung_nhip_khong_nen_clip(self, write_video):
+        """Bằng chứng ĐO: nguồn file phải đọc ~1 frame mỗi lần lấy mẫu, không nhảy 4–5 frame."""
+        import time
+
+        import numpy as np
+
+        from src.smooth_display import LatestFrameSource
+        from src.video_source import open_video_source
+
+        frames = np.stack([np.full((48, 64, 3), i, np.uint8) for i in range(60)])
+        path = write_video("clip.mp4", frames, fps=30)
+        from tools.run_live import _co_cho_smooth
+
+        # Dùng ĐÚNG hàm mà `_run_display` gọi — bản đầu test tự tính lại công thức nên
+        # đột biến "trả về bug gốc" KHÔNG bị bắt (đã diễn tập).
+        nhip = _co_cho_smooth(_Args(str(path)))
+        assert nhip["stop_on_source_end"] is True
+        src = LatestFrameSource(
+            open_video_source(str(path)).open(),
+            max_fps=nhip["source_max_fps"],
+            stop_when_exhausted=nhip["stop_on_source_end"]).start()
+        t0 = time.monotonic()
+        seqs = []
+        while time.monotonic() - t0 < 0.8:
+            frame, _ = src.latest()
+            if frame is not None:
+                seqs.append(src.frames_captured)
+            time.sleep(1 / 30)
+        src.stop()
+        assert len(seqs) >= 5
+        nhay = (seqs[-1] - seqs[0]) / max(1, len(seqs) - 1)
+        assert nhay <= 1.5, f"nhảy {nhay:.1f} frame/lần ⇒ clip bị nén"
+
+    def test_nguon_file_tu_dung_khi_het_clip(self, write_video):
+        """`stop_on_source_end=True` cho file: hết clip thì `exhausted`, KHÔNG lặp frame cuối."""
+        import time
+
+        import numpy as np
+
+        from src.smooth_display import LatestFrameSource
+        from src.video_source import open_video_source
+
+        frames = np.zeros((6, 48, 64, 3), np.uint8)
+        path = write_video("ngan.mp4", frames, fps=60)
+        src = LatestFrameSource(open_video_source(str(path)).open(), max_fps=60.0,
+                                stop_when_exhausted=True).start()
+        try:
+            time.sleep(0.6)
+            assert src.exhausted is True
+        finally:
+            src.stop()
+
+
+class _Args:
+    """Stub `args` tối thiểu cho các hàm dựng tham số THUẦN (`_co_cho_smooth`)."""
+
+    def __init__(self, source):
+        self.source = source
+
+
+class TestCoChoSmoothNhipNguon:
+    """`_co_cho_smooth` là hàm THUẦN sinh hai tham số nhịp nguồn cho `run_smooth_display`.
+
+    Vì sao phải có test riêng: nó nằm trong `_run_display` (mở cửa sổ OpenCV) — để nguyên trong
+    đó thì xoá mất fix cũng không test nào đỏ (đã diễn tập: đột biến trả bug gốc, test CŨ vẫn xanh).
+    """
+
+    def test_nguon_file_dung_fps_that_va_tu_dung(self, write_video):
+        import numpy as np
+
+        from tools.run_live import _co_cho_smooth
+
+        path = write_video("c.mp4", np.zeros((10, 48, 64, 3), np.uint8), fps=25)
+        nhip = _co_cho_smooth(_Args(str(path)))
+        assert nhip["source_max_fps"] == pytest.approx(25.0, abs=0.5)
+        assert nhip["stop_on_source_end"] is True
+
+    def test_nguon_live_giu_30_va_khong_dung(self):
+        from tools.run_live import _co_cho_smooth
+
+        for src in ("0", 0, "rtsp://x/y", "http://x/y.jpg"):
+            nhip = _co_cho_smooth(_Args(src))
+            assert nhip["source_max_fps"] == 30.0, src
+            assert nhip["stop_on_source_end"] is False, src
+
+    def test_fps_la_thi_fallback_30(self, tmp_path):
+        from tools.run_live import _co_cho_smooth
+
+        nhip = _co_cho_smooth(_Args(str(tmp_path / "khong_co.mp4")))
+        assert nhip["source_max_fps"] == 30.0
+        assert nhip["stop_on_source_end"] is True
