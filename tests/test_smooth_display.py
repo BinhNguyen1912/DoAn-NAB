@@ -1068,6 +1068,81 @@ class TestTuHaMucTrenDuongMuot:
             "sau khi chuyển `chua_xac_minh` vẫn còn `switch_warning=True` ⇒ `switch` dính sticky: "
             "`visualizer.render` sẽ KHÔNG tô mask (dang_mat_dau) ⇒ mất mask tới hết phiên")
 
+    def test_mask_model_khong_duoc_to_trong_chin_frame_nghi_khong_can_sam(
+            self, tmp_path, write_video, monkeypatch):
+        """Cổng `nghi` phải chặn mask ở đầu ra thật, kể cả khi engine liên tục trả mask đặc.
+
+        Đây là test đường `run_smooth_display` + `Visualizer` với engine giả; không phụ thuộc SAM.
+        `mask_area` trong metrics chỉ là mask engine trả về, không phải bằng chứng pixel đã lên HUD.
+        """
+        from src.live_pipeline import QUIT_KEYS
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        o_cu = (10, 10, 50, 50)
+        o_nhay = (300, 150, 340, 190)
+
+        class Engine:
+            def __init__(self):
+                self.i = 0
+
+            def start(self, _frame, _bbox):
+                self.i = 0
+                return self._result(o_cu)
+
+            def process(self, _frame):
+                time.sleep(0.04)
+                self.i += 1
+                return self._result(o_cu if self.i < 4 else o_nhay)
+
+            def reset(self):
+                pass
+
+            def _result(self, bbox):
+                mask = np.zeros((240, 640), dtype=bool)
+                mask[100:140, 20:60] = True  # cố ý tách khỏi ô bao để nhận ra mask tô
+                return TrackingResult(frame_idx=self.i, mask=mask, bbox=bbox,
+                                      score=1.0, elapsed_ms=40.0)
+
+        frames = np.stack([np.full((240, 640, 3), (40, 40, 40), dtype=np.uint8)
+                           for _ in range(90)])
+        path = write_video(tmp_path / "nghi.avi", frames, fps=30)
+        suspect_renders, normal_renders = [], []
+        render_goc = Visualizer.render
+
+        def capture_render(viz, frame, result, **kwargs):
+            out = render_goc(viz, frame, result, **kwargs)
+            record = (frame.copy(), out.copy())
+            (suspect_renders if kwargs.get("switch_warning") else normal_renders).append(record)
+            return out
+
+        monkeypatch.setattr(Visualizer, "render", capture_render)
+        shown = {"n": 0}
+
+        def display(_img, _mode):
+            shown["n"] += 1
+            if len(suspect_renders) >= 9 or shown["n"] >= 120:
+                return next(iter(QUIT_KEYS))
+            return -1
+
+        run_smooth_display(
+            source=str(path), engine=Engine(), selector=PromptSelector(
+                frame_shape=(240, 640, 3)), display=display,
+            preselect_bbox=o_cu, visualizer=Visualizer(), source_max_fps=15,
+            settle_steps=1000, round_trip_steps=0,
+        )
+
+        assert len(suspect_renders) >= 9, "test phải đi qua ít nhất 9 frame `nghi`"
+        mask_slice = (slice(105, 135), slice(25, 55))
+        for frame, rendered in suspect_renders:
+            assert np.array_equal(rendered[mask_slice], frame[mask_slice]), (
+                "mask engine bị tô lên HUD trong lúc `nghi`; chỉ ô nét đứt mới được vẽ")
+        assert any(not np.array_equal(rendered[mask_slice], frame[mask_slice])
+                   for frame, rendered in normal_renders), (
+            "đối chứng: cùng mask phải được tô khi hệ không `nghi`")
+
 
 class TestPhimCTaiChuaXacMinh:
     """24-11 (review độc lập P1-a): HUD MỜI bấm `c` nhưng `c` chỉ có tác dụng ở trạng thái `nghi`.
@@ -1893,3 +1968,124 @@ class TestCsvLyDoTheoBuoc:
                 "cột `ly_do` TRỐNG ⇒ khoá đã rơi khỏi `StampedResult.reid`"
             assert int(r["ly_do"][1:]) == int(r["buoc_seq"]) - 1, (
                 f"dòng buoc_seq={r['buoc_seq']} mang ly_do={r['ly_do']} của bước khác")
+
+
+class TestCotTsMs:
+    """Cột `ts_ms` = mốc **monotonic** lúc bước VOS BẮT ĐẦU, để ánh xạ bước ↔ frame 1:1.
+
+    Vì sao phải có (đo 10-12): video ghi theo nhịp thực nên số frame/bước dao động 2,5–11,3 và không
+    đều trong một phiên. Ba cách ánh xạ cho ba kết quả khác nhau (tỉ lệ 0, DTW 16, phân loại nét ô 12)
+    trên cùng dữ liệu ⇒ câu "mask có bị tô khi nghi không" **không trả lời được**. Có `ts_ms` thì tra
+    frame theo thời gian, không phải đoán.
+
+    Khoá 3 điều: (a) cột tồn tại và tăng **đơn điệu**; (b) đo bằng đồng hồ **đơn điệu** — `time.time()`
+    nhảy (NTP/đổi giờ) KHÔNG được ảnh hưởng; (c) giá trị là mốc **BẮT ĐẦU** bước, không phải lúc xong.
+    """
+
+    def test_co_cot_ts_ms_tang_don_dieu(self, tmp_path, write_video):
+        import csv
+
+        from src.live_pipeline import QUIT_KEYS
+        from src.metrics_logger import MetricsLogger
+        from src.prompt_selector import PromptSelector
+        from src.smooth_display import run_smooth_display
+        from src.synthetic_video import generate_tracking_sequence
+        from src.tracker_engine import TrackingResult
+
+        class Eng:
+            def start(self, frame, bbox):
+                return self._res()
+
+            def process(self, frame):
+                time.sleep(0.03)
+                return self._res()
+
+            def reset(self):
+                pass
+
+            def _res(self):
+                mask = np.zeros((120, 200), bool)
+                mask[10:50, 10:50] = True
+                return TrackingResult(frame_idx=0, mask=mask, bbox=(10, 10, 50, 50),
+                                      score=1.0, elapsed_ms=10.0)
+
+        fx = generate_tracking_sequence(num_frames=20, frame_size=(120, 200),
+                                        square_size=40, start=(10, 10))
+        path = write_video(tmp_path / "ts.avi", fx.frames, fps=30)
+        metrics = MetricsLogger()
+        st = {"n": 0}
+
+        def display(img, mode):
+            st["n"] += 1
+            return list(QUIT_KEYS)[0] if st["n"] >= 40 else -1
+
+        run_smooth_display(source=str(path), engine=Eng(),
+                           selector=PromptSelector(frame_shape=(120, 200, 3)),
+                           display=display, preselect_bbox=(10, 10, 50, 50),
+                           metrics=metrics, max_frames=6)
+        out = tmp_path / "ts_metrics.csv"
+        metrics.write_csv(str(out))
+
+        with out.open(encoding="utf-8", newline="") as fh:
+            reader = csv.DictReader(fh)
+            assert "ts_ms" in (reader.fieldnames or []), \
+                "CSV phải có cột `ts_ms` — thiếu nó thì ánh xạ bước↔frame phải ĐOÁN (đo 10-12: 3 cách, 3 kết quả)"
+            rows = list(reader)
+
+        vals = [float(r["ts_ms"]) for r in rows if r["ts_ms"] != ""]
+        assert len(vals) >= 3, f"phải có >=3 mốc ts_ms, chỉ có {len(vals)}"
+        assert vals[0] > 0, "ts_ms phải là mốc ĐỒNG HỒ (ms), không phải 0"
+        for a, b in zip(vals, vals[1:]):
+            assert b >= a, f"ts_ms phải TĂNG đơn điệu: {a} rồi {b}"
+
+    def test_dong_ho_nhay_khong_anh_huong_ts_ms(self, tmp_path, write_video, monkeypatch):
+        """`time.time()` và `time.monotonic()` nhảy 1 giờ mỗi lần đọc ⇒ `ts_ms` KHÔNG được nhảy.
+
+        Bản `tracker_engine` từng đo bằng `time.time()`: NTP/đổi giờ/VM suspend làm một frame 90 ms ra
+        3 600 000 ms. Cùng lớp lỗi đó không được quay lại qua cột mới.
+        """
+        import src.metrics_logger as ml_mod
+
+        hop = {"t": 0.0}
+
+        def dong_ho_nhay():
+            hop["t"] += 3600.0        # mỗi lần đọc nhảy 1 giờ
+            return hop["t"]
+
+        monkeypatch.setattr(ml_mod.time, "time", dong_ho_nhay)
+        # PHẢI vá CẢ `monotonic`: bản đầu chỉ vá `time` ⇒ đột biến `_now_ms` sang `time.monotonic()`
+        # vẫn XANH (đồng hồ thật, delta vài µs) — review độc lập 10-12 bắt đúng, và AGENTS §6 đã ghi
+        # đúng bài học này ở đồng hồ giả của `train_verifier`.
+        monkeypatch.setattr(ml_mod.time, "monotonic", dong_ho_nhay)
+
+        # ts_ms phải đọc từ perf_counter: cho perf_counter tăng đều 10 ms mỗi lần đọc.
+        pc = {"t": 1000.0}
+
+        def perf_deu():
+            pc["t"] += 0.01
+            return pc["t"]
+
+        monkeypatch.setattr(ml_mod.time, "perf_counter", perf_deu)
+
+        # Gọi thẳng hàm ghi mốc (seam nhỏ, không cần cả vòng lặp) nếu có; nếu chưa có thì test này
+        # ĐỎ vì `sd._now_ms` chưa tồn tại — đúng ý đồ TDD.
+        from src.metrics_logger import now_ms as f
+        a = f()
+        b = f()
+        assert b > a, "ts_ms phải tăng theo perf_counter"
+        assert (b - a) < 1000.0, (
+            f"ts_ms nhảy {b - a:.0f} ms ⇒ đang đọc `time.time()`/`monotonic()` thay vì `perf_counter`"
+        )
+        # Chốt thêm: hai đồng hồ "hỏng" kia không được ai đọc trong đường này. `monotonic` vá cùng
+        # giá trị nhảy nên chỉ cần một trong hai bị dùng là assertion trên đã đỏ; đếm thêm số lần gọi
+        # để đột biến "gọi cả perf_counter lẫn monotonic" cũng lộ.
+        calls = {"n": 0}
+        goc = ml_mod.time.monotonic
+
+        def dem():
+            calls["n"] += 1
+            return goc()
+
+        monkeypatch.setattr(ml_mod.time, "monotonic", dem)
+        f()
+        assert calls["n"] == 0, "`now_ms()` gọi `time.monotonic()` ⇒ mốc sẽ đổi khi epoch đổi"
