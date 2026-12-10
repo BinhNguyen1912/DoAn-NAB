@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 import cv2
 
 from src.box_smoother import BoxSmoother
+from src.metrics_logger import now_ms
 from src.live_pipeline import (
     InteractiveSummary, QUIT_KEYS, RESET_KEY, _record_from, _HINT_SELECT, _HINT_TRACK,
     CONTINUE_KEY, IdentityWatch, _switch_warning, warn_if_bad_selection, chuan_hoa_phim,
@@ -106,6 +107,10 @@ class StampedResult:
     seq: int
     result: object
     computed_at: float
+    # 10-12: mốc `_now_ms()` lúc bước VOS **BẮT ĐẦU** (trước `engine.start/process`) — cột CSV `ts_ms`.
+    # KHÔNG phải `computed_at` (mốc lúc XONG): đoạn [bắt đầu, xong] mới là cửa sổ frame có thể mang mask
+    # của bước này khi ghi video theo nhịp thực. `None` = đường không khai (giữ tương thích).
+    started_at_ms: float | None = None
     # Cổng MẶT của ĐÚNG bước này, CHỐT lúc publish (30-11). Trước đó vòng hiển thị gọi
     # `worker.bam_mat()` / `worker.do_gan_day()` SAU khi publish, mà publish xong worker chạy
     # `kiem()` cho kết quả KẾ TIẾP ⇒ dòng CSV của `seq N` mang nguyên liệu của bước `N+1`
@@ -408,6 +413,11 @@ class InferenceWorker:
             if bbox is None or frame is None:
                 time.sleep(0.01)
                 continue
+            # 10-12: mốc BẮT ĐẦU bước VOS — ghi thẳng vào CSV (`ts_ms`) để ánh xạ bước→frame 1:1.
+            # Đo Ở ĐÂY (sau khi đã có frame, trước `engine.start/process`) chứ không phải lúc publish:
+            # cửa sổ frame có thể mang mask của bước này là [bắt đầu, xong], và `_now_ms()` dùng
+            # `perf_counter` nên đồng hồ hệ thống nhảy không ảnh hưởng.
+            buoc_bat_dau_ms = now_ms()
             try:
                 if need_start:
                     if self._reid is not None:
@@ -542,6 +552,7 @@ class InferenceWorker:
                     "ly_do": self._ly_do,
                 }
                 self._stamped = StampedResult(self._seq, result, time.monotonic(),
+                                              started_at_ms=buoc_bat_dau_ms,
                                               bam_mat=bam_mat, gan_day=_gd_buoc,
                                               reid=_reid_buoc, cham_cong=cham_cong)
                 frozen = self._reid is not None and self._reid.state != "tracking"
@@ -764,7 +775,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              # là rơi đúng bẫy `0/None ≠ đã đo` (review vòng 4, P2#3).
                                              mat_n=(None if _gd.get("moi") is None
                                                     else _gd.get("n_mat")),
-                                             mat_moi=_gd.get("moi"), buoc_seq=stamped.seq))
+                                             mat_moi=_gd.get("moi"), buoc_seq=stamped.seq,
+                                             # 10-12: mốc BẮT ĐẦU bước (perf_counter) ⇒ ánh xạ bước↔frame 1:1.
+                                             ts_ms=getattr(stamped, "started_at_ms", None)))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:

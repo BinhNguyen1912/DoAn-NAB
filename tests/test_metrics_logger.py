@@ -39,7 +39,9 @@ class TestCsv:
 
         with open(out, newline="") as f:
             rows = list(csv.reader(f))
-        assert rows[0] == ["frame_idx", "latency_ms", "score",
+        assert rows[0] == ["frame_idx",
+                           "ts_ms",             # 10-12: mốc ĐƠN ĐIỆU lúc bước VOS BẮT ĐẦU
+                           "latency_ms", "score",
                            "center_x", "center_y", "lost",
                            "state", "reid_score", "reacquired", "ncc", "vetoed",
                            "bbox_w", "bbox_h", "mask_area", "track_cos",
@@ -70,10 +72,11 @@ class TestCsv:
         # So 6 cột đầu + "mọi cột sau đều TRỐNG" thay vì liệt kê 29 ô: mỗi lần thêm cột chẩn đoán ở
         # CUỐI (21-11, 24-11, 28-11, 29-11) không phải sửa 2 dòng dài này nữa — mà vẫn bắt được lỗi
         # "ghi lệch cột".
-        assert rows[1][:6] == ["0", "100.0", "0.9", "50", "60", "0"]
-        assert all(v == "" for v in rows[1][6:]), rows[1][6:]
-        assert rows[5][:6] == ["4", "140.0", "0.9", "58", "64", "0"]
-        assert all(v == "" for v in rows[5][6:]), rows[5][6:]
+        # 10-12: +1 vì `ts_ms` đứng sau `frame_idx` (FrameRecord không khai ⇒ TRỐNG).
+        assert rows[1][:7] == ["0", "", "100.0", "0.9", "50", "60", "0"]
+        assert all(v == "" for v in rows[1][7:]), rows[1][7:]
+        assert rows[5][:7] == ["4", "", "140.0", "0.9", "58", "64", "0"]
+        assert all(v == "" for v in rows[5][7:]), rows[5][7:]
 
     def test_mau_tam_ghi_rong_khi_mat_dau(self, tmp_path):
         """Mất dấu (tâm None) → cột center_x/center_y rỗng, lost=1 — không vẽ quỹ đạo sai."""
@@ -86,8 +89,9 @@ class TestCsv:
         logger.write_csv(str(out))
         with open(out, newline="") as f:
             rows = list(csv.reader(f))
-        assert rows[2][:6] == ["1", "200.0", "0.1", "", "", "1"]
-        assert all(v == "" for v in rows[2][6:]), rows[2][6:]
+        # 10-12: `ts_ms` chen sau `frame_idx` ⇒ dịch 1. FrameRecord không khai `ts_ms` ⇒ TRỐNG.
+        assert rows[2][:7] == ["1", "", "200.0", "0.1", "", "", "1"]
+        assert all(v == "" for v in rows[2][7:]), rows[2][7:]
 
     def test_log_mot_so_lan_cung_record_ke_du(self, tmp_path):
         logger = MetricsLogger()
@@ -233,7 +237,13 @@ class TestTichHop:
         with open(csv_out, newline="") as f:
             rows = list(csv.reader(f))
         assert len(rows) == 5  # header + 4 frame
-        assert rows[1][:4] == ["0", "50.0", "0.9", "80"]  # tâm (60+40/2=80, 80)
+        # 10-12: `ts_ms` chen ngay sau `frame_idx` ⇒ dịch chỉ số đi 1. Đường `run_tracking` (headless)
+        # CŨNG khai `ts_ms` (review độc lập 10-12, P2: headless ghi được mp4 theo nhịp thực ⇒ thiếu mốc
+        # này là còn phải đoán ánh xạ) nên ô này phải là SỐ, không rỗng.
+        assert rows[1][0] == "0", "frame_idx phải ở cột 0"
+        assert rows[1][1] != "", "headless phải khai `ts_ms` (không được rỗng)"
+        assert float(rows[1][1]) > 0
+        assert rows[1][2:6] == ["50.0", "0.9", "80", "80"]  # tâm (60+40/2=80, 80)
 
     def test_run_interactive_logs_va_lost_duoc_ghi(self, tmp_path):
         from src.synthetic_video import generate_tracking_sequence
@@ -536,6 +546,9 @@ class TestCotChanDoanTran:
         # `mat_moi`/`buoc_seq` (30-11) và `ly_do` (02-12) phải nằm sau.
         assert CSV_HEADER[-8:] == ["bam_mat", "mat_phu", "mat_chua", "mat_tam", "mat_n",
                                    "mat_moi", "buoc_seq", "ly_do"]
+        # 10-12: `ts_ms` đứng NGAY SAU `frame_idx` (đầu bảng, cùng nhóm định danh bước) — khác nhóm
+        # "cột mới thêm ở cuối" vì nó là khoá ánh xạ bước↔frame, phải đọc được trước mọi cột khác.
+        assert CSV_HEADER[:2] == ["frame_idx", "ts_ms"]
         m = self._m()
         m.log(FrameRecord(frame_idx=0, latency_ms=100.0, score=1.0, center=(10, 10),
                           lost=False, bbox_w=76, bbox_h=76))

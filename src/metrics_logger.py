@@ -19,6 +19,7 @@ Lưu ý  : cờ mất dấu do caller biết chắc (explicit) được ưu tiê
 import csv
 import datetime
 import json
+import time
 import os
 from dataclasses import dataclass
 from typing import Optional, Tuple
@@ -28,7 +29,39 @@ import numpy as np
 # object_score_logits của SAM 2 > 0 nghĩa là tin cậy → dưới bằng 0 coi là mất dấu
 LOST_SCORE_THRESHOLD = 0.0
 
-CSV_HEADER = ["frame_idx", "latency_ms", "score", "center_x", "center_y", "lost",
+def now_ms() -> float:
+    """Mốc **thời gian đơn điệu** (ms) cho cột CSV `ts_ms` — `perf_counter`, KHÔNG `time.time()`.
+
+    Vì sao cần (đo 10-12): video HUD ghi theo **nhịp thực** nên số frame/bước dao động 2,5–11,3 và không
+    đều trong một phiên. Ba cách ánh xạ bước→frame cho ba kết quả khác nhau trên cùng dữ liệu (tỉ lệ 0 /
+    DTW 16 / phân loại nét ô 12) ⇒ câu "mask có bị tô lúc nghi không" KHÔNG trả lời được bằng CSV.
+
+    Vì sao `perf_counter` chứ không `time.time()`/`monotonic()`: `time.time()` nhảy theo NTP/đổi giờ (đã
+    gây một frame 90 ms ra 3 600 000 ms trong `tracker_engine`), còn `monotonic` (epoch tuỳ hệ) trộn hai
+    phiên chạy khác nhau trong cùng một file CSV. `perf_counter` đơn điệu, độ phân giải cao — cùng loại
+    đã dùng cho `latency_ms`/`pre_ms` (AGENTS §6). Đặt ở module này để CẢ `live_pipeline` (headless) lẫn
+    `smooth_display` cùng dùng một định nghĩa (import vòng nếu để ở `smooth_display`).
+    """
+    return time.perf_counter() * 1000.0
+
+
+CSV_HEADER = ["frame_idx",
+              # 10-12: mốc ĐƠN ĐIỆU (ms, `perf_counter`) lúc bước VOS **BẮT ĐẦU**.
+              # Thiếu nó, ánh xạ bước ↔ frame video ghi theo nhịp thực phải ĐOÁN: ba cách cho ba
+              # kết quả khác nhau trên cùng dữ liệu (đo 10-12: tỉ lệ 0 / DTW 16 / nét ô 12).
+              #
+              # ⚠️ CÔNG THỨC ĐÚNG — mask của bước `i` KHÔNG tồn tại lúc `ts_ms[i]` (mốc đó ở TRƯỚC
+              # `engine.start/process`; đoạn [ts_ms_i, ts_ms_i + latency_ms] là lúc model đang chạy).
+              # Vòng vẽ dán kết quả của bước i lên frame ngay khi nó publish và giữ tới khi có kết quả
+              # mới ⇒ frame mang mask i nằm trong:
+              #     [ts_ms[i] + latency_ms[i],  ts_ms[i+1] + latency_ms[i+1])
+              # ⇒ tra frame:  t = ts_ms[i] + latency_ms[i]  rồi  frame = (t - ts_ms[0])/1000 * record_fps
+              # Dùng `ts_ms[i]` trần (bỏ `+ latency`) là LỆCH SỚM ~1 bước — đúng lỗi làm ba phương
+              # pháp ra ba kết quả (review độc lập 10-12, P1).
+              #
+              # TRỐNG = đường không khai: `run_tracking` headless (không có nhịp vẽ) và CSV cũ.
+              "ts_ms",
+              "latency_ms", "score", "center_x", "center_y", "lost",
               "state", "reid_score", "reacquired", "ncc", "vetoed",
               # Plan 21-11-2026 (log-only): cỡ ô + diện tích mask + cos với NEO danh tính.
               # Thiếu chúng thì KHÔNG chứng minh được bằng artifact câu "ô chọn quá rộng / mask ăn nền"
@@ -168,6 +201,10 @@ class FrameRecord:
     mat_moi: Optional[bool] = None
     # 30-11: số thứ tự lần suy luận (`StampedResult.seq`) — `None` = đường không khai (headless/web).
     buoc_seq: Optional[int] = None
+    # 10-12: mốc ĐƠN ĐIỆU (ms) lúc bước VOS BẮT ĐẦU — xem công thức ĐẦY ĐỦ ở `CSV_HEADER`.
+    # KHÔNG phải lúc mask có mặt: mask chỉ tồn tại từ `ts_ms + latency_ms` trở đi (model còn đang chạy
+    # trong đoạn đó). `None` = đường không khai.
+    ts_ms: Optional[float] = None
     # 02-12: vì sao frame đó KHÔNG nhận lại được (hoặc đã nhận) — xem `CSV_HEADER` và
     # `reid.ly_do_khong_nhan`. `None` = frame không đi qua vòng tìm lại (không phải "không có lý do").
     ly_do: Optional[str] = None
@@ -356,7 +393,10 @@ class MetricsLogger:
             for r in self.records:
                 cx, cy = (r.center[0], r.center[1]) if r.center is not None else ("", "")
                 writer.writerow([
-                    r.frame_idx, f"{float(r.latency_ms):.1f}", f"{float(r.score):.6g}",
+                    r.frame_idx,
+                    # TRỐNG = chưa khai (cùng luật `track_cos`); KHÔNG ghi 0 vì 0 là mốc hợp lệ.
+                    f"{float(r.ts_ms):.1f}" if r.ts_ms is not None else "",
+                    f"{float(r.latency_ms):.1f}", f"{float(r.score):.6g}",
                     cx, cy, 1 if is_lost(r) else 0,
                     r.state if r.state is not None else "",
                     f"{float(r.reid_score):.6g}" if r.reid_score is not None else "",

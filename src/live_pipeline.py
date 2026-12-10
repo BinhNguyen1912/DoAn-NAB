@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from src.video_source import open_video_source
-from src.metrics_logger import FrameRecord
+from src.metrics_logger import FrameRecord, now_ms
 from src.identity_guard import IdentityWatch
 
 _OVERLAY_COLOR_MASK = (0, 140, 255)   # BGR cam — cùng màu fixture
@@ -162,7 +162,8 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
                  vetoed=None, track_cos=None, nghi_doi_tuong=None, verify_cos=None,
                  cos_truoc_cong=None, cand_n=None, cand_sinh_n=None,
                  cand_ncc_loai=None, bam_mat=None, mat_phu=None, mat_chua=None,
-                 mat_tam=None, mat_n=None, mat_moi=None, buoc_seq=None, ly_do=None) -> FrameRecord:
+                 mat_tam=None, mat_n=None, mat_moi=None, buoc_seq=None, ly_do=None,
+                 ts_ms=None) -> FrameRecord:
     """TrackingResult → FrameRecord cho MetricsLogger: tâm từ bbox, mất dấu khi mask rỗng."""
     x1, y1, x2, y2 = [int(v) for v in result.bbox]
     mask = getattr(result, "mask", None)
@@ -197,6 +198,7 @@ def _record_from(result, state=None, reid_score=None, reacquired=None, ncc=None,
         mat_moi=mat_moi,
         buoc_seq=buoc_seq,
         ly_do=ly_do,
+        ts_ms=ts_ms,
     )
 
 
@@ -252,12 +254,17 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
             # (`live_tracking`), nếu chỉ gọi lần đầu thì `frame_shape_doi` luôn 0 = "đã kiểm, không đổi"
             # trong khi chưa hề kiểm (review vòng 2, P2-B).
             metrics.note_frame_shape(frame.shape)
+        # 10-12: mốc BẮT ĐẦU bước, cùng định nghĩa với đường `--smooth`. Đường HEADLESS cũng ghi
+        # được video theo NHỊP THỰC (`tools/run_live.py`: `pace_realtime=_la_nguon_live(source)` +
+        # `--record`) ⇒ thiếu mốc này thì mp4 có nhịp thực mà cột lại TRỐNG, tức vẫn phải đoán ánh xạ
+        # — đúng thứ cột này sinh ra để xoá (review độc lập 10-12, P2).
+        t_buoc = now_ms()
         result = reid_session.start(frame, bbox) if reid_session is not None else engine.start(frame, bbox)
         state = reid_session.state if reid_session is not None else None
         last_bbox = result.bbox if result.mask.any() else tuple(bbox)
         warn_if_bad_selection(result)
         if metrics is not None:
-            metrics.log(_record_from(result, state))
+            metrics.log(_record_from(result, state, ts_ms=t_buoc))
         verify_cos = cos_truoc = cand_n = None     # frame đầu chưa qua `step()`
         cand_sinh = cand_ncc_loai = None
         ly_do = None                               # lý do quyết định (`Step.ly_do`, 02-12)
@@ -271,6 +278,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
             frame = src.read()
             if frame is None:
                 break
+            t_buoc = now_ms()          # 10-12: mốc BẮT ĐẦU bước (cùng định nghĩa `--smooth`)
             if reid_session is not None:
                 step = reid_session.step(frame)
                 result, state = step.result, step.state
@@ -305,7 +313,8 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                                          vetoed=reid_vetoed, track_cos=track_cos,
                                          verify_cos=verify_cos, cos_truoc_cong=cos_truoc,
                                          cand_n=cand_n, cand_sinh_n=cand_sinh,
-                                         cand_ncc_loai=cand_ncc_loai, ly_do=ly_do))
+                                         cand_ncc_loai=cand_ncc_loai, ly_do=ly_do,
+                                         ts_ms=t_buoc))
             img = _annotate(frame, result, visualizer, state, reid_score, reid_vetoed)
             summary.note(result)
             summary.total_frames += 1
