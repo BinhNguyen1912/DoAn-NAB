@@ -66,10 +66,23 @@ class TestHud:
         assert not np.array_equal(img[200, 205:215].mean(axis=0).astype(int), BG)
 
     def test_hud_co_text_fps_va_do_tre(self):
+        """11-12: thanh thông số mặc định TẮT — bật lại bằng `show_thanh=True` thì phải vẽ."""
         frame = _frame()
-        img = Visualizer().update(frame, _result(bbox=(280, 280, 300, 300)))
+        img = Visualizer(show_thanh=True).update(frame, _result(bbox=(280, 280, 300, 300)))
         # vùng HUD góc trên trái có pixel khác frame gốc
         assert not np.array_equal(img[5:60, 5:250], frame[5:60, 5:250])
+
+    def test_mac_dinh_KHONG_ve_thanh_thong_so(self):
+        """Yêu cầu người dùng 11-12: *"bỏ thanh trên đi, số chạy lag quá"*.
+
+        Đo: riêng thanh = **6,14 ms/frame = 89 %** chi phí vẽ HUD (font 24), vì `_do_rong_chu` nạp
+        font từ đĩa 40 lần/frame. Đã cache font (còn ~0,94 ms) NHƯNG mặc định vẫn KHÔNG vẽ: người
+        dùng không muốn thấy chữ số chạy. Số vẫn vào CSV/`status.json`.
+        """
+        frame = _frame()
+        img = Visualizer().update(frame, _result(bbox=(280, 280, 300, 300)))
+        assert np.array_equal(img[5:60, 5:250], frame[5:60, 5:250]), \
+            "mặc định vẫn vẽ thanh thông số ⇒ trái yêu cầu; bật bằng `show_thanh=True`"
 
     def test_hud_fps_hieu_dung_tu_latency(self):
         viz = Visualizer()
@@ -150,7 +163,8 @@ class TestNhanTiengViet:
         if font is None:
             pytest.skip("máy không có font TTF phổ biến")
         frame = _frame()
-        img = Visualizer().update(frame, _result(bbox=(280, 280, 300, 300)))
+        # 11-12: thanh mặc định TẮT ⇒ bật tường minh để kiểm khả năng render dấu tiếng Việt
+        img = Visualizer(show_thanh=True).update(frame, _result(bbox=(280, 280, 300, 300)))
         # HUD vẽ được — có pixel khác frame gốc trong vùng HUD
         assert not np.array_equal(img[5:60, 5:300], frame[5:60, 5:300])
 
@@ -1312,16 +1326,18 @@ def test_raw_sidecar_warning_does_not_raise_on_closed_console(monkeypatch):
 
 
 class TestHudKieuTrinhPhat:
-    """11-12: HUD đổi sang kiểu "trình phát video" theo ảnh mẫu người dùng gửi.
+    """11-12: HUD kiểu "trình phát video" — nay đã THU GỌN theo yêu cầu buổi tối.
 
-    Yêu cầu (nguyên văn): *"tăng chữ xấu quá, tôi vẽ UI, mày làm lại giúp tôi"* + *"không cần các button
-    đó đâu, tập trung làm ui cho đẹp"* ⇒ KHÔNG có nút bấm giả trên ảnh; chỉ có thanh thông tin + ô đối
-    tượng. Khoá 4 tính chất người xem thực sự thấy:
+    Sáng 11-12 (nguyên văn): *"tăng chữ xấu quá, tôi vẽ UI, mày làm lại giúp tôi"* + *"không cần các
+    button đó đâu, tập trung làm ui cho đẹp"*.
+    Tối 11-12 (nguyên văn): *"bỏ thanh trên đi, số chạy lag quá, với focus đối tượng là box thôi, bỏ
+    text đối tượng ... gì đi"* ⇒ bỏ thanh thông số + bỏ chip tên/điểm trên ô.
 
-    1. thanh trên NỀN TỐI bán trong suốt (chữ đọc được trên nền tường sáng) và **không che hết** khung;
-    2. ô đối tượng **XANH** khi bám bình thường (đỏ chỉ còn nghĩa "có chuyện");
-    3. nhãn nằm TRÊN ô, có tên đối tượng, KHÔNG đè lên mask;
-    4. độ tin cậy KHÔNG được bịa: hệ chỉ có điểm logits thô của SAM 2 ⇒ nhãn phải là "Điểm mô hình".
+    Khoá những gì người xem CÒN thấy:
+    1. **không** thanh thông số (bật lại được bằng `show_thanh=True` — xem `TestThanhBatLai`);
+    2. **không** chữ trên ô — chỉ còn box;
+    3. ô đối tượng **XANH** khi bám bình thường (đỏ chỉ còn nghĩa "có chuyện");
+    4. mặt nạ vẫn được tô (bằng chứng bám) — bỏ HUD không được bỏ mask.
     """
 
     def _render(self, frame, viz=None, **kw):
@@ -1330,8 +1346,9 @@ class TestHudKieuTrinhPhat:
                                          mask_box=(60, 120, 160, 200)), **kw)
 
     def test_thanh_tren_co_nen_toi_ban_trong_suot(self):
+        """Thanh KHÔNG vẽ mặc định (11-12 tối) ⇒ test này bật `show_thanh=True` để kiểm panel."""
         frame = np.full((240, 320, 3), 220, np.uint8)      # nền SÁNG: chữ trắng vô hình nếu không có panel
-        img = self._render(frame)
+        img = self._render(frame, viz=Visualizer(show_thanh=True))
         thanh = img[8:40, 12:200]
         assert thanh.mean() < 160, "không có nền tối ⇒ chữ trắng chìm vào nền sáng"
         # bán trong suốt: nền sáng vẫn còn nhìn thấy dưới thanh (không tô đặc 24,24,26)
@@ -1339,7 +1356,7 @@ class TestHudKieuTrinhPhat:
 
     def test_thanh_tren_khong_che_het_khung(self):
         frame = np.full((480, 640, 3), 220, np.uint8)
-        img = self._render(frame)                       # bbox (60,120)-(160,200), chip ở y≈96
+        img = self._render(frame, viz=Visualizer(show_thanh=True))
         assert np.array_equal(img[240:430, :], frame[240:430, :]), "HUD chiếm cả khung"
 
     def test_o_doi_tuong_mau_xanh_khi_bam_binh_thuong(self):
@@ -1350,7 +1367,13 @@ class TestHudKieuTrinhPhat:
         assert (canh_tren[:, 1] > 140).any(), "ô không màu xanh khi đang bám"
         assert canh_tren[:, 1].max() > canh_tren[:, 2].max(), "ô vẫn màu đỏ như bản cũ"
 
-    def test_nhan_tren_o_noi_ten_doi_tuong_va_khong_de_len_mask(self):
+    def test_KHONG_con_chu_nao_tren_o_chi_box(self):
+        """Yêu cầu 11-12 tối: *"focus đối tượng là box thôi, bỏ text đối tượng ... gì đi"*.
+
+        Bản sáng có chip `Đối tượng #1 · 0.90` ở đỉnh ô (theo ảnh mẫu). Nay BỎ: chip đó làm ô trông
+        như widget trang trí và đè lên vật khi vật ở nửa trên khung; bản thân box xanh đã nói "đây
+        là thứ đang bám". Điểm mô hình vẫn vào CSV + `status.json`.
+        """
         frame = _frame()
         viz = Visualizer()
         goi = []
@@ -1359,10 +1382,21 @@ class TestHudKieuTrinhPhat:
             goi.append((str(text), org)), that(img, text, org, mau, size))[1]
         img = self._render(frame, viz=viz)
         nhan = [t for t, _ in goi if "Target" in t or "Đối tượng" in t]
-        assert nhan, f"thiếu nhãn tên đối tượng trên ô: {goi}"
-        # nhãn phải nằm TRÊN đỉnh ô (y < 120), không dán trong vùng mask
-        assert all(o[1] <= 120 for t, o in goi if "Target" in t or "Đối tượng" in t)
+        assert not nhan, f"vẫn còn chữ trên ô: {nhan}"
+        # nhưng MASK vẫn phải được tô — bỏ HUD không được bỏ bằng chứng bám
         assert not np.array_equal(img[130:190, 70:150], frame[130:190, 70:150]), "mask phải được tô"
+
+    def test_nhan_chua_xac_minh_van_dan_khi_du_cho(self):
+        """Ngoại lệ có lý do: nhãn "CHUA XAC MINH" KHÔNG phải tên đối tượng — nó là câu xin người
+        xác nhận, và chỉ dán khi đủ chỗ dưới thanh (11-12 sáng, P1-1)."""
+        frame = _frame()
+        viz = Visualizer()
+        goi = []
+        that = viz._chu
+        viz._chu = lambda img, text, org, mau=None, size=None: (
+            goi.append(str(text)), that(img, text, org, mau, size))[1]
+        self._render(frame, viz=viz, chua_xac_minh=True)
+        assert any("CHƯA XÁC MINH" in t or "CHUA XAC MINH" in t for t in goi), goi
 
     def test_diem_mo_hinh_khong_goi_la_do_tin_cay(self):
         """Score của SAM 2 là logits thô (âm được, thang không phải 0..1) ⇒ KHÔNG được gọi là xác suất.
@@ -1502,6 +1536,10 @@ class TestTrangThaiNghiKhongBaoGioImLang:
 class TestOVosLayTuKetQua:
     """11-12 (review độc lập P2-2): ô "VOS" của thanh thông số phải có ĐƯỜNG NỐI thật.
 
+    ⚠ Thanh mặc định TẮT từ 11-12 tối (yêu cầu người dùng) ⇒ mọi test ở đây dùng
+    `Visualizer(show_thanh=True)`: chúng kiểm NỘI DUNG thanh, không kiểm việc thanh có hiện hay không.
+    
+
     Trước bản sửa: `render` đọc `getattr(self, "vos_fps", None)` / `getattr(self, "lk_pct", None)`
     mà **không chỗ nào trong repo gán** hai thuộc tính đó (`grep 'vos_fps'` chỉ ra
     `live_tracking._stats.vos_fps` — của đường WEB) ⇒ hai ô không bao giờ hiện = đúng lớp "cờ chết"
@@ -1515,7 +1553,7 @@ class TestOVosLayTuKetQua:
     def test_o_vos_hien_khi_ket_qua_co_vos_ms(self):
         r = _result(elapsed_ms=125.0)          # 1000/125 = 8.0 lần/giây
         texts = []
-        viz = Visualizer()
+        viz = Visualizer(show_thanh=True)
         that = viz._chu
         viz._chu = lambda img, text, org, mau=None, size=None: (
             texts.append(str(text)), that(img, text, org, mau, size))[1]
@@ -1525,7 +1563,7 @@ class TestOVosLayTuKetQua:
 
     def test_khong_co_vos_ms_thi_bo_o_khong_in_0(self):
         texts = []
-        viz = Visualizer()
+        viz = Visualizer(show_thanh=True)
         that = viz._chu
         viz._chu = lambda img, text, org, mau=None, size=None: (
             texts.append(str(text)), that(img, text, org, mau, size))[1]
@@ -1574,3 +1612,72 @@ class TestVienMaskCungMauVoiOChuaXacMinh:
         assert gan_hop_le.min() <= gan_do.min(), (
             "viền mask 'chưa xác minh' phải dùng MÀU HỔ PHÁCH như ô/chip, không phải màu ĐỎ của "
             f"cảnh báo (khoảng cách {gan_hop_le.min()} vs {gan_do.min()})")
+
+
+class TestChiPhiVeThanhVaCacheFont:
+    """11-12 tối: vì sao thanh thông số bị BỎ mặc định, khoá bằng đo chứ không bằng cảm tính.
+
+    Người dùng: *"bỏ thanh trên đi, số chạy lag quá"*. Đo trên máy này (font 24, khung 640×480,
+    `render` đầy đủ, 40 lần chạy sau khi warm):
+
+        trước khi cache font : render 6,91 ms · **riêng thanh 6,14 ms = 89 %**
+        sau khi cache font    : render 2,90 ms · riêng thanh ~0,94 ms
+        tắt thanh (mặc định)  : render 1,96 ms
+
+    Gốc của chi phí: `ImageFont.truetype()` mở font từ ĐĨA mỗi lần gọi (**0,52 ms**) và thanh gọi
+    `_do_rong_chu` **40 lần/frame**. `_glyph_bgr` đã cache glyph; phần ĐO chữ thì chưa — đúng kiểu
+    rò "tính lại thứ bất biến mỗi frame".
+    """
+
+    def test_do_rong_chu_duoc_cache(self):
+        """Gọi 200 lần cùng (text, size) phải nhanh hơn hẳn 200 lần nạp font từ đĩa."""
+        import time
+
+        from src.visualizer import Visualizer
+
+        viz = Visualizer(font_size=24)
+        if viz._font_path is None:
+            pytest.skip("máy không có font TTF")
+        viz._do_rong_chu("Điểm mô hình", 24)          # warm
+        t = time.perf_counter()
+        for _ in range(200):
+            viz._do_rong_chu("Điểm mô hình", 24)
+        nong = (time.perf_counter() - t) / 200 * 1000
+
+        from PIL import ImageFont
+
+        t = time.perf_counter()
+        for _ in range(200):
+            ImageFont.truetype(viz._font_path, 24).getbbox("Điểm mô hình")
+        nguoi = (time.perf_counter() - t) / 200 * 1000
+        assert nong < nguoi / 3, (
+            f"`_do_rong_chu` không cache: {nong:.4f} ms/lần so với nạp font {nguoi:.4f} ms/lần")
+
+    def test_thanh_ton_kem_hon_khi_bat(self):
+        """Bật thanh phải ĐO ĐƯỢC là tốn thêm — nếu không, con số 89 % ở trên là bịa."""
+        import time
+
+        import numpy as np
+
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        frame = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
+        mask = np.zeros((480, 640), bool)
+        mask[150:350, 200:400] = True
+        r = TrackingResult(frame_idx=1, mask=mask, bbox=(200, 150, 400, 350),
+                           score=1.09, elapsed_ms=110.0)
+
+        def _do(show_thanh):
+            viz = Visualizer(font_size=24, show_thanh=show_thanh)
+            for _ in range(8):
+                viz.render(frame.copy(), r)
+            n = 40
+            t = time.perf_counter()
+            for _ in range(n):
+                viz.render(frame.copy(), r)
+            return (time.perf_counter() - t) / n * 1000
+
+        co = _do(True)
+        khong = _do(False)
+        assert co > khong, f"bật thanh không tốn thêm gì ({co:.2f} vs {khong:.2f} ms) — đo lại"

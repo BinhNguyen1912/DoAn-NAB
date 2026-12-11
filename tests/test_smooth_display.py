@@ -184,7 +184,9 @@ class TestVisualizerConsumeRender:
         # Khung cỡ DEMO: ở khung 300 px thanh thông số chỉ chứa được 2 ô (ô "Mask" bị bỏ đúng
         # thiết kế — ưu tiên FPS/độ trễ/điểm mô hình), nên không kiểm nội dung ở đó.
         frame = np.zeros((480, 640, 3), np.uint8)
-        viz = Visualizer()
+        # 11-12 tối: thanh thông số mặc định TẮT (yêu cầu người dùng) ⇒ bật tường minh, vì test này
+        # kiểm NỘI DUNG thanh chứ không kiểm việc thanh có hiện hay không.
+        viz = Visualizer(show_thanh=True)
         mask = np.zeros((480, 640), bool)
         r = TrackingResult(frame_idx=0, mask=mask, bbox=(0, 0, 0, 0),
                            score=0.0, elapsed_ms=50.0)

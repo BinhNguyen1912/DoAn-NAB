@@ -177,7 +177,7 @@ class Visualizer:
     """Lớp vẽ HUD mỗi frame + quản lý quỹ đạo (deque) + ghi video mp4."""
 
     def __init__(self, max_trajectory=100, font_path=None, font_size=16,
-                 show_trajectory=False, trajectory_seconds=None):
+                 show_trajectory=False, trajectory_seconds=None, show_thanh=False):
         """
         max_trajectory: số điểm quỹ đạo tối đa giữ trong deque (điểm cũ tự rơi ra). KHÔNG còn ảnh
             hưởng gì tới HUD — chỉ còn ý nghĩa cho ảnh quỹ đạo offline của báo cáo.
@@ -189,6 +189,11 @@ class Visualizer:
         show_trajectory: **THAM SỐ TƯƠNG THÍCH, KHÔNG CÒN TÁC DỤNG** (03-12). Đường quỹ đạo đã bị
             bỏ hẳn khỏi HUD theo yêu cầu người dùng; nhận tham số để caller/CLI cũ không vỡ, nhưng
             `True` cũng KHÔNG vẽ gì. Xem mục 3 trong `render()`.
+        show_thanh    : vẽ **thanh thông số phía trên** (FPS/Độ trễ/Điểm mô hình/VOS/Mask). Mặc định
+            **TẮT** từ 11-12 theo yêu cầu người dùng (*"bỏ thanh trên đi, số chạy lag quá"*): đo
+            riêng phần thanh = **6,14 ms/frame = 89 %** thời gian vẽ HUD (font 24) vì
+            `_do_rong_chu` nạp font từ đĩa 40 lần/frame. Số vẫn vào CSV/`status.json` — chỉ HUD
+            CLI không vẽ nữa. Bật lại bằng `show_thanh=True`.
         """
         self.max_trajectory = int(max_trajectory)
         self.trajectory_seconds = (float(trajectory_seconds)
@@ -206,6 +211,8 @@ class Visualizer:
         # TƯƠNG THÍCH: giữ thuộc tính để caller/test cũ không vỡ, nhưng KHÔNG nhánh vẽ nào đọc nó
         # nữa (03-12 đã bỏ hẳn đường quỹ đạo khỏi HUD).
         self.show_trajectory = bool(show_trajectory)
+        # 11-12: THANH THÔNG SỐ mặc định TẮT (đo: 6,14/6,91 ms mỗi frame, 89 % chi phí vẽ HUD).
+        self.show_thanh = bool(show_thanh)
         # Ngưỡng nhận lại (do run_live set) — chỉ để HUD hiện "khop X / can Y" cho minh bach.
         self.reid_threshold = None
         self._writer = None      # cv2.VideoWriter của video HUD
@@ -416,10 +423,10 @@ class Visualizer:
                                      _COLOR_XAC_NHAN, co_cho_nhan)
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             hud_style.ve_o_vien_tron(img, x1, y1, x2, y2, mau=_COLOR_BOX, do_day=_LINE_THICKNESS)
-            # 11-12: chip tên đối tượng như ảnh mẫu — người xem biết ĐÂY LÀ VẬT NÀO, không phải
-            # "một cái ô xanh nào đó". Bỏ khi không có chỗ (đỉnh ô nằm trong dải HUD).
-            self._ve_chip_tren_o(img, x1, y1, self.nhan_doi_tuong(result.score),
-                                _COLOR_BOX, co_cho_nhan)
+            # 11-12 (tối, yêu cầu người dùng nguyên văn): *"focus đối tượng là box thôi, bỏ text
+            # đối tượng ... gì đi"* ⇒ KHÔNG vẽ chip tên/điểm trên đỉnh ô nữa. Chip đó khiến ô trông
+            # như một widget trang trí và đè lên vật khi vật ở nửa trên khung; bản thân ô xanh đã
+            # nói "đây là thứ đang được bám". Điểm mô hình vẫn vào CSV + `status.json`.
         elif dang_nghi and not dang_bam_mat and x2 > x1 and y2 > y1:
             # 27-11: KHÔNG dán nhãn lên ô nữa — chữ "NGHI" đã bỏ khỏi HUD (xem mục 4).
             # 28-11: cổng MẶT có thể NHẢY latch (`dang_nghi`) trong khi mask vẫn còn ⇒ thiếu
@@ -449,9 +456,22 @@ class Visualizer:
         # (bẫy 0/None).
         _vos_ms = float(getattr(result, "elapsed_ms", 0.0) or 0.0)
         cam_bay = 1000.0 / _vos_ms if _vos_ms > 0 else None
-        self._ve_thanh_tren(img, result.score, fps,
-                            cam_bay=cam_bay,
-                            tuoi_mask_ms=overlay_age_ms)
+        # 11-12 (tối, yêu cầu người dùng): *"bỏ thanh trên đi, số chạy lag quá"* ⇒ KHÔNG vẽ thanh
+        # thông số mỗi frame nữa.
+        #
+        # Đo được TRƯỚC khi bỏ (font 24, khung 640×480, `render` đầy đủ):
+        #     render đầy đủ 6,91 ms · **riêng thanh 6,14 ms = 89 %** thời gian vẽ HUD
+        # Gốc của chi phí: `_do_rong_chu` nạp `ImageFont.truetype` **mỗi lần gọi** (0,52 ms) và
+        # thanh gọi nó **40 lần/frame** (vòng thu cỡ chữ + từng ô) ⇒ ~21 ms nếu không cache glyph.
+        # `_glyph_bgr` đã có `lru_cache` nhưng phần ĐO chữ thì chưa ⇒ đã thêm cache riêng ở
+        # `_do_rong_chu`. Dù vậy, bỏ thanh là cách chắc chắn nhất để hết "số chạy lag".
+        #
+        # Số liệu KHÔNG mất: `fps`/`cam_bay`/`tuoi_mask_ms` vẫn đi vào CSV + `status.json` + HUD
+        # của đường web. Muốn xem lại trên CLI thì `show_thanh=True` (mặc định TẮT).
+        if self.show_thanh:
+            self._ve_thanh_tren(img, result.score, fps,
+                                cam_bay=cam_bay,
+                                tuoi_mask_ms=overlay_age_ms)
         chip = None
         if dang_bam_mat:
             # Nói ĐÚNG việc hệ đang thấy, không mời bấm gì: vật quay lại khung là ô tự hiện lại
@@ -812,10 +832,7 @@ trí
         size = int(self._font_size if size is None else size)
         if self._font_path is not None:
             try:
-                from PIL import ImageFont
-
-                hop = ImageFont.truetype(self._font_path, size).getbbox(text)
-                return max(0, int(hop[2] - hop[0])), max(0, int(hop[3] - hop[1]))
+                return _do_rong_chu_pil(text, self._font_path, size)
             except Exception:  # noqa: BLE001 — font lỗi ⇒ hạ xuống đo bằng cv2
                 pass
         (w_chu, h_chu), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX,
@@ -1131,6 +1148,21 @@ def _pil_put_text(img_bgr, text, org, font_path, size, color_bgr):
     src = patch[sy0:ey, sx0:ex]
     a = alpha[sy0:ey, sx0:ex, None]
     dst[:] = (src * a + dst * (1.0 - a)).astype(np.uint8)
+
+
+@lru_cache(maxsize=512)
+def _do_rong_chu_pil(text, font_path, size):
+    """Đo bề rộng/cao của chữ bằng PIL — CACHE theo (text, font, size).
+
+    Vì sao phải cache (đo 11-12, font 24): `ImageFont.truetype(...)` mở font từ ĐĨA mỗi lần gọi
+    (**0,52 ms**), và một frame HUD gọi hàm này **40 lần** (vòng thu cỡ chữ + từng ô của thanh) ⇒
+    riêng phần ĐO chữ ~21 ms, làm thanh thông số chiếm **89 %** thời gian vẽ HUD. Glyph đã có
+    `_glyph_bgr` cache từ trước; phần đo chữ thì chưa — đó là chỗ rò.
+    """
+    from PIL import ImageFont
+
+    hop = ImageFont.truetype(font_path, int(size)).getbbox(text)
+    return max(0, int(hop[2] - hop[0])), max(0, int(hop[3] - hop[1]))
 
 
 @lru_cache(maxsize=256)

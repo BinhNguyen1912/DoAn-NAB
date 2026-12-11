@@ -112,6 +112,11 @@ class LiveTrackConfig:
     # không vỡ — `True` cũng KHÔNG vẽ gì (xem `_annotate`). Điểm vẫn được thu vào `_trail` vì
     # `scripts/make_trajectory_media.py` dựng ảnh quỹ đạo offline cho báo cáo.
     show_trajectory: bool = False
+    # 11-12 tối (yêu cầu người dùng, cùng lý do với CLI): KHÔNG vẽ thanh thông số mỗi frame.
+    # Thanh trên là 4 dòng `cv2.putText` + đo chữ mỗi frame; với `vos_every=3` nó bị vẽ lại ~30
+    # lần/giây cho cùng một thông tin. Số liệu vẫn đi vào `status.json`/HUD panel web (chỗ người
+    # vận hành thật sự đọc), nên bỏ khỏi ẢNH không mất dữ liệu.
+    show_thanh: bool = False
     mask_smoothing: float = 1.0   # 1.0 = TẮT làm mượt (mặc định: đo 10-11 thấy không cải
                                   # thiện IoU hiển thị mà thêm trễ — xem docs/task/08-11-2026-minh-bach-nhip-mask-va-fix-bbox-live.md)
     jpeg_quality: int = 80
@@ -2398,12 +2403,15 @@ class LiveTrackingSession:
         def _so(v, fmt):
             return fmt.format(v) if v and float(v) > 0 else "—"
 
-        self._ve_thanh_stats(img, [
-            ("LIVE", _so(self._stats.measured_fps, "{:.1f}")),
-            ("VOS", _so(self._stats.vos_fps, "{:.1f}/s")),
-            ("Model", _so(self._stats.vos_ms, "{:.0f} ms")),
-            ("LK", _so(self._stats.lk_ms, "{:.1f} ms")),
-        ])
+        # 11-12 tối: thanh thông số KHÔNG vẽ mặc định (cùng yêu cầu với đường CLI). Bật bằng
+        # `LiveTrackConfig(show_thanh=True)` — vẫn dùng `_so()` để "—" thay cho số chưa đo.
+        if getattr(self._cfg, "show_thanh", False):
+            self._ve_thanh_stats(img, [
+                ("LIVE", _so(self._stats.measured_fps, "{:.1f}")),
+                ("VOS", _so(self._stats.vos_fps, "{:.1f}/s")),
+                ("Model", _so(self._stats.vos_ms, "{:.0f} ms")),
+                ("LK", _so(self._stats.lk_ms, "{:.1f} ms")),
+            ])
         # Chip trạng thái ở đáy: chỉ khi CÓ việc để nói (giống `visualizer.render`).
         if bam_mat:
             # Nói ĐÚNG việc hệ đang thấy, không mời bấm phím: cổng không latch, vật/mặt ra khỏi vùng
