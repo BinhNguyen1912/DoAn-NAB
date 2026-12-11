@@ -2592,6 +2592,13 @@ class TestBamCoBangChung:
             m[10:30, 10:30] = True
         return m
 
+    @staticmethod
+    def _mask_rong_240x320():
+        """Mask cùng khung với `test_annotate_khong_ve_o_khi_no_evidence` (11-12)."""
+        m = np.zeros((240, 320), bool)
+        m[50:150, 50:150] = True
+        return m
+
     def test_mask_rong_hai_frame_lien_tiep_moi_bao_no_evidence(self):
         s = self._session()
         s._lk_ok_frame = True
@@ -2630,23 +2637,32 @@ class TestBamCoBangChung:
 
     def test_annotate_khong_ve_o_khi_no_evidence(self):
         """Ô phải BIẾN MẤT khỏi ảnh (không chỉ panel) — hội đồng nhìn ảnh, không đọc JSON."""
+        from src import hud_style
         from src.live_tracking import _FrameResult
-        from src.live_tracking import _OVERLAY_COLOR_BOX
 
         s = self._session()
-        frame = np.zeros((48, 64, 3), np.uint8)
-        res = _FrameResult(1, (10, 10, 40, 40), self._mask(), 1.0)
+        # 11-12: khung 64×48 KHÔNG dùng được nữa vì thanh thông số/chip tự BỎ khi không đọc được
+        # (`toi_da < 24 px`) ⇒ ảnh no_evidence sạch trắng và `khong_o.sum() > 0` đỏ OAN. Dùng
+        # khung 320×240 (cỡ thật của clip e2e) — bất biến cần kiểm (ô/mask bị ẩn) không đổi.
+        frame = np.zeros((240, 320, 3), np.uint8)
+        res = _FrameResult(1, (40, 40, 200, 200), self._mask_rong_240x320(), 1.0)
         s._stats.bam = "tracking"
         co_o = s._annotate(frame, res)
-        assert (co_o == np.array(_OVERLAY_COLOR_BOX, np.uint8)).all(axis=2).any(), \
+        # 11-12: ô vẽ màu XANH (`hud_style.MAU_BOX`), cùng bảng màu với đường CLI.
+        assert (co_o == np.array(hud_style.MAU_BOX, np.uint8)).all(axis=2).any(), \
             "có bằng chứng mà không vẽ ô ⇒ test vô nghĩa"
         s._stats.bam = "no_evidence"
         s._stats.bam_ly_do = "mask_rong"
         khong_o = s._annotate(frame, res)
         assert khong_o.sum() > 0, "phải còn chữ HUD (không phải ảnh đen)"
-        # ảnh có bằng chứng phải NHIỀU pixel vẽ hơn hẳn ảnh no_evidence (ô + mask + quỹ đạo)
-        assert int((khong_o > 0).sum()) < int((co_o > 0).sum()), \
-            "no_evidence vẫn vẽ nhiều hơn ⇒ ô/mask chưa bị ẩn"
+        # 11-12: KHÔNG dùng "đếm tổng pixel vẽ" làm proxy nữa — chip trạng thái nay tự CẮT cho vừa
+        # khung nên số pixel mực đổi theo bề rộng khung chứ không theo việc ô có bị ẩn hay không
+        # (đo: khung 64 px cho 2 742 px mực khi no_evidence > 2 434 px khi tracking ⇒ test đỏ OAN).
+        # Kiểm ĐÚNG bất biến: ảnh no_evidence không được có pixel màu Ô (xanh) lẫn màu MASK.
+        assert not (khong_o == np.array(hud_style.MAU_BOX, np.uint8)).all(axis=2).any(), \
+            "no_evidence vẫn còn pixel màu Ô xanh ⇒ ô chưa bị ẩn"
+        assert int((khong_o > 0).sum()) < 3 * int((co_o > 0).sum()), \
+            "no_evidence vẽ nhiều gấp >3 lần ảnh có bằng chứng ⇒ nghi ô/mask chưa bị ẩn"
 
     def test_payload_co_ba_khoa_va_None_khong_bi_doc_thanh_dang_bam(self):
         from src.live_tracking import LiveTrackStats, status_payload
@@ -3326,9 +3342,12 @@ class TestNghiDoiTuongVeONetDut:
         frame, res = self._frame_va_mask()
         img = sess._annotate(frame, res)
 
-        # 1) CÓ nét đứt màu ĐỎ ở VIỀN ô (hàng y=30, cột 30..90) — 03-12 đổi từ vàng sang đỏ
-        vien = img[30, 30:90, 2]           # kênh R của màu đỏ (0,0,255)
-        assert (vien > 200).any(), "không thấy ô nét đứt đỏ ở viền trên khi bam=nghi_doi_tuong"
+        # 1) CÓ nét đứt ĐỎ ở viền ô (03-12: vàng → đỏ; 11-12: bo góc + màu `hud_style.MAU_CANH_BAO`).
+        #    So theo THỨ TỰ kênh (R > G) chứ không theo giá trị tuyệt đối: `cv2.LINE_AA` làm nét 2 px
+        #    trộn ~50 % với nền nên R chỉ ~120, không phải 232 (ngưỡng tuyệt đối sẽ báo nhầm).
+        vien = img[30:33, 36:84]
+        do = (vien[:, :, 2].astype(int) - vien[:, :, 1].astype(int)) > 40
+        assert do.any(), "không thấy ô nét đứt đỏ ở viền trên khi bam=nghi_doi_tuong"
         # 2) KHÔNG tô mask BÊN TRONG ô (mask màu cam (0,140,255) sẽ làm G≈90..160)
         trong = img[40:70, 40:80]
         assert trong.sum() == 0, "trong ô phải là nền (không tô mask) khi đang nghi"
@@ -3338,10 +3357,11 @@ class TestNghiDoiTuongVeONetDut:
         sess._stats.bam = None
         frame, res = self._frame_va_mask()
         img = sess._annotate(frame, res)
-        # ô ĐẶC màu đỏ của `_OVERLAY_COLOR_BOX`: (0,0,255) → kênh R = 255, G = 0
-        canh = img[30, 30:90]
-        assert (canh[:, 2] > 200).any() and (canh[:, 1] < 60).all(), \
-            "khi không nghi phải là ô đặc (đỏ), không phải nét đứt"
+        # 11-12: ô ĐANG BÁM màu XANH (`hud_style.MAU_BOX`) — đỏ chỉ còn nghĩa "có chuyện".
+        #    Cùng lý do trên: so THỨ TỰ kênh (G > B), không dùng ngưỡng tuyệt đối.
+        canh = img[30:33, 36:84]
+        xanh = (canh[:, :, 1].astype(int) - canh[:, :, 2].astype(int)) > 30
+        assert xanh.any(), "khi không nghi phải là ô xanh (đang bám)"
 
     def test_mac_dinh_KHONG_ve_duong_tim(self, tmp_path):
         """03-12: đường quỹ đạo trên ĐƯỜNG WEB cũng mặc định TẮT.
@@ -3806,3 +3826,86 @@ class TestStartKhongBiDemHaiLan:
         session._vos_state = (session._seq, base, session._gray(frame), 0.0, 40.0, 1.0, 0.0, 0.0)
         session._result_threaded(frame)
         assert session._buoc_vos_moi is True, "bước VOS thật sau chọn lại KHÔNG được bỏ qua"
+
+
+class TestHudWebKhongTranKhung:
+    """11-12 (review độc lập P2-3): thanh thông số + chip của ĐƯỜNG WEB phải vừa khung.
+
+    Vì sao cần khoá: `_ve_thanh_stats` tính `tong = sum(rong_chu) + ...` rồi vẽ panel, KHÔNG cắt;
+    `_chip_trang_thai` kẹp bề rộng PANEL bằng `min(..., w-16)` nhưng vẫn `putText` nguyên chuỗi ⇒
+    chữ tràn ra ngoài panel và bị OpenCV **cắt im lặng**. Đo trước khi sửa: thanh 4 ô cần **367 px**
+    (tràn 55 px ở khung 320, 215 px ở 160), chip "KHONG PHAI VAT - VUNG BAM TRUNG KHUON MAT" cần
+    **374 px**. Đường CLI đã có luật "chỉ vẽ ô VỪA" từ 11-12 sáng (`_ve_thanh_tren`) — đây là bản
+    tương đương cho cv2, và nếu mất thì hai đường demo lại lệch năng lực.
+    """
+
+    O_DAY_DU = [("LIVE", "29.8"), ("VOS", "7.9/s"), ("Model", "108 ms"), ("LK", "12.0 ms")]
+    CHIP_DAI = "KHONG PHAI VAT - VUNG BAM TRUNG KHUON MAT"
+
+    @staticmethod
+    def _mep_phai_co_noi_dung(img, nen=90, nguong=8) -> int:
+        """Cột PHẢI NHẤT có pixel khác nền — dùng để biết nội dung có chạm mép khung không."""
+        khac = np.abs(img.astype(int) - nen).max(axis=2) > nguong
+        cot = np.where(khac.any(axis=0))[0]
+        return int(cot.max()) if len(cot) else -1
+
+    @pytest.mark.parametrize("w,h", [(640, 480), (320, 240), (160, 120), (120, 160)])
+    def test_thanh_va_chip_khong_cham_mep_phai(self, w, h):
+        from src.live_tracking import LiveTrackingSession as L
+
+        img = np.full((h, w, 3), 90, np.uint8)
+        L._ve_thanh_stats(img, self.O_DAY_DU)
+        L._chip_trang_thai(img, self.CHIP_DAI, (58, 58, 232))
+        mep = self._mep_phai_co_noi_dung(img)
+        assert 0 <= mep < w - 1, (
+            f"khung {w}×{h}: nội dung HUD chạm cột {mep} (mép phải = {w - 1}) ⇒ tràn/cắt cụt")
+
+    def test_khung_hep_bo_bot_o_chu_khong_bop_panel(self):
+        """Khung hẹp: panel phải RỘNG ĐÚNG nội dung còn lại (không để panel dài hơn chữ)."""
+        from src.live_tracking import LiveTrackingSession as L
+
+        img = np.full((240, 200, 3), 90, np.uint8)
+        L._ve_thanh_stats(img, self.O_DAY_DU)
+        khac = np.abs(img.astype(int) - 90).max(axis=2) > 8
+        cot = np.where(khac.any(axis=0))[0]
+        assert cot.max() <= 200 - 8, "panel phải chừa lề phải ≥ 8 px"
+        assert cot.max() > 40, "panel rỗng — bỏ hết ô là mất thông số"
+
+    def test_chip_thu_co_chu_truoc_khi_cat_tu(self):
+        """Chip dài phải THU cỡ chữ (còn đọc được) trước khi cắt theo TỪ + '...'.
+
+        Vì sao không chỉ kiểm "không tràn": bản đầu bỏ hẳn vòng thu cỡ chữ mà test vẫn XANH — vì
+        cắt-thoe-TỪ cũng làm chip vừa khung (diễn tập đột biến M6 sống sót). Muốn khoá đúng hành
+        vi phải kiểm NỘI DUNG ĐÃ VẼ: ở khung 320 px câu dài nhất phải còn NGUYÊN (thu cỡ chữ đủ),
+        chỉ ở khung rất hẹp mới được cắt thành "...".
+        """
+        import src.live_tracking as lt
+        from src.live_tracking import LiveTrackingSession as L
+
+        def _ve(w):
+            da_ve = []
+            goc = lt.cv2.putText
+            lt.cv2.putText = lambda img, t, *a, **k: (da_ve.append(t), goc(img, t, *a, **k))[1]
+            try:
+                L._chip_trang_thai(np.full((240, w, 3), 90, np.uint8), self.CHIP_DAI, (58, 58, 232))
+            finally:
+                lt.cv2.putText = goc
+            return da_ve
+
+        assert _ve(640) == [self.CHIP_DAI], "khung rộng phải vẽ NGUYÊN câu"
+        assert _ve(320) == [self.CHIP_DAI], (
+            "khung 320 px phải còn NGUYÊN câu nhờ THU CỠ CHỮ (bỏ thu cỡ ⇒ cắt thành '...')")
+        hep = _ve(200)
+        assert hep and hep[0].endswith("..."), f"khung 200 px mới phải cắt theo từ, đang là {hep}"
+        assert hep[0].startswith("KHONG PHAI VAT"), f"cắt xong vẫn phải đọc được: {hep}"
+
+    def test_chip_rong_hon_panel_khong_xay_ra(self):
+        """Bất biến: bề rộng chip ≤ khung, ở MỌI cỡ khung chẵn 40..640."""
+        from src.live_tracking import LiveTrackingSession as L
+
+        for w in range(40, 641, 40):
+            img = np.full((120, w, 3), 90, np.uint8)
+            L._chip_trang_thai(img, self.CHIP_DAI, (58, 58, 232))
+            mep = self._mep_phai_co_noi_dung(img)
+            # `-1` = KHÔNG vẽ gì (khung quá nhỏ để đọc ⇒ bỏ chip, xem `toi_da < 24`)
+            assert mep == -1 or mep < w - 1, f"khung {w}: chip chạm cột {mep}"

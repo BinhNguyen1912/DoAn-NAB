@@ -807,13 +807,24 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                             reid_vetoed=reid_vetoed)
                 else:                       # không có HUD: vẫn phải giữ chế độ track
                     img = frame.copy()
-                cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 11-12: gợi ý phím đi qua `Visualizer.ve_goi_y` (chữ nhỏ, mờ, ngay dưới thanh
+                # thông số). `cv2.putText` ở y=50 là chỗ thanh thông số mới chiếm ⇒ chữ ASCII trắng
+                # đè lên chữ thanh (ảnh soi 11-12).
+                _goi_y = getattr(visualizer, "ve_goi_y", None)   # xem ghi chú ở live_pipeline
+                if _goi_y is not None:
+                    _goi_y(img, _HINT_TRACK)
+                else:
+                    cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
             else:
                 mode = "select"
                 img = selector.draw(frame)
-                cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                _goi_y = getattr(visualizer, "ve_goi_y", None)
+                if _goi_y is not None:
+                    _goi_y(img, _HINT_SELECT)
+                else:
+                    cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
 
             key = chuan_hoa_phim(display(img, mode))
             disp_count += 1

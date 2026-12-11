@@ -23,9 +23,14 @@ from src.video_source import open_video_source
 from src.metrics_logger import FrameRecord, now_ms
 from src.identity_guard import IdentityWatch
 
-_OVERLAY_COLOR_MASK = (0, 140, 255)   # BGR cam — cùng màu fixture
-_OVERLAY_COLOR_BOX = (0, 0, 255)      # BGR đỏ
-_OVERLAY_ALPHA = 0.35
+# 11-12: hai màu này chuyển sang `hud_style` để ĐƯỜNG WEB và ĐƯỜNG CLI (`./run demoip`) tô cùng
+# một giao diện. Giữ TÊN cũ (nhiều test/log trích) nhưng giá trị là của bảng màu mới: mask xanh lá
+# nhạt, ô XANH khi bám bình thường — đỏ chỉ còn nghĩa "có chuyện".
+from src import hud_style as _hud
+
+_OVERLAY_COLOR_MASK = _hud.MAU_MASK
+_OVERLAY_COLOR_BOX = _hud.MAU_BOX
+_OVERLAY_ALPHA = _hud.ALPHA_MASK
 
 # Phím thoát dùng chung (q / ESC) — run_interactive + tools/run_live cùng quy ước
 QUIT_KEYS = (ord("q"), 27)
@@ -475,8 +480,15 @@ def run_interactive(source, engine, selector, display, max_frames=None,
         while max_frames is None or summary.processed < max_frames or mode == "select":
             if mode == "select":
                 img = selector.draw(frame)
-                cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 11-12: gợi ý phím đi qua `Visualizer.ve_goi_y` (chữ nhỏ, mờ, dưới thanh thông số).
+                # `getattr` chứ không gọi thẳng: test/host cắm visualizer tối giản (duck-type) — gọi
+                # thẳng sẽ AttributeError và giết vòng lặp, đúng lỗi làm test này đỏ lần đầu.
+                _goi_y = getattr(visualizer, "ve_goi_y", None)
+                if _goi_y is not None:
+                    _goi_y(img, _HINT_SELECT)
+                else:
+                    cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
                 key = chuan_hoa_phim(display(img, "select"))
                 if key in QUIT_KEYS:
                     break
@@ -512,8 +524,12 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                                             reid_vetoed=reid_vetoed)
                 else:
                     img = draw_overlay_minimal(frame, last_result)
-                cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                _goi_y = getattr(visualizer, "ve_goi_y", None)
+                if _goi_y is not None:
+                    _goi_y(img, _HINT_TRACK)
+                else:
+                    cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
                 key = chuan_hoa_phim(display(img, "track"))
                 if key in QUIT_KEYS:
                     break

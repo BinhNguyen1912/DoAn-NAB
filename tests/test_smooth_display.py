@@ -181,14 +181,31 @@ class TestVisualizerConsumeRender:
         from src.visualizer import Visualizer
         from src.tracker_engine import TrackingResult
 
-        frame = np.zeros((120, 300, 3), np.uint8)
+        # Khung cỡ DEMO: ở khung 300 px thanh thông số chỉ chứa được 2 ô (ô "Mask" bị bỏ đúng
+        # thiết kế — ưu tiên FPS/độ trễ/điểm mô hình), nên không kiểm nội dung ở đó.
+        frame = np.zeros((480, 640, 3), np.uint8)
         viz = Visualizer()
-        mask = np.zeros((120, 300), bool)
+        mask = np.zeros((480, 640), bool)
         r = TrackingResult(frame_idx=0, mask=mask, bbox=(0, 0, 0, 0),
                            score=0.0, elapsed_ms=50.0)
-        img = viz.render(frame, r, overlay_age_ms=321.0, display_fps=30.0)
-        # dòng "Overlay: 321 ms truoc" ở y≈80 → phải có pixel khác nền
-        assert not np.array_equal(img[74:92, :220], frame[74:92, :220])
+        viz.render(frame, r, overlay_age_ms=321.0, display_fps=30.0)
+        # 11-12: tuổi mask KHÔNG còn là dòng chữ rời ở y≈80 — nó là ô "Mask" trong THANH thông số
+        # (cùng chỗ với FPS/độ trễ). Kiểm bằng nội dung chữ (spy) + đối chứng: không truyền thì
+        # KHÔNG có ô đó. So pixel ở y≈80 là khoá vào layout cũ và sẽ đỏ vô nghĩa.
+        chu = []
+        that = viz._chu
+        viz._chu = lambda im, text, org, mau=None, size=None: (
+            chu.append(str(text)), that(im, text, org, mau, size))[1]
+        try:
+            viz.render(frame, r, overlay_age_ms=321.0, display_fps=30.0)
+            co = list(chu)
+            chu.clear()
+            viz.render(frame, r, display_fps=30.0)
+            khong = list(chu)
+        finally:
+            viz._chu = that
+        assert any("321" in t for t in co), f"thiếu tuổi mask trên HUD: {co}"
+        assert not any("321" in t for t in khong), "vẫn hiện khi không truyền overlay_age_ms"
 
 
 class TestRunSmoothDisplay:

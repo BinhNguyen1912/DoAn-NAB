@@ -25,22 +25,43 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from src import hud_style
+
 # ---------- cấu hình vẽ (đổi qua tham số __init__, config YAML đầy đủ là ticket 08) ----------
 
-_COLOR_MASK = (0, 140, 255)      # BGR cam — cùng màu fixture/ticket 04
-_COLOR_BOX = (0, 0, 255)         # BGR đỏ
-_COLOR_TEXT = (255, 255, 255)    # BGR trắng
-_COLOR_LOST = (0, 0, 255)        # BGR đỏ — banner mất dấu
-# 03-12: "nghi đổi đối tượng" / "chưa xác minh" chuyển từ VÀNG sang ĐỎ (yêu cầu người dùng).
-# Nét đứt (không tô mask, không quỹ đạo) vẫn là thứ phân biệt với ô đặc đỏ của lúc đang bám.
-_COLOR_NGHI = (0, 0, 255)        # BGR đỏ — ô NÉT ĐỨT khi "nghi đổi đối tượng" (ticket #45)
-_MASK_ALPHA = 0.35
+# 11-12: bảng màu chuyển sang `src/hud_style.py` để ĐƯỜNG CLI (`./run demoip`) và ĐƯỜNG WEB
+# (`live_tracking._annotate`) vẽ cùng một giao diện. Các tên cũ giữ lại làm bí danh — chúng đã được
+# test và log trích dẫn nhiều lần, đổi tên hàng loạt chỉ tạo diff rỗng.
+# (giữ tên cũ): vùng phân đoạn (11-12; trước là cam 0,140,255)
+_COLOR_MASK = hud_style.MAU_MASK
+_COLOR_BOX = hud_style.MAU_BOX        # xanh lá: ô đang bám bình thường (11-12; trước là đỏ)
+_COLOR_TEXT = hud_style.MAU_CHU
+_COLOR_LOST = hud_style.MAU_CANH_BAO  # đỏ — banner/chip mất dấu
+# "nghi đổi đối tượng" / "chưa xác minh" / "trùng khuôn mặt": ĐỎ = "có chuyện, đừng tin ô này".
+# Trước 03-12 là vàng; từ 11-12 ô bình thường là XANH nên đỏ vẫn là màu "khác thường" duy nhất.
+_COLOR_NGHI = hud_style.MAU_CANH_BAO
+_COLOR_XAC_NHAN = hud_style.MAU_XAC_NHAN   # hổ phách: cần người quyết (chưa xác minh)
+_MASK_ALPHA = hud_style.ALPHA_MASK
 _LINE_THICKNESS = 2
-# Dải HUD phía trên (FPS / độ trễ / điểm tin cậy / Overlay / banner) chiếm tới ~y=110 ở khung 480p.
-# Nhãn dán trên ĐỈNH ô (`y1 - 6`) rơi vào dải này khi vật ở nửa trên khung ⇒ **chữ đè chữ** (đo 25-11,
-# phiên `demoip_1125-100334` t≈37,8 s: "CHUA XAC MINH" của ô chồng lên dòng banner cùng câu).
+# Dải HUD phía trên (thanh thông số + chip trạng thái) chiếm tới ~y=110 ở khung 480p. Nhãn dán trên
+# ĐỈNH ô (`y1 - 6`) rơi vào dải này khi vật ở nửa trên khung ⇒ **chữ đè chữ** (đo 25-11, phiên
+# `demoip_1125-100334` t≈37,8 s). Giữ hằng số cho caller cũ; layout mới canh theo
+# `_day_thanh_tren()` để tự đúng khi `--hud-scale` đổi cỡ chữ.
 _HUD_DAY = 130
 _LATENCY_WINDOW = 30             # cửa sổ trượt để tính FPS/độ trễ trên HUD
+# Lề của thanh HUD (px trong KHUNG GỐC — `--hud-scale` chỉ đổi cỡ chữ, không đổi lề).
+_LE_HUD = 10
+# Lề dưới của chip trạng thái (thanh dưới).
+_LE_DUOI = 18
+
+
+def _safe_warning(message):
+    """Cảnh báo đầu ra phụ không được làm lỗi render nếu stdout/stderr đã đóng."""
+    try:
+        print(message)
+    except OSError:
+        return
+
 
 # Danh sách font TTF phổ biến hỗ trợ tiếng Việt (Linux/windows/macOS) — thử lần lượt
 _FONT_CANDIDATES = (
@@ -183,9 +204,12 @@ class Visualizer:
         self.show_trajectory = bool(show_trajectory)
         # Ngưỡng nhận lại (do run_live set) — chỉ để HUD hiện "khop X / can Y" cho minh bach.
         self.reid_threshold = None
-        self._writer = None      # cv2.VideoWriter khi ghi video
+        self._writer = None      # cv2.VideoWriter của video HUD
+        self._raw_writer = None   # cv2.VideoWriter của nguồn sạch, trước khi vẽ HUD
         self._frames_written = 0 # số frame ĐÃ ghi thật (để `recording` không nói dối khi 0 frame)
+        self._raw_frames_written = 0
         self._pending_recorder = None  # (path, fps) chờ frame đầu để biết kích thước
+        self._pending_raw_recorder = None
         self._recorder_fps = 30.0    # fps khai báo của file đang ghi
         self._rec_t0 = None          # mốc thời gian của frame ĐẦU trong file (pacing, #44)
         self._pace_realtime = False  # giữ nhịp thời gian thực (chỉ nguồn LIVE)
@@ -280,7 +304,11 @@ class Visualizer:
             found = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL,
                                      cv2.CHAIN_APPROX_SIMPLE)
             contours = found[0] if len(found) == 2 else found[1]
-            cv2.drawContours(img, contours, -1, _COLOR_NGHI, 1)
+            # 11-12 (review P2-4): cùng trạng thái thì cùng màu — "chưa xác minh" là HỔ PHÁCH
+            # (`_COLOR_XAC_NHAN`, như ô nét đứt bên dưới), không phải ĐỎ. Đỏ chỉ dành cho
+            # "có chuyện" (nghi/mất dấu) — bảng màu mới ở `hud_style`. Trước đó một frame mang
+            # hai màu cho một trạng thái, người xem đọc "viền đỏ" thành cảnh báo nặng hơn ô.
+            cv2.drawContours(img, contours, -1, _COLOR_XAC_NHAN, 1)
         except cv2.error:
             return                        # mask lạ (rỗng/kích thước sai) ⇒ bỏ qua, không giết phiên
 
@@ -355,35 +383,45 @@ class Visualizer:
         dang_bam_mat = bool(bam_mat)
         dang_an = dang_mat_dau or dang_bam_mat
 
-        # 1) tô mask bán trong suốt
-        if not dang_an and not dang_nghi and result.mask is not None and result.mask.any():
+        # 1) tô mask bán trong suốt — LUÔN kiểm cỡ: nguồn live có thể trả mask của khung khác
+        #    (đổi độ phân giải giữa phiên). Bản cũ để `tint[mask]` ném IndexError ⇒ giết cả phiên.
+        mask = result.mask
+        if mask is not None and getattr(mask, "shape", None) != img.shape[:2]:
+            mask = None
+        if not dang_an and not dang_nghi and mask is not None and mask.any():
             if dang_chua_xac_minh:
-                self._ve_vien_mask(img, result.mask)
+                self._ve_vien_mask(img, mask)
             else:
                 tint = img.copy()
-                tint[result.mask] = _COLOR_MASK
+                tint[mask] = _COLOR_MASK
                 img = cv2.addWeighted(img, 1.0 - _MASK_ALPHA, tint, _MASK_ALPHA, 0)
 
         # 2) ô bao — CHỈ khi còn bằng chứng (xem mục 0); đang NGHI thì nét đứt để không ai đọc
         #    nhầm đây là kết quả đã kiểm.
         x1, y1, x2, y2 = [int(v) for v in result.bbox]
         # Nhãn dán TRÊN đỉnh ô — CHỈ khi đỉnh ô nằm dưới dải HUD. Nếu không thì BỎ nhãn (25-11):
-        # dán xuống trong ô sẽ đè lên mask, còn dán ở `y1 - 6` sẽ chồng lên dòng banner cùng câu (đo
-        # phiên `demoip_1125-100334` t≈37,8 s). Banner dài ở `y=104` LUÔN được vẽ ở cả hai trạng thái
-        # này, nên bỏ nhãn ngắn không mất thông tin.
-        co_cho_nhan = (y1 - 6) >= _HUD_DAY
+        # dán xuống trong ô sẽ đè lên mask, còn dán ở `y1 - 6` sẽ chồng lên dải HUD (đo phiên
+        # `demoip_1125-100334` t≈37,8 s). Chip trạng thái ở ĐÁY vẫn nói trạng thái nên không mất tin.
+        # 11-12: mốc là ĐÁY THANH THÔNG SỐ THẬT (cao theo cỡ chữ), không phải hằng số 130 của
+        # layout 3 dòng cũ. Giữ nguyên LUẬT: không dán nhãn nếu nó sẽ chồng lên dải HUD trên.
+        co_cho_nhan = y1 >= self._day_thanh_tren() + self._cao_chip()
         if not dang_an and not dang_nghi and dang_chua_xac_minh and x2 > x1 and y2 > y1:
-            ve_o_net_dut(img, x1, y1, x2, y2)
+            hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_XAC_NHAN)
             if co_cho_nhan:
-                self._put_text(img, "CHUA XAC MINH", (x1, y1 - 6))
+                self._ve_chip_tren_o(img, x1, y1, self._co_dau("CHƯA XÁC MINH", "CHUA XAC MINH"),
+                                     _COLOR_XAC_NHAN, co_cho_nhan)
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
-            cv2.rectangle(img, (x1, y1), (x2, y2), _COLOR_BOX, _LINE_THICKNESS)
+            hud_style.ve_o_vien_tron(img, x1, y1, x2, y2, mau=_COLOR_BOX, do_day=_LINE_THICKNESS)
+            # 11-12: chip tên đối tượng như ảnh mẫu — người xem biết ĐÂY LÀ VẬT NÀO, không phải
+            # "một cái ô xanh nào đó". Bỏ khi không có chỗ (đỉnh ô nằm trong dải HUD).
+            self._ve_chip_tren_o(img, x1, y1, self.nhan_doi_tuong(result.score),
+                                _COLOR_BOX, co_cho_nhan)
         elif dang_nghi and not dang_bam_mat and x2 > x1 and y2 > y1:
             # 27-11: KHÔNG dán nhãn lên ô nữa — chữ "NGHI" đã bỏ khỏi HUD (xem mục 4).
             # 28-11: cổng MẶT có thể NHẢY latch (`dang_nghi`) trong khi mask vẫn còn ⇒ thiếu
             # `not dang_bam_mat` thì ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp đồng "bam_mat ⇒ không vẽ ô"
             # (review độc lập 28-11).
-            ve_o_net_dut(img, x1, y1, x2, y2)
+            hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_NGHI)
 
         # 3) QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12). Không còn nhánh nào vẽ polyline/marker;
         #    `show_trajectory` chỉ còn là tham số TƯƠNG THÍCH (True cũng không vẽ gì).
@@ -391,23 +429,54 @@ class Visualizer:
         #    đạo offline cho báo cáo (yêu cầu 5 của đề cương) — bỏ phần thu là bỏ luôn khả năng đó.
         #    Muốn vẽ lại trên HUD phải viết code mới, kèm đo độ giật trước/sau.
 
-        # 4) HUD (FPS/độ trễ/điểm tin cậy) + banner mất dấu + tuổi overlay nếu có
+        # 4) HUD: thanh thông số trên + CHIP trạng thái dưới (11-12). Thứ tự vẽ quan trọng: chip
+        #    trạng thái vẽ SAU cùng để nó luôn đọc được, kể cả khi vật đi vào đáy khung.
         fps = self.effective_fps if display_fps is None else display_fps
-        self._draw_hud(img, result.score, fps=fps)
-        if overlay_age_ms is not None:
-            self._put_text(img, f"Overlay: {overlay_age_ms:.0f} ms truoc",
-                           (8, 80))
+        hud_style.ve_goc_ngam(img)
+        # 11-12 (review P2-2): hai ô "VOS"/"LK" từng đọc `getattr(self, "vos_fps"/"lk_pct")` mà
+        # KHÔNG chỗ nào trong repo gán hai thuộc tính đó (`grep '\.vos_fps\s*='` chỉ ra
+        # `_stats.vos_fps` của đường WEB) ⇒ hai ô **không bao giờ hiện** = đúng lớp "cờ chết"
+        # AGENTS §6 đã ghi 2 lần. Nay tính từ CHÍNH kết quả của bước này.
+        #
+        # ⚠ `TrackingResult` KHÔNG có trường `vos_ms` (chỉ có `elapsed_ms` = phần model THUẦN, và
+        # `pre_ms` = tiền xử lý, mặc định `None` = chưa đo). Dựng nhịp VOS từ `elapsed_ms` là thứ
+        # DUY NHẤT có nguồn thật trên cả hai đường; đừng cộng thêm `pre_ms` vì nó không luôn có
+        # (thiếu thì ra 0 và ô sẽ già đi một cách im lặng). Không có số ⇒ bỏ ô, KHÔNG in "0.0"
+        # (bẫy 0/None).
+        _vos_ms = float(getattr(result, "elapsed_ms", 0.0) or 0.0)
+        cam_bay = 1000.0 / _vos_ms if _vos_ms > 0 else None
+        self._ve_thanh_tren(img, result.score, fps,
+                            cam_bay=cam_bay,
+                            tuoi_mask_ms=overlay_age_ms)
+        chip = None
         if dang_bam_mat:
             # Nói ĐÚNG việc hệ đang thấy, không mời bấm gì: vật quay lại khung là ô tự hiện lại
-            # (cổng không latch). Chữ có dấu cần font; không có font thì `_put_text` tự hạ ASCII.
-            self._put_text(img, _BAM_MAT if self._font_path else _BAM_MAT_ASCII, (8, 104))
+            # (cổng không latch). Chữ có dấu cần font; không có font thì hạ ASCII.
+            chip = (_BAM_MAT if self._font_path else _BAM_MAT_ASCII, _COLOR_LOST)
+        elif switch_warning and self.consecutive_lost >= _BAM_NO_EVIDENCE_FRAMES:
+            # 11-12 (review P1-2, ĐÃ ĐO BẰNG MÁY): ca DUY NHẤT mà bản trước im lặng HOÀN TOÀN.
+            # `dang_mat_dau` = (`lost >= 2`) or `switch_warning`; `dang_nghi` đòi `lost < 2`;
+            # `dang_chua_xac_minh` đòi `not dang_mat_dau` ⇒ khi latch "nghi" bật RỒI vật vắng ≥2
+            # bước, cả ba đều False: không mask, không ô, không chip, không banner — chỉ còn thanh
+            # thông số. Đo: `render(lost=3, switch_warning=True)` cho `[]` chữ trạng thái. Đây là
+            # chuỗi BÌNH THƯỜNG của `--no-reid` (latch bật → vật đi khỏi khung) mà latch chỉ tắt
+            # bằng `r`/`c` ⇒ người xem thấy màn hình trống và không biết phải bấm gì.
+            #
+            # Ở ca `lost < 2` thì KHÔNG đổi gì: ô nét đứt đã là dấu hiệu, và việc bỏ chữ "NGHI"
+            # là quyết định 27-11 có test khoá (`test_khong_con_chu_NGHI_tren_hud`) — câu trần
+            # "NGHI" không nói người xem làm được gì. Ở đây khác: KHÔNG còn gì để nhìn, và câu
+            # nêu đúng hai phím thoát thật (`c` = vẫn đúng, `r` = chọn lại).
+            chip = (self._co_dau("NGHI ĐỔI ĐỐI TƯỢNG  ·  c: vẫn đúng   r: chọn lại",
+                                 "NGHI DOI TUONG - c: van dung | r: chon lai"), _COLOR_LOST)
         elif self.consecutive_lost > 0 and not switch_warning:
             # 24-11: khi đang NGHI thì KHÔNG in chồng banner "MẤT DẤU" (phiên `demoip_1124-125109`
-            # t≈47 s có 2 banner cùng lúc, hai câu nói hai chuyện). Từ 27-11 trạng thái nghi không
-            # còn chữ nào, nên càng không được để banner "MẤT DẤU" nói sai sự thật.
+            # t≈47 s có 2 banner cùng lúc, hai câu nói hai chuyện). Giữ `not switch_warning` — ca
+            # `nghi + lost < 2` đã có ô nét đứt làm dấu hiệu, và ca `nghi + lost >= 2` do nhánh
+            # ngay trên lo (thêm 11-12, trước đó là khoảng TRỐNG im lặng).
             self._draw_lost_banner(img, self.reid_enabled)
-        if dang_chua_xac_minh:
-            self._put_text(img, "CHUA XAC MINH — c: van dung, tin cay | r: chon lai", (8, 104))
+        elif dang_chua_xac_minh:
+            chip = (self._co_dau("CHƯA XÁC MINH  ·  c: vẫn đúng   r: chọn lại",
+                                 "CHUA XAC MINH - c: van dung | r: chon lai"), _COLOR_XAC_NHAN)
         if reid_state == "reacquiring":
             # Hiện cả ngưỡng để người xem (thầy) hiểu đây là quyết định có ngưỡng, không phải bám bừa:
             # "khop 0.59 / can >= 0.70" = có ứng viên nhưng chưa đủ tin → vẫn đang tìm.
@@ -425,13 +494,16 @@ class Visualizer:
                 detail = f" (khop {reid_score:.2f} / can {float(thr):.2f})"
             else:
                 detail = f" (khop {reid_score:.2f})"
-            self._put_text(img, f"DANG TIM LAI...{detail}", (8, 128))
+            chip = (self._co_dau(f"ĐANG TÌM LẠI...{detail}", f"DANG TIM LAI...{detail}"),
+                    _COLOR_XAC_NHAN)
+        if chip is not None:
+            self._ve_chip_trang_thai(img, chip[0], chip[1])
 
         # 4b) cảnh báo "ô chọn phủ khuôn mặt" (tự hết hạn) — vẽ ĐÈ lên mọi thứ
         self._draw_face_warning(img)
 
-        # 5) ghi nếu recorder đang mở
-        self._write(img)
+        # 5) Ghi cả nguồn sạch (nếu bật) lẫn HUD. `frame` chưa bị sửa; `img` đã có overlay.
+        self._write(img, raw_frame=frame)
         return img
 
     def clear_trajectory(self) -> None:
@@ -500,6 +572,11 @@ class Visualizer:
         return True
 
     @property
+    def raw_recording(self):
+        """Video nguồn sạch đã mở được và ghi ít nhất một frame chưa."""
+        return self._raw_writer is not None and self._raw_frames_written > 0
+
+    @property
     def recording(self):
         """Đã ghi được ít nhất 1 frame chưa (dùng để quyết định có chuyển mã bản H.264).
 
@@ -509,15 +586,46 @@ class Visualizer:
         """
         return self._writer is not None and self._frames_written > 0
 
+    def open_raw_recorder(self, path, fps=30.0, frame_size=None):
+        """Ghi riêng frame nguồn trước HUD; lỗi sidecar không làm hỏng recorder HUD."""
+        try:
+            self.close_raw_recorder()
+        except Exception as exc:  # noqa: BLE001 — sidecar là đầu ra phụ.
+            _safe_warning(f"[cảnh báo] không đóng được video nguồn sạch cũ: {exc}")
+        if frame_size is not None:
+            return self._open_raw_writer(path, fps, frame_size)
+        self._pending_raw_recorder = (str(path), float(fps))
+        return True
+
+    def close_raw_recorder(self):
+        """Đóng recorder nguồn sạch nếu đang mở."""
+        writer = self._raw_writer
+        self._raw_writer = None
+        self._pending_raw_recorder = None
+        if writer is not None:
+            writer.release()
+
     def close_recorder(self):
-        """Đóng recorder nếu đang mở (an toàn khi chưa mở)."""
-        if self._writer is not None:
-            self._writer.release()
-            self._writer = None
+        """Đóng cả video HUD và nguồn sạch; luôn thử đóng cả hai nếu một lần release lỗi."""
+        hud_writer, raw_writer = self._writer, self._raw_writer
+        self._writer = None
+        self._raw_writer = None
         self._pending_recorder = None
+        self._pending_raw_recorder = None
         # Xoá mốc thời gian: để lại thì file MỚI mở trong cùng phiên bị coi là "đang nợ frame" của
         # file trước ⇒ bắt đầu bằng hàng chục frame lặp (P2 review 23-11).
         self._rec_t0 = None
+        loi = None
+        for writer in (hud_writer, raw_writer):
+            if writer is None:
+                continue
+            try:
+                writer.release()
+            except Exception as exc:  # noqa: BLE001 — phải thử đóng writer còn lại trước khi báo lỗi.
+                if loi is None:
+                    loi = exc
+        if loi is not None:
+            raise loi
 
     def _open_writer(self, path, fps, frame_size):
         # P1 review 23-11: TRƯỚC ĐÂY `_recorder_fps` chỉ được KHAI BÁO (30.0) mà không bao giờ gán
@@ -534,8 +642,46 @@ class Visualizer:
         self._frames_written = 0
         return True
 
-    def _write(self, img):
-        """Ghi 1 frame hiển thị, giữ NHỊP THEO ĐỒNG HỒ THỰC (ticket #44).
+    def _open_raw_writer(self, path, fps, frame_size):
+        w, h = int(frame_size[0]), int(frame_size[1])
+        writer = None
+        try:
+            writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+            if not writer.isOpened():
+                writer.release()
+                _safe_warning(f"[cảnh báo] không ghi được video nguồn sạch: {path}")
+                return False
+        except Exception as exc:  # noqa: BLE001 — không để đầu ra phụ làm dừng pipeline.
+            if writer is not None:
+                try:
+                    writer.release()
+                except Exception as cleanup_exc:  # noqa: BLE001 — báo lỗi cleanup riêng, giữ lỗi mở.
+                    _safe_warning(f"[cảnh báo] lỗi thu hồi video nguồn sạch {path}: {cleanup_exc}")
+            _safe_warning(f"[cảnh báo] không mở được video nguồn sạch {path}: {exc}")
+            return False
+        self._raw_writer = writer
+        self._raw_frames_written = 0
+        return True
+
+    def _write_raw_frame(self, frame):
+        """Ghi sidecar; nếu lỗi thì tắt riêng sidecar, không làm dừng video HUD/live."""
+        if self._raw_writer is None:
+            return
+        writer = self._raw_writer
+        try:
+            writer.write(frame)
+            self._raw_frames_written += 1
+        except Exception as exc:  # noqa: BLE001 — video nguồn sạch là đầu ra phụ.
+            self._raw_writer = None
+            self._pending_raw_recorder = None
+            try:
+                writer.release()
+            except Exception as cleanup_exc:  # noqa: BLE001 — báo lỗi cleanup, không che lỗi ghi.
+                _safe_warning(f"[cảnh báo] lỗi thu hồi video nguồn sạch: {cleanup_exc}")
+            _safe_warning(f"[cảnh báo] lỗi ghi video nguồn sạch; tiếp tục HUD/live: {exc}")
+
+    def _write(self, img, raw_frame=None):
+        """Ghi HUD và nguồn sạch theo cùng nhịp đồng hồ thực (ticket #44).
 
         Vì sao: đo phiên `demoip_1123-144505` — thời gian suy luận thật **30,76 s** nhưng file chỉ
         **625 frame @30 fps = 20,83 s** ⇒ video *chạy nhanh 1,48×*. Nguyên nhân: ghi 1 frame cho
@@ -550,34 +696,49 @@ class Visualizer:
             path, fps = self._pending_recorder
             self._pending_recorder = None
             self._open_writer(path, fps, (img.shape[1], img.shape[0]))
-        if self._writer is None:
+        if self._raw_writer is None and self._pending_raw_recorder is not None:
+            path, fps = self._pending_raw_recorder
+            self._pending_raw_recorder = None
+            self._open_raw_writer(path, fps, (img.shape[1], img.shape[0]))
+        if self._writer is None and self._raw_writer is None:
             return
+        raw = img if raw_frame is None else raw_frame
         if not self._pace_realtime:      # nguồn file: 1 lần vẽ = 1 frame, đúng fps khai báo
-            self._writer.write(img)
-            self._frames_written += 1
+            if self._writer is not None:
+                self._writer.write(img)
+                self._frames_written += 1
+            self._write_raw_frame(raw)
             return
         now = time.monotonic()
         if self._rec_t0 is None:
             self._rec_t0 = now
         fps = self._recorder_fps if self._recorder_fps > 0 else 30.0
+        frames_written = (self._frames_written if self._writer is not None
+                          else self._raw_frames_written)
         # +1: frame hiện tại tính là frame thứ `dich` (không phải "đã trễ 1 frame" ngay từ đầu).
         dich = int((now - self._rec_t0) * fps) + 1
-        so_lan = dich - self._frames_written
+        so_lan = dich - frames_written
         if so_lan < 0:
             # Nhịp hiển thị NHANH hơn fps khai báo (vd. `--record-fps 15` mà vẽ 30 lần/s) hoặc đồng
             # hồ nhảy lùi. `max(1, ...)` cũ sẽ VẪN ghi 1 frame ⇒ file dài hơn thực, im lặng.
             # Đúng ra: không ghi gì, và rebase để không tích nợ.
-            self._rec_t0 = now - ((self._frames_written - 1) / fps)
+            self._rec_t0 = now - ((frames_written - 1) / fps)
             return
         if so_lan > _MAX_LAP_FRAMES:
             # Treo/đứng nhịp: ghi phần tối đa rồi REBASE mốc để không tích nợ cho các lần sau.
-            self._writer.write(img)
-            self._frames_written += 1
-            self._rec_t0 = now - ((self._frames_written - 1) / fps)
+            if self._writer is not None:
+                self._writer.write(img)
+                self._frames_written += 1
+            self._write_raw_frame(raw)
+            frames_written = (self._frames_written if self._writer is not None
+                              else self._raw_frames_written)
+            self._rec_t0 = now - ((frames_written - 1) / fps)
             return
         for _ in range(max(0, so_lan)):
-            self._writer.write(img)
-            self._frames_written += 1
+            if self._writer is not None:
+                self._writer.write(img)
+                self._frames_written += 1
+            self._write_raw_frame(raw)
 
     def phat_stats(self):
         """Số của NHỊP PHÁT để ghi vào `summary.json` (ticket #44) — dict rỗng nếu chưa vẽ gì.
@@ -604,6 +765,296 @@ class Visualizer:
 
     # ---------- HUD text ----------
 
+    def thanh_tren(self, score, fps, ms, cam_bay=None, ti_le_cham=None, tuoi_mask_ms=None):
+        """DANH SÁCH Ô của thanh thông số phía trên — hàm THUẦN (test không cần pixel).
+
+        Trả `[(nhan, gia_tri, dinh_kem), ...]`, `dinh_kem` là cờ phụ của ô (xem `_o_thanh_tren`).
+        Tách khỏi phần vẽ vì nội dung là thứ phải đúng (tên đại lượng, có bịa số hay không), còn vị
+trí
+        pixel là thứ phải đẹp — hai thứ sửa ở hai nhịp khác nhau.
+
+        `cam_bay` / `ti_le_cham`: số VOS (lần/giây) và tỉ lệ LK của **đường web** (`live_tracking`);
+        đường CLI nay cũng truyền `cam_bay` tính từ `result.vos_ms` (11-12). `None` ⇒ **bỏ ô đó**,
+        KHÔNG in "—" cho có ("—" đọc thành "0" với người xem).
+        """
+        # "—" khi CHƯA ĐO ĐƯỢC: in "0.0 FPS / 0 ms" là bịa một phép đo (bẫy 0/None, AGENTS §6).
+        # FPS/độ trễ lấy từ cửa sổ trượt 30 mẫu ⇒ frame đầu tiên luôn chưa có số.
+        o = [("FPS", f"{float(fps):.1f}" if float(fps) > 0 else "—", None),
+             ("Độ trễ", f"{float(ms):.0f} ms" if float(ms) > 0 else "—", None),
+             ("Điểm mô hình", f"{float(score):.2f}", None)]
+        if cam_bay is not None and float(cam_bay) > 0:
+            o.append(("VOS", f"{float(cam_bay):.1f} /s", None))
+        if ti_le_cham is not None and float(ti_le_cham) > 0:
+            o.append(("LK", f"{float(ti_le_cham):.0f}%", None))
+        if tuoi_mask_ms is not None:
+            o.append(("Mask", f"{float(tuoi_mask_ms):.0f} ms", None))
+        return o
+
+    def nhan_doi_tuong(self, score):
+        """Chữ của chip dán trên ô: tên đối tượng + điểm mô hình (KHÔNG phải xác suất).
+
+        Tên "Đối tượng #1" chứ không "Target #1" (ảnh mẫu dùng tiếng Anh): mọi chữ khác trên HUD
+        là tiếng Việt, trộn hai ngôn ngữ trong cùng một khung là thứ đầu tiên hội đồng nhìn thấy.
+        """
+        return f"Đối tượng #1  ·  {float(score):.2f}" if self._font_path else \
+            f"Doi tuong #1  |  {float(score):.2f}"
+
+    def _do_rong_chu(self, text, size=None):
+        """Bề rộng chữ theo đúng font đang vẽ (PIL nếu có, Hershey nếu không).
+
+        Dùng để đo panel/chip cho vừa chữ thay vì đoán theo số ký tự — bản cũ vẽ nền giả định nên lệch
+        khi chữ có dấu (glyph rộng hơn ASCII).
+        """
+        size = int(self._font_size if size is None else size)
+        if self._font_path is not None:
+            try:
+                from PIL import ImageFont
+
+                hop = ImageFont.truetype(self._font_path, size).getbbox(text)
+                return max(0, int(hop[2] - hop[0])), max(0, int(hop[3] - hop[1]))
+            except Exception:  # noqa: BLE001 — font lỗi ⇒ hạ xuống đo bằng cv2
+                pass
+        (w_chu, h_chu), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX,
+                                            max(0.35, size / 26.0), 1)
+        return int(w_chu), int(h_chu)
+
+    def _cao_thanh(self):
+        """Chiều cao thanh thông số (theo cỡ chữ hiện tại) — MỘT công thức cho cả vẽ và canh lề."""
+        return int(round(self._font_size * 2.1))
+
+    def _day_thanh_tren(self):
+        """y ĐÁY của thanh thông số + lề: mọi thứ khác phải nằm dưới mốc này mới không chồng chữ."""
+        return _LE_HUD // 2 + self._cao_thanh() + 4
+
+    def _o_thanh_tren(self, img, o, x, y, cao, co_dau_ngan=True, co_chinh=None, co_phu=None):
+        """Vẽ MỘT ô của thanh thông số: nhãn mờ bên trái + giá trị đậm bên phải. Trả x mới.
+
+        Hai cỡ chữ trong cùng một dòng (nhãn 0,72× cỡ chính) là thứ làm thanh này "gọn mà vẫn đọc":
+        mắt bắt số trước, nhãn chỉ để tra nghĩa. Bản cũ in cả dòng cùng cỡ ⇒ phải to cả dòng mới đọc
+        được số ở xa, và đó là lý do `--hud-scale 1.5` trông nặng nề.
+
+        `co_chinh`/`co_phu`: cỡ chữ ĐÃ THU cho vừa khung (11-12) — `None` = dùng cỡ gốc.
+        """
+        nhan, gia_tri, _ = o
+        size_chinh = int(self._font_size if co_chinh is None else co_chinh)
+        size_phu = (max(9, int(round(size_chinh * 0.72))) if co_phu is None else int(co_phu))
+        w_nhan, h_nhan = self._do_rong_chu(nhan, size_phu)
+        w_gia, h_gia = self._do_rong_chu(gia_tri, size_chinh)
+        if x + w_nhan + 6 + w_gia > img.shape[1] - _LE_HUD:
+            return x                       # hết chỗ (khung hẹp) ⇒ bỏ phần còn lại, không tràn
+        # `org` là ĐỈNH hộp mực của chữ (PIL: `getbbox` offset) ⇒ canh giữa là (cao - h)/2.
+        # Bản đầu dùng (cao + h)/2 ⇒ nhãn rơi xuống đáy panel, lệch hẳn so với số (ảnh soi 11-12).
+        y_nhan = y + (cao - h_nhan) // 2
+        self._chu(img, nhan, (x, y_nhan), hud_style.MAU_CHU_MO, size_phu)
+        x += w_nhan + 6
+        y_gia = y + (cao - h_gia) // 2
+        self._chu(img, gia_tri, (x, y_gia), hud_style.MAU_CHU, size_chinh)
+        x += w_gia
+        if co_dau_ngan:
+            x += 10
+            cv2.line(img, (x, y + cao // 3), (x, y + 2 * cao // 3), (96, 96, 100), 1, cv2.LINE_AA)
+            x += 10
+        return x
+
+    def _chu(self, img, text, org, mau=None, size=None):
+        """Vẽ 1 dòng chữ với CỠ + MÀU chỉ định — ĐIỂM DUY NHẤT vẽ chữ lên HUD.
+
+        Vì sao gom về một hàm: test dùng spy (`monkeypatch.setattr(viz, "_chu", ...)`) để kiểm NỘI
+        DUNG HUD mà không phụ thuộc pixel. Khi chữ đi qua hai ba đường khác nhau thì spy chỉ bắt được
+        một phần — đúng lỗi làm `test_o_sat_dai_hud...` xanh giả ở bản trước.
+        """
+        size = int(self._font_size if size is None else size)
+        if self._font_path is not None:
+            _pil_put_text(img, text, org, self._font_path, size, mau)
+        else:                              # không có TTF ⇒ Hershey (ASCII) — `text` phải là bản không dấu
+            cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX,
+                        max(0.35, size / 26.0), mau, 1, cv2.LINE_AA)
+
+    def _ve_thanh_tren(self, img, score, fps, cam_bay=None, ti_le_cham=None, tuoi_mask_ms=None):
+        """Thanh thông số phía trên: panel tối bo tròn, các ô ngăn bằng dấu sổ dọc.
+
+        Không vẽ nút bấm nào (yêu cầu nguyên văn 11-12: *"không cần các button đâu"*) — thanh
+        của ảnh mẫu có ⏸ ⏹ ⛶ nhưng đó là UI của trình phát video, không phải của hệ này.
+
+        ⚠ `--hud-scale 1.5` + đủ 4 ô (FPS/Độ trễ/Điểm mô hình/VOS) cần **601 px** trong khi ngân
+        sách khung 640 chỉ **596 px** ⇒ luật cũ ("bỏ ô không vừa") làm ô VOS/Mask **biến mất ở
+        đúng cấu hình đang ship** (đo trên bản ghi thật `demoip_1211-144800`: thanh chỉ có 3 ô).
+        Vì vậy: trước khi bỏ ô, **thu cỡ chữ** (giữ đủ nội dung); hết mức mới bỏ ô CUỐI (thông tin
+        phụ), không bao giờ bỏ nhóm "FPS/Độ trễ/Điểm mô hình".
+        """
+        o = self.thanh_tren(score, fps, self.mean_latency_ms, cam_bay=cam_bay,
+                            ti_le_cham=ti_le_cham, tuoi_mask_ms=tuoi_mask_ms)
+        le_ngoai, le_trong, dai_o = 10, 12, 20
+        rong_toi_da = img.shape[1] - 2 * le_ngoai - 2 * le_trong
+
+        def _do_rong(ds, co_chinh, co_phu):
+            tong = 0
+            for i, o_mot in enumerate(ds):
+                tong += (self._do_rong_chu(o_mot[0], co_phu)[0] + 6
+                         + self._do_rong_chu(o_mot[1], co_chinh)[0]
+                         + (dai_o if i < len(ds) - 1 else 0))
+            return tong
+
+        # Thu cỡ chữ từng bậc 0,9× (tối đa 3 bậc ⇒ không nhỏ hơn ~0,73× cỡ gốc) TRƯỚC khi bỏ ô.
+        co_chinh = int(self._font_size)
+        co_phu = max(9, int(round(co_chinh * 0.72)))
+        rong = _do_rong(o, co_chinh, co_phu)
+        for _ in range(3):
+            if rong <= rong_toi_da:
+                break
+            co_chinh = max(11, int(round(co_chinh * 0.9)))
+            co_phu = max(9, int(round(co_chinh * 0.72)))
+            rong = _do_rong(o, co_chinh, co_phu)
+
+        # Vẫn không vừa ⇒ bỏ ô CUỐI cho tới khi vừa; giữ ít nhất nhóm ba số đầu.
+        giu = list(o)
+        while len(giu) > 1 and rong > rong_toi_da:
+            giu.pop()
+            rong = _do_rong(giu, co_chinh, co_phu)
+        if not giu or rong > rong_toi_da:
+            return
+        # Chiều cao panel theo cỡ ĐÃ THU để chữ và panel cân nhau.
+        cao = self._cao_thanh() if co_chinh == self._font_size else int(round(co_chinh * 2.1))
+        x = le_ngoai
+        y = le_ngoai // 2
+        hud_style.ve_panel_tron(img, x, y, x + rong + 2 * le_trong, y + cao, ban_kinh=cao // 2)
+        x += le_trong
+        for i, o_mot in enumerate(giu):
+            x = self._o_thanh_tren(img, o_mot, x, y, cao, co_dau_ngan=(i < len(giu) - 1),
+                                   co_chinh=co_chinh, co_phu=co_phu)
+
+    def _co_dau(self, co_dau, ascii_text):
+        """Chữ hiển thị theo font đang có: TTF ⇒ bản có dấu, Hershey ⇒ bản ASCII.
+
+        Không có font TTF thì `cv2.putText` không vẽ được dấu tiếng Việt (Hershey thuần ASCII) —
+        dấu sẽ thành ô vuông/dấu hỏi. Một chỗ quyết định, không rải `if self._font_path` khắp nơi.
+        """
+        return co_dau if self._font_path is not None else ascii_text
+
+    def _cao_chip(self):
+        """Chiều cao chip nhãn trên ô (theo cỡ chữ hiện tại)."""
+        return int(round(self._font_size * 0.82)) + 8
+
+    def _ve_chip_tren_o(self, img, x1, y1, text, mau, co_cho):
+        """Chip bo tròn dán TRÊN đỉnh ô (tên đối tượng), hoặc BỎ nếu đỉnh ô nằm trong dải HUD.
+
+        Ở lại `y1 - 6` như hợp đồng cũ (test `test_o_sat_dai_hud_thi_khong_dan_nhan_de_len_mask`):
+        dán xuống TRONG ô là đè lên mask, mà mask là thứ đang được đánh giá.
+        """
+        if not co_cho:
+            return
+        size = max(10, int(round(self._font_size * 0.82)))
+        le = 8
+        w = img.shape[1]
+        # Chip bám MÉP TRÁI ô nhưng phải nằm TRONG khung: nguồn nhỏ (clip e2e 160×120) hoặc vật ở
+        # sát mép phải làm chip tràn và bị cắt cụt (ảnh soi e2e 11-12: "Đối tượng #1 · 0.65" mất
+        # đuôi). Thu cỡ chữ trước, chỉ cắt theo TỪ khi vẫn không vừa — cùng luật với chip trạng thái.
+        x_tra = max(0, min(int(x1), w - 1))
+        rong_toi_da = max(24, w - x_tra - 2)
+        while size > 9 and self._do_rong_chu(text, size)[0] + 2 * le > rong_toi_da:
+            size -= 1
+        if self._do_rong_chu(text, size)[0] + 2 * le > rong_toi_da:
+            text = self._cat_theo_tu(text, size, max(8, rong_toi_da - 2 * le))
+            if not text:
+                return
+        w_chu, h_chu = self._do_rong_chu(text, size)
+        cao = h_chu + 8
+        xa = min(x_tra + w_chu + 2 * le, w - 1)
+        ya = y1 - 4
+        if ya - cao < 0:
+            return
+        hud_style.ve_panel_tron(img, x_tra, ya - cao, xa, ya, mau=mau, alpha=0.92,
+                                ban_kinh=min(cao // 2, 14))
+        self._chu(img, text, (x_tra + le, ya - cao + 4), hud_style.MAU_CHU, size)
+
+    def _ngat_dong(self, text, size, rong_toi_da):
+        """Ngắt `text` thành các dòng vừa `rong_toi_da` (theo TỪ, không cắt giữa từ)."""
+        dong, hien = [], ""
+        for tu in text.split():
+            thu = f"{hien} {tu}".strip()
+            if hien and self._do_rong_chu(thu, size)[0] > rong_toi_da:
+                dong.append(hien)
+                hien = tu
+            else:
+                hien = thu
+        if hien:
+            dong.append(hien)
+        return dong
+
+    def _cat_theo_tu(self, text, size, rong_toi_da):
+        """Bỏ dần TỪ ở cuối cho tới khi vừa `rong_toi_da`; trả "" nếu từ đầu tiên đã quá rộng.
+
+        Vì sao không cắt theo ký tự: `text[:-2]` biến "…TRÙNG KHUÔN MẶT" thành "…TRÙNG KHUÔN M" —
+        người đọc thấy một từ cụt và không biết đó là cắt chữ hay lỗi font. Câu cảnh báo là thứ
+        đi vào video nộp bài, nên cắt phải rơi vào ranh giới từ.
+        """
+        tu = text.split()
+        while tu:
+            ung = " ".join(tu)
+            if self._do_rong_chu(ung, size)[0] <= rong_toi_da:
+                return ung
+            tu.pop()
+        return ""
+
+    def _bo_cuc_chip(self, text, size, rong_toi_da, toi_da_dong=2, le=14, dem=4, khe=10, w=640,
+                     toi_da_rong=None):
+        """Chọn (cỡ chữ, các dòng) cho chip: ưu tiên giữ NGUYÊN CÂU trong ≤ `toi_da_dong` dòng.
+
+        Vì sao không cắt bớt chữ ngay: câu cảnh báo dài nhất ("KHÔNG PHẢI VẬT — VÙNG ĐANG BÁM TRÙNG
+        KHUÔN MẶT") và lý do của re-ID ("(BO: ung vien trung KHUON MAT)") — cắt đuôi là cắt đúng
+        phần giải thích tại sao hệ không nhận lại. Ngắt 2 dòng rồi thu cỡ chữ giữ được cả hai.
+        Chỉ khi vẫn không vừa ở cỡ nhỏ nhất mới cắt theo TỪ.
+        """
+        for size_thu in range(int(size), max(9, int(round(size * 0.7))) - 1, -1):
+            dong = self._ngat_dong(text, size_thu, rong_toi_da)
+            if len(dong) <= toi_da_dong:
+                return size_thu, dong
+        cuoi = max(9, int(round(size * 0.7)))
+        da_cat = self._cat_theo_tu(text, cuoi, rong_toi_da)
+        if not da_cat:
+            return cuoi, []
+        return cuoi, self._ngat_dong(da_cat, cuoi, rong_toi_da)[:toi_da_dong]
+
+    def _ve_chip_trang_thai(self, img, text, mau, mau_chu=None):
+        """Chip trạng thái ở ĐÁY khung (chỗ thanh điều khiển của ảnh mẫu), căn giữa.
+
+        Chỉ gọi khi CÓ việc để nói (mất dấu / đang tìm lại / chưa xác minh). Chấm màu bên trái +
+        nền tối bo tròn, để câu này không lẫn với "thông số" ở thanh trên.
+        """
+        h, w = img.shape[:2]
+        le, dem, khe = 14, 4, 10
+        # Bề rộng khả dụng: trừ ĐỦ 2 lề ngoài + 2 đệm trong + chấm + khe chấm↔chữ. Thiếu một khoản là
+        # panel chạm biên và chữ bị cắt ở khung hẹp (ảnh soi 11-12: "…TRÙNG KHUÔN MẶT" cụt chữ "T").
+        rong_toi_da = w - 2 * _LE_HUD - 2 * le - 2 * dem - 4 - khe
+        size, dong = self._bo_cuc_chip(text, self._font_size, rong_toi_da, le=le, dem=dem,
+                                       khe=khe, w=w)
+        if not any("".join(dong).strip()):
+            return                          # không còn gì để nói ⇒ không vẽ chip rỗng
+        rong_chu = max(self._do_rong_chu(d, size)[0] for d in dong) if dong else 0
+        cao_dong = self._do_rong_chu(dong[0], size)[1] + 4
+        cao = cao_dong * len(dong) + 14
+        rong = min(rong_chu + 2 * le + 2 * dem + 4 + khe, w - 2 * _LE_HUD)
+        x1 = max(_LE_HUD, (w - rong) // 2)
+        y2 = h - _LE_DUOI
+        y1 = y2 - cao
+        if y1 < 0:
+            return
+        hud_style.ve_panel_tron(img, x1, y1, x1 + rong, y2, alpha=0.80, ban_kinh=min(cao // 2, 18))
+        hud_style.ve_cham_tron(img, x1 + le + dem, (y1 + y2) // 2, max(3, self._font_size // 5), mau)
+        x_chu = x1 + le + dem + 4 + khe
+        for i, d in enumerate(dong):
+            self._chu(img, d, (x_chu, y1 + 7 + i * cao_dong), mau_chu or hud_style.MAU_CHU, size)
+
+    def ve_goi_y(self, img, text):
+        """Dòng gợi ý phím (nhỏ, mờ) ngay DƯỚI thanh thông số.
+
+        Thay `cv2.putText(_HINT_TRACK, (8, 50))` của `smooth_display`/`live_pipeline`: với HUD mới,
+        y=50 rơi vào đúng thanh thông số ⇒ chữ ASCII trắng đè lên chữ thanh. Gợi ý phím là thông tin
+        phụ nên để mờ, và nằm dưới đáy thanh (đo bằng `_day_thanh_tren`, tự đúng khi đổi cỡ chữ).
+        """
+        size = max(9, int(round(self._font_size * 0.68)))
+        self._chu(img, text, (_LE_HUD, self._day_thanh_tren()), hud_style.MAU_CHU_MO, size)
+
     def _draw_lost_banner(self, img, tu_tim_lai=None):
         """Banner giữa khung khi mất dấu — để người xem biết hệ thống ĐANG mất dấu,
         không phải đang bám đúng (mask rỗng mà im lặng là phản hồi gây hiểu nhầm).
@@ -616,39 +1067,30 @@ class Visualizer:
         # Câu phải KHỚP khả năng thật (ticket #43): không có re-ID thì đừng hứa "tự tìm lại",
         # chỉ nói việc người dùng phải làm.
         text = lost_banner_text(tu_tim_lai, co_font=self._font_path is not None)
-        if self._font_path is not None:
-            _pil_put_text(img, text, _centered_org(img, text, self._font_path,
-                                                    self._font_size + 6),
-                          self._font_path, self._font_size + 6, _COLOR_LOST)
-        else:
-            cv2.putText(img, text, _centered_org_cv(img, text, 0.7), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.7, _COLOR_LOST, 2, cv2.LINE_AA)
-
-    def _draw_hud(self, img, score, fps=None):
-        """Vẽ HUD 3 dòng: FPS, độ trễ, điểm tin cậy (tiếng Việt qua PIL nếu có font)."""
-        for i, text in enumerate(self.hud_lines(score,
-                                               self.effective_fps if fps is None else fps,
-                                               self.mean_latency_ms)):
-            self._put_text(img, text, (8, 20 + 20 * i))
+        # 11-12: không còn chữ trần giữa khung (chồng lên vật đúng lúc người xem đang tìm nó) ⇒
+        # xuống thành CHIP ở đáy, cùng vị trí và cùng kiểu với các chip trạng thái khác.
+        self._ve_chip_trang_thai(img, text, _COLOR_LOST)
 
     def hud_lines(self, score, fps, ms):
-        """Nội dung 3 dòng HUD — hàm thuần để test không cần pixel.
+        """Ba dòng HUD dạng văn bản — TƯƠNG THÍCH (11-12: HUD vẽ dạng thanh, không dùng hàm này).
 
-        Điểm tin cậy (`object_score_logits` của SAM 2) giúp người dùng so sánh các lần
-        chọn đối tượng: ô chứa đối tượng thật thường có điểm cao hơn vùng nền.
+        Giữ lại vì nó là API đã có test và caller ngoài có thể đọc. Từ 11-12 nhãn của ô thứ ba là
+        **"Điểm mô hình"**: score là logits thô của SAM 2 (âm được — đo 24-11: frame bám đúng trung
+        vị 3,85 / p05 0,76, ô phủ mặt −0,54…−1,00), KHÔNG phải xác suất trong 0..1 ⇒ gọi nó là
+        "độ tin cậy" là bịa một đại lượng hệ không có.
         """
         if self._font_path is not None:
             return [f"FPS: {fps:.1f}",
                     f"Độ trễ: {ms:.0f} ms/frame",
-                    f"Điểm tin cậy: {score:.1f}"]
+                    f"Điểm mô hình: {score:.2f}"]
         return [f"FPS: {fps:.1f}",
                 f"Tre: {ms:.0f} ms/frame",
-                f"Diem tin cay: {score:.1f}"]
+                f"Diem mo hinh: {score:.2f}"]
 
     def _put_text(self, img, text, org):
-        """Vẽ 1 dòng text: PIL (đủ tiếng Việt) nếu có font, cv2.putText nếu không."""
+        """TƯƠNG THÍCH: một dòng chữ cỡ/màu mặc định. Mọi đường mới dùng `_chu`."""
         if self._font_path is not None:
-            _pil_put_text(img, text, org, self._font_path, self._font_size, _COLOR_TEXT)
+            self._chu(img, text, org, _COLOR_TEXT)
         else:
             cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                         _COLOR_TEXT, 2, cv2.LINE_AA)

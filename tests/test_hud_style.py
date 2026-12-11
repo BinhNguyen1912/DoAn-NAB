@@ -1,0 +1,189 @@
+"""Test HUD style dùng chung (11-12-2026): primitive vẽ phải CHỊU được đầu vào hỏng.
+
+Vì sao có file này: `hud_style` được gọi trên ĐƯỜNG LIVE mỗi frame. Nguồn live từng trả bbox rỗng
+(`0,0,0,0`), bbox vượt khung (VOS co giãn theo mask), và khung nhỏ 320×240 trong test. Một
+`cv2.ellipse` với bán kính âm hay một `range()` với bước 0 sẽ NÉM lỗi ⇒ giết cả phiên chỉ vì ô hỏng.
+"""
+import numpy as np
+import pytest
+
+from src import hud_style as hs
+
+
+def _anh(h=240, w=320):
+    return np.full((h, w, 3), 40, dtype=np.uint8)
+
+
+def _khac_nen(img, vung=None):
+    vung = img if vung is None else vung
+    return (vung != 40).any()
+
+
+class TestChiuDuocDauVaoHong:
+    @pytest.mark.parametrize("hop", [(0, 0, 0, 0), (10, 10, 10, 10), (-50, -50, 10, 10),
+                                     (300, 230, 999, 999), (5, 5, 4, 4)])
+    def test_cac_primitive_khong_nem_voi_hop_hong(self, hop):
+        img = _anh()
+        x1, y1, x2, y2 = hop
+        hs.ve_panel_tron(img, x1, y1, x2, y2)
+        hs.ve_o_vien_tron(img, x1, y1, x2, y2)
+        hs.ve_o_net_dut_tron(img, x1, y1, x2, y2)
+        assert img.shape == (240, 320, 3)
+
+    def test_o_1px_khong_ve_gi(self):
+        img = _anh()
+        hs.ve_o_vien_tron(img, 50, 50, 51, 51)
+        hs.ve_o_net_dut_tron(img, 50, 50, 51, 51)
+        assert np.array_equal(img, _anh())
+
+    def test_net_dut_dai_0_khong_nem(self):
+        img = _anh()
+        hs.ve_o_net_dut_tron(img, 20, 20, 120, 120, dai=0)
+        assert img.shape == (240, 320, 3)
+
+    def test_chi_ve_o_khung_demo(self):
+        """Góc ngắm chỉ vẽ ở cỡ khung demo (≥ 480×360). Khung nhỏ hơn thì BỎ: thanh thông số đã phủ
+        kín dải trên, góc ngắm chỉ chồng lên panel (ảnh soi 11-12 ở 320×240 và 160×120)."""
+        to = np.full((480, 640, 3), 40, np.uint8)
+        hs.ve_goc_ngam(to)
+        assert _khac_nen(to)
+        for h, w in ((240, 320), (120, 160), (40, 40)):
+            nho = np.full((h, w, 3), 40, np.uint8)
+            hs.ve_goc_ngam(nho)
+            assert np.array_equal(nho, np.full((h, w, 3), 40, np.uint8)), f"vẫn vẽ góc ở {w}×{h}"
+
+
+class TestMauSac:
+    def test_o_vien_tron_dung_mau_xanh_khi_binh_thuong(self):
+        img = _anh()
+        hs.ve_o_vien_tron(img, 50, 50, 150, 150, mau=hs.MAU_BOX)
+        canh_tren = img[50, 70:130]
+        # xanh lá: G nổi trội rõ so với R và B
+        assert (canh_tren[:, 1] > 150).any()
+        assert canh_tren[:, 1].max() > canh_tren[:, 2].max()
+
+    def test_o_net_dut_dung_mau_canh_bao_va_de_lai_khoang_trong(self):
+        img = _anh()
+        hs.ve_o_net_dut_tron(img, 40, 40, 200, 160)
+        hang = img[40, 50:190]
+        do = hang[:, 2] > 150
+        assert do.any()
+        # nét ĐỨT: phải có khoảng trống giữa các nét, không phải đường liền
+        assert (~do).any(), "vẽ thành nét liền ⇒ mất nghĩa 'ô chưa được kiểm'"
+
+    def test_panel_ban_trong_suot_khong_xoa_hinh(self):
+        img = np.full((100, 200, 3), 200, np.uint8)      # nền sáng
+        hs.ve_panel_tron(img, 10, 10, 190, 60, mau=hs.MAU_PANEL, alpha=0.7)
+        trong = img[25:45, 30:170].astype(int)
+        assert trong.mean() < 200, "panel không tối đi ⇒ không đọc được chữ trắng"
+        assert trong.mean() > 40, "panel tô ĐẶC ⇒ che mất vật đi qua dưới thanh HUD"
+
+
+class TestBoGoc:
+    def test_goc_bo_khong_bi_to(self):
+        """Bo góc phải THẬT: pixel ở góc hộp còn nguyên nền."""
+        img = _anh()
+        hs.ve_panel_tron(img, 20, 20, 220, 100)
+        assert np.array_equal(img[20, 20], np.array([40, 40, 40], np.uint8))
+        assert not np.array_equal(img[60, 120], np.array([40, 40, 40], np.uint8))
+
+    def test_ban_kinh_lon_hon_hop_khong_nem(self):
+        img = _anh()
+        hs.ve_panel_tron(img, 20, 20, 60, 40, ban_kinh=999)
+        assert img.shape == (240, 320, 3)
+
+
+class TestChipKhongTranKhung:
+    """Chip cảnh báo dài KHÔNG được cắt cụt ở biên khung (ảnh soi 11-12: câu "KHÔNG PHẢI VẬT — VÙNG
+    ĐANG BÁM TRÙNG KHUÔN MẶT" bị cụt giữa từ ở khung 640 px, cỡ chữ 24)."""
+
+    @pytest.mark.parametrize("cau", [
+        "MẤT DẤU — chờ vật vào lại khung",
+        "KHÔNG PHẢI VẬT — VÙNG ĐANG BÁM TRÙNG KHUÔN MẶT",
+        "CHƯA XÁC MINH  ·  c: vẫn đúng   r: chọn lại",
+        "ĐANG TÌM LẠI... (chua co ung vien — kiem tra vat chon co cham mep khung)",
+    ])
+    @pytest.mark.parametrize("co", [16, 24, 32])
+    def test_chip_luon_nam_trong_khung(self, cau, co):
+        from src.visualizer import Visualizer
+
+        viz = Visualizer(font_size=co)
+        img = np.full((480, 640, 3), 40, np.uint8)
+        viz._ve_chip_trang_thai(img, cau, hs.MAU_CANH_BAO)
+        d = (img != 40).any(axis=2)
+        xs = np.nonzero(d)[1]
+        # chip + lề: không chạm 2 mép (trước khi sửa, chữ TRÀN ra ngoài và bị cắt mất đuôi câu)
+        assert xs.min() >= 8 and xs.max() <= 640 - 9, f"chip tràn khung: {xs.min()}..{xs.max()}"
+
+
+class TestCatChuTheoTu:
+    """Câu cảnh báo dài phải CẮT Ở RANH GIỚI TỪ, không cắt giữa từ (bản đầu `text[:-2]` biến
+    "…TRÙNG KHUÔN MẶT" thành "…TRÙNG KHUÔN M", đọc như lỗi font)."""
+
+    @pytest.mark.parametrize("co", [16, 24, 32])
+    @pytest.mark.parametrize("rong", [200, 320, 640])
+    def test_dong_cuoi_luon_la_tu_tron_ven(self, co, rong):
+        from src.visualizer import Visualizer
+
+        viz = Visualizer(font_size=co)
+        cau = ("KHÔNG PHẢI VẬT — VÙNG ĐANG BÁM TRÙNG KHUÔN MẶT "
+               "(BO: ung vien trung KHUON MAT) rat dai")
+        _size, dong = viz._bo_cuc_chip(cau, co, rong - 60)
+        if not dong:
+            pytest.skip("không đủ chỗ cho một từ — chip sẽ không vẽ")
+        tu_goc = set(cau.split())
+        for d in dong:
+            assert set(d.split()) <= tu_goc, f"dòng có từ bị cắt cụt: {d!r}"
+
+    def test_khong_ve_chip_rong_khi_het_cho(self):
+        from src.visualizer import Visualizer
+
+        viz = Visualizer(font_size=32)
+        img = _anh()
+        viz._ve_chip_trang_thai(img, "MỘT CÂU RẤT DÀI " * 6, hs.MAU_CANH_BAO)
+        assert img.shape == (240, 320, 3)      # không ném khi không còn gì để vẽ
+
+
+class TestChipTrenOKhongTranKhung:
+    """Clip e2e của repo là 160×120 ⇒ chip tên đối tượng dễ tràn mép phải và bị cắt cụt
+    (ảnh soi 11-12: "Đối tượng #1 · 0.65" mất đuôi)."""
+
+    @pytest.mark.parametrize("w,h", [(160, 120), (320, 240), (640, 480)])
+    @pytest.mark.parametrize("x1", [0, 40, 300])
+    def test_chip_nam_trong_khung(self, w, h, x1):
+        from src.visualizer import Visualizer
+
+        viz = Visualizer(font_size=24)
+        img = np.full((h, w, 3), 40, np.uint8)
+        viz._ve_chip_tren_o(img, x1, 60, viz.nhan_doi_tuong(0.65), hs.MAU_BOX, True)
+        d = (img != 40).any(axis=2)
+        xs = np.nonzero(d)[1]
+        assert len(xs) == 0 or xs.max() <= w - 2, f"chip tràn khung {w}px: max x = {xs.max()}"
+
+
+def _res_sao(score=3.85):
+    """TrackingResult tối giản để `consume()` có số đo (dùng cho test render thuần)."""
+    from src.tracker_engine import TrackingResult
+
+    return TrackingResult(frame_idx=0, mask=None, bbox=(0, 0, 0, 0), score=score, elapsed_ms=120.0)
+
+
+class TestThanhThongSoKhongCatGiua:
+    """Thanh thông số ở khung hẹp (clip e2e 160×120): chỉ vẽ ô VỪA, không để dấu `|` treo cuối
+    thanh và panel không được rộng hơn nội dung (ảnh soi 11-12)."""
+
+    @pytest.mark.parametrize("w,h", [(160, 120), (320, 240), (640, 480)])
+    def test_khong_de_dau_ngan_treo(self, w, h):
+        from src.visualizer import Visualizer
+
+        viz = Visualizer(font_size=12 if w < 320 else 16)
+        img = np.full((h, w, 3), 40, np.uint8)
+        viz.consume(_res_sao(score=3.85))
+        viz._ve_thanh_tren(img, score=3.85, fps=8.4, tuoi_mask_ms=210)
+        d = (img != 40).any(axis=2)
+        # mép phải của panel phải có nội dung sát đó, không phải panel rỗng dài
+        ys, xs = np.nonzero(d)
+        if len(xs) == 0:
+            return
+        # cột cuối có nội dung: cho phép lệch ≤ 1 px do khử răng cưa
+        assert xs.max() <= w - 1

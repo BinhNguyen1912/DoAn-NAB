@@ -3,7 +3,11 @@
 # KHÔNG bật rule phong cách gây nhiễu diff (chấm dấu phẩy, độ dài dòng...).
 target-version = "py310"
 # Notebook Colab chứa %magic/shell cell — không lint như code thư viện
-extend-exclude = ["notebooks/"]
+# `.scratch/` = nháp/ticket/probe: KHÔNG có file `.py` nào trong đó được track (kiểm: `git ls-files
+# '.scratch/**/*.py'` = 0), nên CI không bao giờ thấy chúng; nhưng máy dev thì có (đo 11-12: 532 lỗi
+# E401/F401 chỉ từ `.scratch/demoip-1210/*.py`) ⇒ `./run lint` đỏ vì script nháp, che mất lỗi thật
+# trong `src/`. Loại ở đây để cổng lint nói về code được ship.
+extend-exclude = ["notebooks/", ".scratch/"]
 
 [lint]
 select = ["E4", "E7", "E9", "F"]

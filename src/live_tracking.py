@@ -44,7 +44,7 @@ from src.open_vocab_detector import OpenVocabDetector
 from src.track_identity import NeoDanhTinh, cos_voi_neo
 from src.light_tracker import DEFAULT_MAX_MAD, LkBoxTracker, shift_mask, warp_mask
 from src.mask_filter import MaskSmoother, mask_iou
-from src.live_pipeline import _OVERLAY_ALPHA, _OVERLAY_COLOR_BOX, _OVERLAY_COLOR_MASK
+from src.live_pipeline import _OVERLAY_ALPHA, _OVERLAY_COLOR_MASK
 from src.video_source import looks_like_file, open_video_source
 from src.url_safe import an_userinfo
 
@@ -2339,6 +2339,8 @@ class LiveTrackingSession:
         # 24-11: "chưa xác minh" — VẪN vẽ, nhưng khác kiểu (cùng luật với `visualizer.render`).
         chua_xac_minh = (bool(self._stats.chua_xac_minh) and not khong_bang_chung
                          and mask is not None and bool(mask.any()))
+        from src import hud_style   # 11-12: cùng bảng màu/primitives với đường CLI
+
         if mask is not None and mask.any() and not khong_bang_chung:
             if chua_xac_minh:
                 self._ve_vien_mask(img, mask)
@@ -2354,7 +2356,8 @@ class LiveTrackingSession:
         if not khong_bang_chung and not chua_xac_minh:
             x1, y1, x2, y2 = [int(v) for v in result.bbox]
             if x2 > x1 and y2 > y1:
-                cv2.rectangle(img, (x1, y1), (x2, y2), _OVERLAY_COLOR_BOX, 2)
+                # 11-12: cùng kiểu ô với CLI (bo tròn, xanh) — hai đường demo phải nhìn như một hệ.
+                hud_style.ve_o_vien_tron(img, x1, y1, x2, y2, mau=hud_style.MAU_BOX, do_day=2)
 
             # QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12, yêu cầu người dùng: "bỏ hết các đường tím
             # đi ... cho đỡ giựt"). Không còn nhánh nào vẽ polyline; `show_trajectory` chỉ còn là
@@ -2362,45 +2365,145 @@ class LiveTrackingSession:
             # báo cáo còn dựng được; muốn vẽ lại trên HUD phải viết code mới, kèm đo độ giật.
         elif chua_xac_minh:
             # Ô nét đứt + nhãn, KHÔNG quỹ đạo (quỹ đạo = dấu vết của vật ĐANG được kiểm).
-            from src.visualizer import _COLOR_NGHI, ve_o_net_dut
+            from src.visualizer import _COLOR_XAC_NHAN
 
             x1, y1, x2, y2 = [int(v) for v in result.bbox]
             if x2 > x1 and y2 > y1:
-                ve_o_net_dut(img, x1, y1, x2, y2)
+                hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_XAC_NHAN)
                 cv2.putText(img, "CHUA XAC MINH", (x1, max(18, y1 - 6)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, _COLOR_NGHI, 2)
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, _COLOR_XAC_NHAN, 2)
         elif dang_nghi and not bam_mat:
             # 28-11: cổng MẶT chặn cả nhánh này. Hai cổng có thể cùng bật (`IdentityWatch` latch +
             # mask còn nên `lost = 0`): thiếu `not bam_mat` là ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp
             # đồng "bam_mat ⇒ không vẽ ô" (review độc lập 28-11).
             # import trong hàm: tránh vòng import nặng (visualizer cũng import ngược live_tracking)
-            from src.visualizer import _COLOR_NGHI, ve_o_net_dut
+            from src.visualizer import _COLOR_NGHI
 
             x1, y1, x2, y2 = [int(v) for v in result.bbox]
             if x2 > x1 and y2 > y1:
-                ve_o_net_dut(img, x1, y1, x2, y2)
-                cv2.putText(img, "NGHI", (x1, max(18, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, _COLOR_NGHI, 2)
+                hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_NGHI)
 
-        hud = (f"LIVE {self._stats.measured_fps:.1f}fps | VOS {self._stats.vos_fps:.1f}fps "
-               f"{self._stats.vos_ms:.0f}ms | LK {self._stats.lk_ms:.1f}ms")
+        # 11-12: thanh thông số dạng "trình phát" giống ĐƯỜNG CLI (cùng `hud_style`). Chữ vẫn là
+        # ASCII vì `cv2.putText`/Hershey không có glyph dấu tiếng Việt — nhãn dùng tiếng Anh ngắn
+        # ("LIVE", "VOS", "LK") đúng như số liệu người vận hành đã quen đọc ở panel web.
+        # "—" cho số CHƯA ĐO ĐƯỢC: in "VOS 0.0/s · Model 0 ms" ở frame đầu là bịa một phép đo
+        # (bẫy 0/None, AGENTS §6) và làm người vận hành tưởng model chết.
+        def _so(v, fmt):
+            return fmt.format(v) if v and float(v) > 0 else "—"
+
+        self._ve_thanh_stats(img, [
+            ("LIVE", _so(self._stats.measured_fps, "{:.1f}")),
+            ("VOS", _so(self._stats.vos_fps, "{:.1f}/s")),
+            ("Model", _so(self._stats.vos_ms, "{:.0f} ms")),
+            ("LK", _so(self._stats.lk_ms, "{:.1f} ms")),
+        ])
+        # Chip trạng thái ở đáy: chỉ khi CÓ việc để nói (giống `visualizer.render`).
         if bam_mat:
             # Nói ĐÚNG việc hệ đang thấy, không mời bấm phím: cổng không latch, vật/mặt ra khỏi vùng
-            # bám là bước sau vẽ lại. ASCII vì font Hershey không có dấu.
-            hud += " | VUNG BAM TRUNG KHUON MAT - khong phai vat da chon"
+            # bám là bước sau vẽ lại.
+            self._chip_trang_thai(img, "KHONG PHAI VAT - VUNG BAM TRUNG KHUON MAT",
+                                  hud_style.MAU_CANH_BAO)
         elif khong_bang_chung:
-            # Khắc lên CHÍNH ẢNH, không chỉ panel: panel có thể không ai nhìn khi đang chiếu.
             if self._stats.bam == "nghi_doi_tuong":
-                hud += " | NGHI DOI TUONG (o nhay) — chon lai hoac XAC NHAN"
+                self._chip_trang_thai(img, "NGHI DOI TUONG - chon lai hoac XAC NHAN",
+                                      hud_style.MAU_CANH_BAO)
             else:
-                hud += f" | KHONG CO BANG CHUNG ({self._stats.bam_ly_do})"
+                self._chip_trang_thai(img, f"KHONG CO BANG CHUNG ({self._stats.bam_ly_do})",
+                                      hud_style.MAU_CANH_BAO)
         elif chua_xac_minh:
-            hud += " | CHUA XAC MINH — bam XAC NHAN neu dung vat"
-        if self._stats.lost_streak:
-            hud += f" | LOST {self._stats.lost_streak}"
-        # ASCII (không dấu) là BẮT BUỘC: cv2.putText/Hershey không render được dấu tiếng Việt
-        cv2.putText(img, hud, (8, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+            self._chip_trang_thai(img, "CHUA XAC MINH - bam XAC NHAN neu dung vat",
+                                  hud_style.MAU_XAC_NHAN)
+        elif self._stats.lost_streak:
+            self._chip_trang_thai(img, f"MAT DAU - cho vat vao lai khung ({self._stats.lost_streak})",
+                                  hud_style.MAU_CANH_BAO)
         return img
+
+    @staticmethod
+    def _ve_thanh_stats(img, o, font_scale=0.5, le=8):
+        """Thanh thông số (panel tối bo tròn) cho ĐƯỜNG WEB — dựng bằng cv2 thuần.
+
+        Vì sao không dùng `Visualizer._ve_thanh_tren`: worker không có `Visualizer` (nó vẽ trên
+        thread publish, không có font TTF/PIL được bảo đảm) và mọi chữ ở đây là ASCII. Dùng chung
+        `hud_style` cho nền/màu để hai đường vẫn nhìn như một hệ.
+        """
+        from src import hud_style
+
+        chu = [f"{n} {g}" for n, g in o]
+        rong_chu = [cv2.getTextSize(c, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0] for c in chu]
+        cao_chu = cv2.getTextSize("Ag", cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][1]
+        cao = cao_chu + 14
+        # 11-12 (review P2-3): KHUNG HẸP phải cắt bớt ô, không được tràn. Đo: 4 ô cần 367 px
+        # ⇒ khung 320 tràn 55 px, khung 160 tràn 215 px; OpenCV cắt im lặng nên chữ cụt giữa từ
+        # và panel rộng hơn nội dung. Đây đúng luật `Visualizer._ve_thanh_tren` đã dùng cho CLI
+        # (`rong_toi_da`, bỏ ô cuối) — hai đường vẽ phải cùng năng lực.
+        w_khung = img.shape[1]
+        rong_toi_da = w_khung - 2 * le
+        giu, rong_chu_giu = [], []
+        tong = 0
+        for i, (c, rc) in enumerate(zip(chu, rong_chu)):
+            them = rc + (18 if i < len(chu) - 1 else 0)
+            if tong + them > rong_toi_da - 2 * le:
+                break
+            giu.append(c)
+            rong_chu_giu.append(rc)
+            tong += them
+        if not giu:
+            return
+        tong = sum(rong_chu_giu) + 18 * (len(giu) - 1) + 2 * le
+        hud_style.ve_panel_tron(img, le, le // 2, le + tong, le // 2 + cao, ban_kinh=cao // 2)
+        x = le + le
+        y_text = le // 2 + (cao + cao_chu) // 2 - 2
+        for i, c in enumerate(giu):
+            cv2.putText(img, c, (x, y_text), cv2.FONT_HERSHEY_SIMPLEX, font_scale,
+                        hud_style.MAU_CHU, 1, cv2.LINE_AA)
+            x += rong_chu_giu[i]
+            if i < len(giu) - 1:
+                x += 9
+                cv2.line(img, (x, le // 2 + cao // 3), (x, le // 2 + 2 * cao // 3),
+                         (96, 96, 100), 1, cv2.LINE_AA)
+                x += 9
+
+    @staticmethod
+    def _chip_trang_thai(img, text, mau, font_scale=0.5, le_duoi=14):
+        """Chip trạng thái căn giữa ở ĐÁY khung cho đường web (cùng vị trí với CLI)."""
+        from src import hud_style
+
+        h, w = img.shape[:2]
+        (w_chu, h_chu), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+        le, khe = 12, 10
+        # 11-12 (review P2-3): chip trạng thái dài nhất ("KHONG PHAI VAT - VUNG BAM TRUNG
+        # KHUON MAT") rộng 336 px ⇒ khung 320/160 tràn. Panel đã `min(..., w-16)` nhưng CHỮ vẫn
+        # vẽ nguyên chuỗi ⇒ chữ tràn ra ngoài panel rồi bị OpenCV cắt im lặng. Thu cỡ chữ cho
+        # vừa (cùng tinh thần `_bo_cuc_chip` của CLI); hết cách mới cắt theo TỪ.
+        #
+        # Khung quá nhỏ thì BỎ chip thay vì vẽ chữ 4 px không đọc được: dưới ~24 px bề rộng nội
+        # dung thì không còn gì để đọc (đo: khung 40 px cho `toi_da` ≈ 0). Bỏ = không vẽ gì, KHÔNG
+        # phải vẽ tràn (OpenCV cắt im lặng ⇒ chữ cụt giữa từ mà không ai biết).
+        toi_da = w - 2 * 8 - 2 * le - 4 - khe
+        if toi_da < 24:
+            return
+        co = float(font_scale)
+        while w_chu > toi_da and co > 0.32:
+            co = round(co - 0.04, 2)
+            w_chu, h_chu = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, co, 1)[0]
+        if w_chu > toi_da:                     # vẫn không vừa ⇒ cắt theo TỪ, thêm dấu "…"
+            tu = text.split(" ")
+            while tu and cv2.getTextSize(" ".join(tu) + "...", cv2.FONT_HERSHEY_SIMPLEX,
+                                         co, 1)[0][0] > toi_da:
+                tu.pop()
+            text = (" ".join(tu) + "...") if tu else "..."
+            w_chu, h_chu = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, co, 1)[0]
+        rong = min(w_chu + 2 * le + 4 + khe, w - 2 * 8)
+        cao = h_chu + 12
+        x1 = max(8, (w - rong) // 2)
+        y2 = h - le_duoi
+        y1 = y2 - cao
+        if y1 < 0:
+            return
+        hud_style.ve_panel_tron(img, x1, y1, x1 + rong, y2, alpha=0.80, ban_kinh=min(cao // 2, 16))
+        hud_style.ve_cham_tron(img, x1 + le, (y1 + y2) // 2, 4, mau)
+        cv2.putText(img, text, (x1 + le + 4 + khe, y1 + 4 + h_chu), cv2.FONT_HERSHEY_SIMPLEX,
+                    co, hud_style.MAU_CHU, 1, cv2.LINE_AA)
 
     # ------------------------------------------------------------------ ghi ra đĩa
 

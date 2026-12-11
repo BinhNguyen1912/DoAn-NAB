@@ -16,9 +16,9 @@ def _frame(h=240, w=320, color=(40, 40, 40)):
 
 
 def _result(frame_idx=0, bbox=(200, 200, 220, 220), mask_box=(100, 150, 140, 190),
-            score=0.9, elapsed_ms=500.0):
+            score=0.9, elapsed_ms=500.0, shape=(240, 320)):
     """TrackingResult với mask nằm ở vùng riêng, lệch khỏi bbox để tách lớp overlay."""
-    mask = np.zeros((240, 320), dtype=bool)
+    mask = np.zeros(shape, dtype=bool)
     if mask_box is not None:
         x1, y1, x2, y2 = mask_box
         mask[y1:y2, x1:x2] = True
@@ -31,12 +31,16 @@ BG = np.array([40, 40, 40])
 
 
 class TestHud:
-    def test_hud_dong_thu_ba_hien_diem_tin_cay(self):
-        """HUD phải hiện điểm tin cậy — để người dùng so sánh các lần chọn (18-10)."""
+    def test_hud_dong_thu_ba_hien_diem_mo_hinh(self):
+        """Dòng thứ ba là ĐIỂM MÔ HÌNH (11-12), không phải "độ tin cậy".
+
+        Score là logits thô của SAM 2 (âm được — đo 24-11: ô phủ mặt −0,54…−1,00) nên gọi nó là
+        "độ tin cậy" là bịa một đại lượng trong 0..1 mà hệ không có.
+        """
         lines = Visualizer().hud_lines(score=8.26, fps=0.2, ms=5047.0)
         assert len(lines) == 3
-        assert "Điểm tin cậy" in lines[2]
-        assert "8.3" in lines[2]
+        assert "Điểm mô hình" in lines[2]
+        assert "8.26" in lines[2]
 
     def test_hud_giu_nguyen_fps_va_do_tre(self):
         lines = Visualizer().hud_lines(score=8.26, fps=0.2, ms=5047.0)
@@ -185,6 +189,148 @@ class TestGhiVideo:
             score=0.9, elapsed_ms=500.0,
         )
 
+    def test_video_raw_giu_frame_nguon_truoc_overlay(self, monkeypatch, tmp_path):
+        """Video raw phải giữ đúng pixel nguồn, còn video HUD vẫn ghi overlay như trước."""
+        writers = []
+
+        class FakeWriter:
+            def __init__(self, *_args):
+                self.frames = []
+                writers.append(self)
+
+            def isOpened(self):
+                return True
+
+            def write(self, frame):
+                self.frames.append(frame.copy())
+
+            def release(self):
+                pass
+
+        monkeypatch.setattr("src.visualizer.cv2.VideoWriter", FakeWriter)
+        clock = [0.0]
+
+        def advance_clock():
+            clock[0] += 0.02
+            return clock[0]
+
+        monkeypatch.setattr("src.visualizer.time.monotonic", advance_clock)
+        source_a = _frame(color=(20, 80, 140))
+        source_b = _frame(color=(60, 120, 180))
+        viz = Visualizer()
+        assert viz.open_recorder(str(tmp_path / "hud.mp4"), fps=30,
+                                 pace_realtime=True)
+        assert viz.open_raw_recorder(str(tmp_path / "raw.mp4"), fps=30)
+
+        viz.update(source_a, _result())
+        viz.update(source_b, _result(frame_idx=1))
+
+        assert len(writers) == 2
+        assert len(writers[0].frames) == len(writers[1].frames) == 2
+        assert np.array_equal(writers[1].frames[0], source_a)
+        assert np.array_equal(writers[1].frames[1], source_b)
+        assert not np.array_equal(writers[0].frames[0], source_a)
+        assert viz.raw_recording is True
+        viz.close_recorder()
+
+    def test_recorder_nguon_sach_cho_frame_dau_chua_duoc_tinh_la_da_ghi(self, tmp_path):
+        viz = Visualizer()
+        assert viz.open_raw_recorder(str(tmp_path / "raw.mp4")) is True
+        assert viz.raw_recording is False
+        viz.close_recorder()
+        assert viz.raw_recording is False
+
+    def test_loi_mo_raw_khong_chan_ghi_hud(self, monkeypatch, tmp_path):
+        writers = []
+
+        class FakeWriter:
+            def __init__(self, *_args):
+                if writers:
+                    raise RuntimeError("raw open failed")
+                self.frames = []
+                writers.append(self)
+
+            def isOpened(self):
+                return True
+
+            def write(self, frame):
+                self.frames.append(frame.copy())
+
+            def release(self):
+                pass
+
+        monkeypatch.setattr("src.visualizer.cv2.VideoWriter", FakeWriter)
+        viz = Visualizer()
+        assert viz.open_recorder(str(tmp_path / "hud.mp4"), frame_size=(320, 240))
+        assert viz.open_raw_recorder(str(tmp_path / "raw.mp4"), frame_size=(320, 240)) is False
+
+        viz.update(_frame(), _result())
+
+        assert len(writers[0].frames) == 1
+        assert viz.recording is True
+        assert viz.raw_recording is False
+        viz.close_recorder()
+
+    def test_loi_ghi_raw_khong_chan_render_hud(self, monkeypatch, tmp_path):
+        writers = []
+
+        class FakeWriter:
+            def __init__(self, *_args):
+                self.frames = []
+                self.is_raw = bool(writers)
+                writers.append(self)
+
+            def isOpened(self):
+                return True
+
+            def write(self, frame):
+                if self.is_raw:
+                    raise RuntimeError("raw write failed")
+                self.frames.append(frame.copy())
+
+            def release(self):
+                pass
+
+        monkeypatch.setattr("src.visualizer.cv2.VideoWriter", FakeWriter)
+        viz = Visualizer()
+        viz.open_recorder(str(tmp_path / "hud.mp4"), frame_size=(320, 240))
+        viz.open_raw_recorder(str(tmp_path / "raw.mp4"), frame_size=(320, 240))
+
+        rendered = viz.update(_frame(), _result())
+
+        assert rendered.shape == (240, 320, 3)
+        assert len(writers[0].frames) == 1
+        assert viz.recording is True and viz.raw_recording is False
+        viz.close_recorder()
+
+    def test_close_recorder_van_dong_raw_neu_writer_hud_loi(self, monkeypatch, tmp_path):
+        writers = []
+
+        class FakeWriter:
+            def __init__(self, *_args):
+                self.released = False
+                self.fail_release = len(writers) == 0
+                writers.append(self)
+
+            def isOpened(self):
+                return True
+
+            def release(self):
+                self.released = True
+                if self.fail_release:
+                    raise RuntimeError("HUD release failed")
+
+        monkeypatch.setattr("src.visualizer.cv2.VideoWriter", FakeWriter)
+        viz = Visualizer()
+        viz.open_recorder(str(tmp_path / "hud.mp4"), frame_size=(320, 240))
+        viz.open_raw_recorder(str(tmp_path / "raw.mp4"), frame_size=(320, 240))
+
+        with pytest.raises(RuntimeError, match="HUD release failed"):
+            viz.close_recorder()
+
+        assert all(writer.released for writer in writers)
+        assert viz.recording is False and viz.raw_recording is False
+
     def test_ghi_mo_khong_duong_dan_khong_hop_le_tra_false(self, tmp_path):
         viz = Visualizer()
         assert viz.open_recorder(str(tmp_path / "khong-the" / "x.mp4"),
@@ -237,20 +383,26 @@ class TestChiBaoMatDau:
         assert viz.lost_frames == 3          # tổng số frame mất dấu
         assert viz.consecutive_lost == 1     # chuỗi hiện tại (reset sau frame bắt lại)
 
-    def test_ve_banner_mat_dau_khi_mask_rong(self):
-        """Banner vẽ ở GIỮA khung (không trùng HUD/mask/bbox) — so với frame gốc."""
+    def test_ve_chip_mat_dau_khi_mask_rong(self):
+        """11-12: banner chuyển từ GIỮA khung xuống CHIP ở ĐÁY (chỗ thanh điều khiển của ảnh mẫu).
+
+        Giữa khung là chỗ vật đang ở — chữ trần ở đó che đúng thứ người xem đang tìm.
+        """
         frame = _frame()
         img = Visualizer().update(
             frame, _result(frame_idx=1, bbox=(0, 0, 0, 0), mask_box=None))
-        band = img[100:140, 160:300]   # vùng sạch: không HUD/mask/bbox
-        assert not np.array_equal(band, frame[100:140, 160:300])
+        assert np.array_equal(img[100:140, 160:300], frame[100:140, 160:300]), \
+            "vẫn vẽ chữ giữa khung"
+        assert not np.array_equal(img[189:, 60:260], frame[189:, 60:260]), \
+            "không có chip mất dấu ở đáy"
 
     def test_khong_ve_banner_khi_con_bam(self):
         frame = _frame()
         img = Visualizer().update(frame, _result(frame_idx=0, bbox=(100, 100, 140, 140)))
-        # vùng sạch không có lớp overlay nào → giữ nguyên nền
-        band = img[100:140, 160:300]
-        assert np.array_equal(band, frame[100:140, 160:300])
+        assert np.array_equal(img[100:140, 160:300], frame[100:140, 160:300])
+        # Dải đáy GIỮA khung: chỗ chip trạng thái sẽ chiếm. Hai mép có GÓC NGẮM (trang trí).
+        assert np.array_equal(img[200:, 60:260], frame[200:, 60:260]), \
+            "còn bám mà đã có chip trạng thái"
 
     def test_reset_xoa_bo_dem_mat_dau(self):
         viz = Visualizer()
@@ -409,13 +561,19 @@ class TestKhongVeOChungKhiMatDau:
             viz.update(_frame(), _result(frame_idx=0, bbox=(0, 0, 0, 0), mask_box=None))
         assert viz.consecutive_lost == _BAM_NO_EVIDENCE_FRAMES
         frame = _frame()
-        # bbox KHÁC rỗng (SAM 2 vẫn trả bbox khi mask rỗng) → nếu vẽ thì sẽ thấy viền
-        img = viz.render(frame, _result(frame_idx=1, bbox=(200, 200, 220, 220),
-                                       mask_box=None))
-        # Vùng bbox (200..220) phải NGUYÊN NỀN: không viền ô, không mask. HUD nằm ở góc trên trái
-        # (y ≈ 8–60) nên vùng này sạch.
-        assert np.array_equal(img[200:220, 200:220], frame[200:220, 200:220]), \
-            "mất dấu mà vẫn vẽ ô bao ⇒ banner 'MAT DAU' và ảnh nói hai chuyện ngược nhau"
+        # bbox KHÁC rỗng (SAM 2 vẫn trả bbox khi mask rỗng) → nếu vẽ thì sẽ thấy viền.
+        # 11-12: kiểm bằng ĐIỂM GỌI vẽ ô, không bằng pixel — chip trạng thái ở đáy khung phủ lên
+        # đúng vùng ô trong fixture 240×320 nên so pixel sẽ báo nhầm.
+        from src import hud_style
+        ve_o = []
+        that_o = hud_style.ve_o_vien_tron
+        hud_style.ve_o_vien_tron = lambda *a, **k: (ve_o.append(a[1:5]), that_o(*a, **k))[1]
+        try:
+            viz.render(frame, _result(frame_idx=1, bbox=(200, 200, 220, 220),
+                                      mask_box=None))
+        finally:
+            hud_style.ve_o_vien_tron = that_o
+        assert ve_o == [], "mất dấu mà vẫn vẽ ô bao ⇒ chip 'MẤT DẤU' và ảnh nói hai chuyện ngược nhau"
 
     def test_dung_sai_mot_frame_van_ve_o(self):
         """Dung sai MỘT frame mất dấu là BẮT BUỘC (cùng lý do `MISS_MIN` của watchdog): ẩn ô ngay frame
@@ -423,16 +581,16 @@ class TestKhongVeOChungKhiMatDau:
         viz = Visualizer()
         viz.update(_frame(), _result(frame_idx=0, bbox=(0, 0, 0, 0), mask_box=None))
         frame = _frame()
-        img = viz.render(frame, _result(frame_idx=1, bbox=(200, 200, 220, 220), mask_box=None))
-        assert not np.array_equal(img[200:220, 200:220], frame[200:220, 200:220])
+        img = viz.render(frame, _result(frame_idx=1, bbox=(120, 120, 180, 180), mask_box=None))
+        assert not np.array_equal(img[120:180, 120:180], frame[120:180, 120:180])
 
     def test_ve_lai_khi_co_bang_chung(self):
         viz = Visualizer()
-        viz.update(_frame(), _result(frame_idx=0, bbox=(200, 200, 220, 220)))   # mask non-rỗng
+        viz.update(_frame(), _result(frame_idx=0, bbox=(120, 120, 180, 180)))   # mask non-rỗng
         assert viz.consecutive_lost == 0
         frame = _frame()
-        img = viz.render(frame, _result(frame_idx=1, bbox=(200, 200, 220, 220)))
-        assert not np.array_equal(img[200:220, 200:220], frame[200:220, 200:220]), \
+        img = viz.render(frame, _result(frame_idx=1, bbox=(120, 120, 180, 180)))
+        assert not np.array_equal(img[120:180, 120:180], frame[120:180, 120:180]), \
             "có bằng chứng mà không vẽ ô ⇒ test vô nghĩa"
 
 
@@ -484,7 +642,9 @@ class TestHudNoiDungKhiVeto:
     def _render(self, monkeypatch, **kw):
         viz = Visualizer()
         texts = []
-        monkeypatch.setattr(viz, "_put_text", lambda img, text, org: texts.append(str(text)))
+        # 11-12: MỌI chữ đi qua `_chu` (một cửa) ⇒ spy phải bám cửa đó, không phải `_put_text`.
+        monkeypatch.setattr(viz, "_chu", lambda img, text, org, mau=None, size=None:
+                            texts.append(str(text)))
         viz.render(_frame(), _result(), **kw)
         return texts
 
@@ -499,7 +659,8 @@ class TestHudNoiDungKhiVeto:
         viz = Visualizer()
         viz.reid_threshold = 0.75
         texts = []
-        monkeypatch.setattr(viz, "_put_text", lambda img, text, org: texts.append(str(text)))
+        monkeypatch.setattr(viz, "_chu", lambda img, text, org, mau=None, size=None:
+                            texts.append(str(text)))
         viz.render(_frame(), _result(), reid_state="reacquiring",
                    reid_score=0.62, reid_vetoed=False)
         hud = " | ".join(texts)
@@ -662,19 +823,20 @@ class TestNghiDoiTuongVeONetDut:
         """
         viz = Visualizer()
         goi = []
-        viz._put_text = lambda img, text, org: goi.append((text, org))   # spy
+        viz._chu = lambda img, text, org, mau=None, size=None: goi.append((text, org))   # spy
         frame = _frame()
-        viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 180)), chua_xac_minh=True)
-        assert not [t for t, _ in goi if t == "CHUA XAC MINH"], \
+        # 11-12: thanh thông số gọn còn ~1 hàng ⇒ mốc "có chỗ dán" là ĐÁY THANH + cao chip
+        # (khung 240 px, cỡ chữ 16 ⇒ ~63 px), không còn là 130 của layout 3 dòng.
+        viz.render(frame, _result(frame_idx=0, bbox=(100, 48, 200, 180)), chua_xac_minh=True)
+        assert not [t for t, _ in goi if t.strip() == "CHƯA XÁC MINH"], \
             f"nhãn ngắn vẫn được dán khi đỉnh ô nằm trong dải HUD: {goi}"
-        assert any(t.startswith("CHUA XAC MINH") for t, _ in goi), "banner dài phải có"
 
         # Khung cao, đỉnh ô dưới dải HUD ⇒ nhãn PHẢI có (mất nó là mất thông tin ngay tại vật).
         goi.clear()
         frame2 = np.full((480, 640, 3), 40, dtype=np.uint8)
         viz.render(frame2, _result(frame_idx=0, bbox=(100, 300, 200, 420)), chua_xac_minh=True)
-        assert [t for t, _ in goi if t == "CHUA XAC MINH"], \
-            f"thiếu nhãn 'CHUA XAC MINH' khi có chỗ dán: {goi}"
+        assert [t for t, _ in goi if t.strip() == "CHƯA XÁC MINH"], \
+            f"thiếu nhãn 'CHƯA XÁC MINH' khi có chỗ dán: {goi}"
 
     def test_khong_con_chu_NGHI_tren_hud(self):
         """27-11: bỏ HẲN chữ "NGHI" khỏi HUD đường CLI (nhãn trên ô + banner).
@@ -686,7 +848,7 @@ class TestNghiDoiTuongVeONetDut:
         """
         viz = Visualizer()
         goi = []
-        viz._put_text = lambda img, text, org: goi.append((text, org))   # spy
+        viz._chu = lambda img, text, org, mau=None, size=None: goi.append((text, org))   # spy
         frame = _frame()
         # đỉnh ô trong dải HUD (nhãn cũ bị bỏ vì chỗ) và đỉnh ô có chỗ dán (nhãn cũ được vẽ)
         viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 180)), switch_warning=True)
@@ -958,48 +1120,54 @@ class TestChuaXacMinh:
     cùng tông, 65 frame) ⇒ vẽ viền nét đứt, không tô, không quỹ đạo.
     """
 
+    # 11-12: chạy trên khung 640×480 như buổi demo (chip trạng thái có thể 2 dòng ⇒ ở fixture
+    # 320×240 nó phủ lên vùng mask, và test sẽ đo "chip" chứ không đo "mask").
+    BOX = (260, 300, 340, 380)
+
     def test_mask_chi_ve_vien_khong_to(self):
         viz = Visualizer()
-        frame = _frame()
-        r = _result(frame_idx=0, bbox=(100, 150, 140, 190), mask_box=(100, 150, 140, 190))
+        frame = _frame(480, 640)
+        r = _result(frame_idx=0, bbox=self.BOX, mask_box=self.BOX, shape=(480, 640))
         img = viz.render(frame, r, chua_xac_minh=True)
-        # giữa mask: KHÔNG được tô cam (mask tin cậy tô 0,35 × (0,140,255) ⇒ G≈110)
-        giua = img[165:180, 110:130]
-        assert np.allclose(giua, frame[165:180, 110:130]), "mask bị TÔ như đã kiểm"
-        # nhưng phải CÓ nét vẽ (viền mask màu cảnh báo ĐỎ từ 03-12) trên biên của mask
-        vien = img[150:152, 100:140]
+        giua = img[330:360, 280:320]
+        assert np.allclose(giua, frame[330:360, 280:320]), "mask bị TÔ như đã kiểm"
+        vien = img[300:303, 260:340]
         assert (vien[:, 2] > 200).any(), "không vẽ viền mask ⇒ không thấy vùng đang bám"
 
     def test_mask_tin_cay_van_to_day(self):
         """Đối chứng: cùng kết quả, KHÔNG chua_xac_minh ⇒ phải tô (nếu không, test trên vô nghĩa)."""
         viz = Visualizer()
-        frame = _frame()
-        r = _result(frame_idx=0, bbox=(100, 150, 140, 190), mask_box=(100, 150, 140, 190))
+        frame = _frame(480, 640)
+        r = _result(frame_idx=0, bbox=self.BOX, mask_box=self.BOX, shape=(480, 640))
         img = viz.render(frame, r)
-        giua = img[165:180, 110:130]
-        assert not np.allclose(giua, frame[165:180, 110:130]), "mask tin cậy phải được tô"
+        giua = img[330:360, 280:320]
+        assert not np.allclose(giua, frame[330:360, 280:320]), "mask tin cậy phải được tô"
 
     def test_khong_ve_quy_dao_khi_chua_xac_minh(self):
         """03-12: mọi frame đều không có quỹ đạo (đã bỏ hẳn) — kể cả khi đang "chưa xác minh"."""
         viz = Visualizer()
         for i in range(4):
-            viz.consume(_result(frame_idx=i, bbox=(100 + i * 30, 150, 140 + i * 30, 190),
-                                mask_box=(100 + i * 30, 150, 140 + i * 30, 190)))
-        frame = _frame()
-        r = _result(frame_idx=9, bbox=(200, 150, 240, 190), mask_box=(200, 150, 240, 190))
+            viz.consume(_result(frame_idx=i, bbox=(200 + i * 40, 300, 280 + i * 40, 380),
+                                mask_box=(200 + i * 40, 300, 280 + i * 40, 380),
+                                shape=(480, 640)))
+        frame = _frame(480, 640)
+        r = _result(frame_idx=9, bbox=(380, 300, 460, 380), mask_box=(380, 300, 460, 380),
+                    shape=(480, 640))
         img = viz.render(frame, r, chua_xac_minh=True)
         # Điểm "giữa" của đường nối cũ (tâm cũ → tâm mới) phải vẫn là nền.
-        assert np.array_equal(img[170, 170], frame[170, 170]), "vẫn còn vệt quỹ đạo"
+        assert np.array_equal(img[340, 330], frame[340, 330]), "vẫn còn vệt quỹ đạo"
 
     def test_mo_ta_hien_chu_chua_xac_minh(self, monkeypatch):
         """HUD phải NÓI ra (nếu không, người xem tưởng mask đã kiểm)."""
         viz = Visualizer()
         da_ve = []
-        monkeypatch.setattr(viz, "_put_text", lambda img, chu, pos: da_ve.append((chu, pos)))
-        viz.render(_frame(), _result(frame_idx=0, bbox=(100, 150, 140, 190),
-                                     mask_box=(100, 150, 140, 190)), chua_xac_minh=True)
+        monkeypatch.setattr(viz, "_chu", lambda img, chu, pos, mau=None, size=None:
+                            da_ve.append((chu, pos)))
+        viz.render(_frame(480, 640), _result(frame_idx=0, bbox=(260, 300, 340, 380),
+                                            mask_box=(260, 300, 340, 380),
+                                            shape=(480, 640)), chua_xac_minh=True)
         chu = " ".join(c for c, _ in da_ve)
-        assert "CHUA XAC MINH" in chu
+        assert "CHƯA XÁC MINH" in chu
         assert "c:" in chu and "r:" in chu, "phải nói phím nào để xác nhận / chọn lại"
 
     def test_nghi_thi_khong_in_chong_banner_mat_dau(self, monkeypatch):
@@ -1067,19 +1235,29 @@ class TestCongMat:
     """
 
     def test_khong_to_mask_khong_ve_o(self):
-        frame = _frame()
-        # mask ở (100,150)-(140,190), ô ở (200,200)-(220,220): hai vùng tách rời
-        img = Visualizer().update(frame, _result(bbox=(200, 200, 220, 220)), bam_mat=True)
+        from src import hud_style
+
+        frame = _frame(480, 640)
+        # mask ở (100,150)-(140,190); ô ở (240,240)-(360,360): hai vùng tách rời, và vùng mask nằm
+        # TRÊN dải chip đáy (h=480) nên phép so pixel không dính chip.
+        ve_o = []
+        that_o = hud_style.ve_o_vien_tron
+        hud_style.ve_o_vien_tron = lambda *a, **k: (ve_o.append(a[1:5]), that_o(*a, **k))[1]
+        try:
+            img = Visualizer().update(frame, _result(bbox=(240, 240, 360, 360), shape=(480, 640)),
+                                      bam_mat=True)
+        finally:
+            hud_style.ve_o_vien_tron = that_o
         assert np.array_equal(img[150:190, 100:140], frame[150:190, 100:140])   # không tô mask
-        assert np.array_equal(img[200:220, 200:220], frame[200:220, 200:220])   # không vẽ ô
+        assert ve_o == [], "cổng MẶT mà vẫn vẽ ô bao"
 
     def test_co_banner_noi_dung_ly_do(self):
         from src.visualizer import _BAM_MAT, _BAM_MAT_ASCII
 
         frame = _frame()
         img = Visualizer().update(frame, _result(bbox=(200, 200, 220, 220)), bam_mat=True)
-        band = img[92:116, 4:316]                    # dòng banner ở y=104
-        assert not np.array_equal(band, frame[92:116, 4:316])
+        assert not np.array_equal(img[189:, 60:260], frame[189:, 60:260]), \
+            "không có chip lý do ở đáy"
         assert "KHUÔN MẶT" in _BAM_MAT and _BAM_MAT_ASCII.isascii()
 
     def test_bam_mat_False_thi_ve_binh_thuong(self):
@@ -1121,3 +1299,278 @@ class TestCuaSoDoTreChiGhiMauDoDuoc:
             viz.consume(self._nghi(0.0))
         assert viz.mean_latency_ms == 0.0
         assert viz.effective_fps == 0.0           # KHÔNG báo FPS vô cực
+
+
+def test_raw_sidecar_warning_does_not_raise_on_closed_console(monkeypatch):
+    def broken_pipe(*_args, **_kwargs):
+        raise BrokenPipeError("closed stdout")
+
+    monkeypatch.setattr("builtins.print", broken_pipe)
+    from src.visualizer import _safe_warning
+
+    _safe_warning("warning")
+
+
+class TestHudKieuTrinhPhat:
+    """11-12: HUD đổi sang kiểu "trình phát video" theo ảnh mẫu người dùng gửi.
+
+    Yêu cầu (nguyên văn): *"tăng chữ xấu quá, tôi vẽ UI, mày làm lại giúp tôi"* + *"không cần các button
+    đó đâu, tập trung làm ui cho đẹp"* ⇒ KHÔNG có nút bấm giả trên ảnh; chỉ có thanh thông tin + ô đối
+    tượng. Khoá 4 tính chất người xem thực sự thấy:
+
+    1. thanh trên NỀN TỐI bán trong suốt (chữ đọc được trên nền tường sáng) và **không che hết** khung;
+    2. ô đối tượng **XANH** khi bám bình thường (đỏ chỉ còn nghĩa "có chuyện");
+    3. nhãn nằm TRÊN ô, có tên đối tượng, KHÔNG đè lên mask;
+    4. độ tin cậy KHÔNG được bịa: hệ chỉ có điểm logits thô của SAM 2 ⇒ nhãn phải là "Điểm mô hình".
+    """
+
+    def _render(self, frame, viz=None, **kw):
+        viz = viz or Visualizer()
+        return viz.render(frame, _result(frame_idx=0, bbox=(60, 120, 160, 200),
+                                         mask_box=(60, 120, 160, 200)), **kw)
+
+    def test_thanh_tren_co_nen_toi_ban_trong_suot(self):
+        frame = np.full((240, 320, 3), 220, np.uint8)      # nền SÁNG: chữ trắng vô hình nếu không có panel
+        img = self._render(frame)
+        thanh = img[8:40, 12:200]
+        assert thanh.mean() < 160, "không có nền tối ⇒ chữ trắng chìm vào nền sáng"
+        # bán trong suốt: nền sáng vẫn còn nhìn thấy dưới thanh (không tô đặc 24,24,26)
+        assert thanh.mean() > 40, "panel tô ĐẶC ⇒ che mất hình khi vật đi vào vùng thanh"
+
+    def test_thanh_tren_khong_che_het_khung(self):
+        frame = np.full((480, 640, 3), 220, np.uint8)
+        img = self._render(frame)                       # bbox (60,120)-(160,200), chip ở y≈96
+        assert np.array_equal(img[240:430, :], frame[240:430, :]), "HUD chiếm cả khung"
+
+    def test_o_doi_tuong_mau_xanh_khi_bam_binh_thuong(self):
+        frame = _frame()
+        img = self._render(frame)
+        canh_tren = img[120, 70:150]
+        # xanh lá: kênh G nổi trội so với R
+        assert (canh_tren[:, 1] > 140).any(), "ô không màu xanh khi đang bám"
+        assert canh_tren[:, 1].max() > canh_tren[:, 2].max(), "ô vẫn màu đỏ như bản cũ"
+
+    def test_nhan_tren_o_noi_ten_doi_tuong_va_khong_de_len_mask(self):
+        frame = _frame()
+        viz = Visualizer()
+        goi = []
+        that = viz._chu
+        viz._chu = lambda img, text, org, mau=None, size=None: (
+            goi.append((str(text), org)), that(img, text, org, mau, size))[1]
+        img = self._render(frame, viz=viz)
+        nhan = [t for t, _ in goi if "Target" in t or "Đối tượng" in t]
+        assert nhan, f"thiếu nhãn tên đối tượng trên ô: {goi}"
+        # nhãn phải nằm TRÊN đỉnh ô (y < 120), không dán trong vùng mask
+        assert all(o[1] <= 120 for t, o in goi if "Target" in t or "Đối tượng" in t)
+        assert not np.array_equal(img[130:190, 70:150], frame[130:190, 70:150]), "mask phải được tô"
+
+    def test_diem_mo_hinh_khong_goi_la_do_tin_cay(self):
+        """Score của SAM 2 là logits thô (âm được, thang không phải 0..1) ⇒ KHÔNG được gọi là xác suất.
+
+        Đo 24-11: frame bám đúng có score trung vị 3,85 / p05 0,76, còn ô phủ mặt có score −0,54…−1,00
+        ⇒ gọi nó là "độ tin cậy 0.96" (như ảnh mẫu) là bịa một đại lượng hệ không có.
+        """
+        viz = Visualizer()
+        thanh = viz.thanh_tren(score=3.85, fps=8.4, ms=118.0)
+        chu = " | ".join(str(o) for o in thanh)
+        assert "Điểm mô hình" in chu
+        assert "tin cậy" not in chu.lower()
+
+    def test_o_canh_bao_van_do_va_net_dut(self):
+        frame = _frame()
+        img = self._render(frame, switch_warning=True)
+        canh_tren = img[120, 70:150]
+        do = (canh_tren[:, 2] > 140) & (canh_tren[:, 1] < 120)
+        assert do.any(), "cảnh báo không còn màu đỏ"
+
+    def test_khong_ve_nut_bam_gia(self):
+        """Người dùng: *"không cần các button đó đâu"* ⇒ không được vẽ nút ⏸ ⏹ ⛶ trên ảnh.
+
+        Kiểm bằng pixel ở dải dưới khung (thanh trình phát của ảnh mẫu) khi bám bình thường: KHÔNG có
+        gì được vẽ. Đây là test chống "AI tự thêm tính năng người dùng đã từ chối".
+        """
+        frame = np.full((480, 640, 3), 90, np.uint8)
+        img = Visualizer().render(frame, _result(frame_idx=0, bbox=(260, 120, 360, 300),
+                                                 mask_box=(260, 120, 360, 300)))
+        assert np.array_equal(img[420:, 60:580], frame[420:, 60:580]), \
+            "có thanh nút dưới khung"
+
+
+class TestThanhDuoiKhiCoChuyen:
+    """Thanh dưới chỉ xuất hiện khi thực sự có việc để nói (mất dấu / đang tìm lại / chưa xác minh).
+
+    Vì sao tách khỏi thanh trên: người xem cần phân biệt "thông số" (luôn đúng, không cần làm gì) với
+    "hành động" (cần người quyết). Gộp một chỗ thì banner mất dấu bị đọc như một chỉ số nữa.
+    """
+
+    def test_binh_thuong_thi_khong_co_thanh_duoi(self):
+        frame = np.full((480, 640, 3), 90, np.uint8)
+        img = Visualizer().render(frame, _result(frame_idx=0, bbox=(260, 120, 360, 300),
+                                                 mask_box=(260, 120, 360, 300)))
+        assert np.array_equal(img[400:, 60:580], frame[400:, 60:580])
+
+    def test_mat_dau_thi_co_chip_o_giua_duoi(self):
+        viz = Visualizer()
+        viz.consecutive_lost = 3
+        frame = np.full((480, 640, 3), 90, np.uint8)
+        img = viz.render(frame, _result(frame_idx=1, bbox=(0, 0, 0, 0), mask_box=None))
+        assert not np.array_equal(img[400:, 60:580], frame[400:, 60:580]), \
+            "mất dấu mà không có gì báo ở thanh dưới"
+
+    def test_reacquiring_hien_ly_do_trong_thanh_duoi(self):
+        from src.visualizer import Visualizer as V
+
+        viz = V()
+        viz.reid_threshold = 0.75
+        texts = []
+        that = viz._chu
+        viz._chu = lambda img, text, org, mau=None, size=None: (
+            texts.append(str(text)), that(img, text, org, mau, size))[1]
+        frame = np.full((480, 640, 3), 90, np.uint8)
+        viz.render(frame, _result(frame_idx=0, bbox=(260, 120, 360, 300),
+                                  mask_box=(260, 120, 360, 300)),
+                   reid_state="reacquiring", reid_score=0.62)
+        assert any("khop 0.62" in t for t in texts), texts
+
+
+class TestTrangThaiNghiKhongBaoGioImLang:
+    """11-12 (review độc lập P1-2, ĐÃ ĐO BẰNG MÁY): "nghi" + mất mask ≥2 bước phải CÒN dấu hiệu.
+
+    Bất biến AGENTS §6: `nghi` ⇒ ẩn mask nhưng **còn dấu hiệu** để người xem biết phải bấm gì.
+    Trước bản sửa, ba nhánh chip/chữ đều loại trừ nhau:
+
+        dang_mat_dau  = lost >= 2 or switch_warning      (True)
+        dang_nghi     = switch_warning and lost <  2      (False)
+        dang_chua_xac_minh = ... and not dang_mat_dau ...  (False)
+
+    ⇒ `elif consecutive_lost > 0 and not switch_warning` cũng False ⇒ **không chip, không banner,
+    không ô, không mask**: chỉ còn thanh thông số. Đo trên bản cũ:
+    `render(lost=3, switch_warning=True)` cho `[]` chữ trạng thái. Đây là chuỗi BÌNH THƯỜNG của
+    `--no-reid` (latch bật → vật rời khung) và latch chỉ tắt bằng `r`/`c` ⇒ màn hình trắng mà
+    người xem không biết phải bấm gì.
+    """
+
+    @staticmethod
+    def _chu_cua_render(consecutive_lost, switch_warning, mask=True):
+        viz = Visualizer()
+        viz.consecutive_lost = consecutive_lost
+        texts = []
+        that = viz._chu
+        viz._chu = lambda img, text, org, mau=None, size=None: (
+            texts.append(str(text)), that(img, text, org, mau, size))[1]
+        m = (260, 120, 360, 300) if mask else None
+        viz.render(np.full((480, 640, 3), 90, np.uint8),
+                   _result(frame_idx=1, bbox=(260, 120, 360, 300), mask_box=m),
+                   switch_warning=switch_warning)
+        return texts
+
+    @pytest.mark.parametrize("lost", [2, 5, 40])
+    def test_nghi_van_con_cau_va_hai_phim_thoat(self, lost):
+        """Chỉ ca `lost >= 2` (khoảng TRỐNG trước đây); `lost < 2` có ô nét đứt + giữ luật 27-11."""
+        texts = self._chu_cua_render(lost, switch_warning=True)
+        cau = [t for t in texts if "NGHI ĐỔI ĐỐI TƯỢNG" in t or "NGHI DOI TUONG" in t]
+        assert cau, f"lost={lost} + switch_warning: HUD im lặng hoàn toàn — chỉ có {texts}"
+        assert "c:" in cau[0] and "r:" in cau[0], \
+            f"câu nghi phải nêu CẢ hai phím thoát (c = vẫn đúng, r = chọn lại), đang là {cau[0]!r}"
+
+    @pytest.mark.parametrize("lost", [0, 1])
+    def test_nghi_chua_mat_mask_khong_them_chu(self, lost):
+        """27-11 (có test khoá riêng): `nghi` mà mask CÒN ⇒ chỉ ô nét đứt, KHÔNG thêm chữ.
+
+        Bản sửa 11-12 đừng nới sang ca này: `test_khong_con_chu_NGHI_tren_hud` da khoá quyết định
+        "câu trần NGHI không nói người xem làm được gì".
+        """
+        texts = self._chu_cua_render(lost, switch_warning=True)
+        assert not any("NGHI" in t for t in texts), texts
+
+    def test_nghi_khong_in_chong_banner_mat_dau(self):
+        """24-11: đang nghi thì KHÔNG chồng thêm "MẤT DẤU" (hai câu nói hai chuyện)."""
+        texts = self._chu_cua_render(5, switch_warning=True)
+        assert not any("MẤT DẤU" in t for t in texts), texts
+
+    def test_mat_dau_thuan_van_bao_mat_dau(self):
+        """Đối chứng: KHÔNG nghi mà mất mask ≥2 bước ⇒ vẫn là banner mất dấu (không đổi nghĩa cũ)."""
+        texts = self._chu_cua_render(3, switch_warning=False)
+        assert any("MẤT DẤU" in t for t in texts), texts
+        assert not any("NGHI ĐỔI" in t for t in texts), texts
+
+    def test_binh_thuong_khong_co_cau_trang_thai(self):
+        texts = self._chu_cua_render(0, switch_warning=False)
+        assert not any("MẤT DẤU" in t or "NGHI ĐỔI" in t for t in texts), texts
+
+
+class TestOVosLayTuKetQua:
+    """11-12 (review độc lập P2-2): ô "VOS" của thanh thông số phải có ĐƯỜNG NỐI thật.
+
+    Trước bản sửa: `render` đọc `getattr(self, "vos_fps", None)` / `getattr(self, "lk_pct", None)`
+    mà **không chỗ nào trong repo gán** hai thuộc tính đó (`grep 'vos_fps'` chỉ ra
+    `live_tracking._stats.vos_fps` — của đường WEB) ⇒ hai ô không bao giờ hiện = đúng lớp "cờ chết"
+    AGENTS §6 đã ghi 2 lần (`show_trajectory` 03-12, `min_obj_score_draw` 04-12).
+
+    Nay tính `1000/result.elapsed_ms` — `TrackingResult` KHÔNG có trường `vos_ms`, nên đọc tên đó
+    sẽ luôn ra 0 và ô VOS lại thành cờ chết trên đường demo (đo: ô không hiện trên bản ghi thật
+    14:46). KHÔNG in "0.0 /s" khi chưa đo (bẫy 0/None).
+    """
+
+    def test_o_vos_hien_khi_ket_qua_co_vos_ms(self):
+        r = _result(elapsed_ms=125.0)          # 1000/125 = 8.0 lần/giây
+        texts = []
+        viz = Visualizer()
+        that = viz._chu
+        viz._chu = lambda img, text, org, mau=None, size=None: (
+            texts.append(str(text)), that(img, text, org, mau, size))[1]
+        viz.render(np.full((480, 640, 3), 90, np.uint8), r)
+        assert any(t == "VOS" for t in texts), f"ô VOS không hiện — thanh chỉ có {texts}"
+        assert any("8.0 /s" in t for t in texts), texts
+
+    def test_khong_co_vos_ms_thi_bo_o_khong_in_0(self):
+        texts = []
+        viz = Visualizer()
+        that = viz._chu
+        viz._chu = lambda img, text, org, mau=None, size=None: (
+            texts.append(str(text)), that(img, text, org, mau, size))[1]
+        viz.render(np.full((480, 640, 3), 90, np.uint8), _result(elapsed_ms=0.0))
+        assert not any(t == "VOS" for t in texts), f"chưa đo mà vẫn hiện ô VOS: {texts}"
+        assert not any("/s" in t for t in texts), texts
+
+    def test_thanh_tren_khong_in_so_0_gia_cho_o_phu(self):
+        viz = Visualizer()
+        o = viz.thanh_tren(score=3.85, fps=0.0, ms=0.0, cam_bay=0.0, ti_le_cham=0.0)
+        nhan = [x[0] for x in o]
+        assert "VOS" not in nhan and "LK" not in nhan, o
+        gia_tri = {x[0]: x[1] for x in o}
+        assert gia_tri["FPS"] == "—", "FPS chưa đo phải là '—', không phải 0.0"
+        assert gia_tri["Độ trễ"] == "—", "độ trễ chưa đo phải là '—'"
+        assert gia_tri["Điểm mô hình"] == "3.85", "score = logits thô, in đúng số model cho"
+
+
+class TestVienMaskCungMauVoiOChuaXacMinh:
+    """11-12 (review độc lập P2-4): cùng trạng thái ⇒ cùng màu.
+
+    "Chưa xác minh" là **hổ phách** (`hud_style.MAU_XAC_NHAN`) — ô nét đứt và chip đã dùng màu đó,
+    nhưng `_ve_vien_mask` lại vẽ viền bằng `_COLOR_NGHI` = ĐỎ ⇒ một frame mang hai màu cho một
+    trạng thái, và người xem đọc "viền đỏ" thành cảnh báo nặng hơn chính cái ô.
+    """
+
+    def test_vien_mask_ho_phach_khong_phai_do(self):
+        from src import hud_style
+
+        viz = Visualizer()
+        frame = np.full((240, 320, 3), 40, np.uint8)
+        viz.render(frame, _result(frame_idx=0, bbox=(100, 100, 200, 200),
+                                  mask_box=(120, 120, 180, 180)), chua_xac_minh=True)
+        # đọc màu trên chính đường viền contour: màu "được phép" phải gần MAU_XAC_NHAN
+        mau_hop_le = np.array(hud_style.MAU_XAC_NHAN, dtype=int)
+        mau_do = np.array(hud_style.MAU_CANH_BAO, dtype=int)
+        # quét cả khung, tìm pixel "hổ phách" vs "đỏ thuần"
+        h, w, _ = frame.shape
+        vung = np.full((h, w, 3), 40, np.uint8)
+        viz._ve_vien_mask(vung, _result(mask_box=(120, 120, 180, 180)) .mask)
+        da_ve = vung.reshape(-1, 3).astype(int)
+        da_ve = da_ve[np.abs(da_ve - 40).sum(axis=1) > 5]
+        assert len(da_ve) > 0, "không vẽ được viền mask nào"
+        gan_hop_le = np.abs(da_ve - mau_hop_le).sum(axis=1)
+        gan_do = np.abs(da_ve - mau_do).sum(axis=1)
+        assert gan_hop_le.min() <= gan_do.min(), (
+            "viền mask 'chưa xác minh' phải dùng MÀU HỔ PHÁCH như ô/chip, không phải màu ĐỎ của "
+            f"cảnh báo (khoảng cách {gan_hop_le.min()} vs {gan_do.min()})")
