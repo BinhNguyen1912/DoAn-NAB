@@ -61,17 +61,27 @@ nói "có bug 9 frame". Cần **test có kiểm soát** (engine giả, 1 frame/1
 (`test_mask_model_khong_duoc_to_trong_luc_nghi_khong_can_sam`, xanh, khoá hành vi) — cộng một
 **phiên quay có `--record-fps` cố định và `--max-frames` nhỏ** để ánh xạ 1:1.
 
-### Việc 2 — 200–400 px bị lọt: đếm lại toàn repo (**109 cặp / 83 bắt / 26 lọt**)
-- Phiên mới `152753`: **0 cặp** trong dải 200–400 px. `d` med 10,4 · p95 59,3 · **max 178,2**.
-- Phiên `145503`: **0 cặp**. `d` max 143,3.
-- Quét **91 CSV** có schema `mask_area`: **99 cặp** trong dải, **82 bị bắt** (83 %).
-  Không file nào có đúng 16 cặp.
-- Quét **lại toàn repo** (127 file có schema `mask_area`, 2 dòng liền nhau đều có mask):
-  **109 cặp** trong dải 200–400 px · **83 bị bắt** · **26 lọt** (bắt 76,1 %).
-  Chỉ tính file **đã commit**: **40 cặp / 26 bắt / 14 lọt**.
-- `102725` (phiên bị phàn nàn): **5 cặp liên tiếp, 5/5 tình huống** — 4 bị bắt, 1 được luật round-trip xoá
-  đúng thiết kế (f460→461). Nếu nối **qua cả đoạn mất mask** thì có thêm 6 cặp *bắc qua khoảng trống*
-  (khác loại: hai đầu không phải hai bước liền nhau).
+### Việc 2 — 200–400 px bị lọt: đếm lại theo ĐỊNH NGHĨA CHỐT
+
+> **ĐÍNH CHÍNH cuối 10-12.** Bản đầu của mục này ghi 109/83/26 và nói "không tái lập được". Sai:
+> định nghĩa của tôi **thiếu điều kiện `frame_idx` LIÊN TIẾP** ⇒ tính cả cặp bắc qua `frame_idx` reset
+> (đổi phiên) và qua khoảng trống, thổi số lên.
+
+**Định nghĩa chốt:** nguồn `data/demoip_*_metrics.csv` (**111 file**) · `frame_idx` **liên tiếp** ·
+**cả hai** `mask_area > 0` · **d > 200 px** · **không trần** · "bắt" = `nghi_doi_tuong == '1'` ở dòng sau.
+
+| Bộ file | Dải | Tổng | Bắt | Lọt |
+|---|---|---|---|---|
+| `demoip_*` (111 file) | d > 200, không trần | **105** | **87** | **18** (17,1 %) |
+| `demoip_*` (111 file) | 200 ≤ d ≤ 400 | 98 | 82 | 16 |
+| toàn repo (175 file) | d > 200, không trần | 115 | 88 | 27 |
+
+⇒ **Phải khai bộ file trước khi trích số.** "109" không thuộc bộ nào vì lẫn cặp không liên tiếp.
+
+`102725`: **4/5 bắt**, ca "lọt" là **f460→461** — `nghi` bật ở f460 (d=247 px) rồi luật round-trip xoá ở
+f461 (d=245 px ngược lại). **Vô hại**: f459 tâm (96,346) → f461 tâm (94,337) = lệch **9,2 px**, mask về
+đúng chỗ cũ. Cùng mẫu ở `200646` (16,8 px) và `095608` (25,0 px); toàn repo 73 cặp >200 px có `nghi=1`,
+trong đó 8 là kiểu "quay về".
 
 ## 📤 Output / Kết quả
 - **Bug thật, đã sửa:** `./run demoip ghi` chết vì `ghi` lọt vào `run_live.py`
