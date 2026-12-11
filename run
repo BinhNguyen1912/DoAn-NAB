@@ -151,6 +151,11 @@ Lệnh tắt của đồ án Camera AI — ./run <lệnh>
     cam             Hướng dẫn cấp lại webcam cho WSL (usbipd, chạy trên Windows)
     relay           Bật camera relay Windows→WSL (khi usbipd kẹt "Device busy (exported)")
     demoip          Demo bám VẬT bằng webcam qua relay (không cần usbipd)
+                    re-ID TẮT ⇒ che/ra khung là MẤT, không tự tìm lại
+    demoip-reid     Như demoip nhưng BẬT re-ID (vật bị che / ra khung rồi vào lại)
+                    đo trên `clip_be2` có GT: nhận lại đúng ở f338/f344; mIoU
+                    0,792 vs 0,859 của --no-reid (chênh < nhiễu clip 0,123 ⇒ cùng mức)
+                    ĐỪNG dùng @320: đo 11-12 thấy mask BỊA 46k px khi vật vắng
 
   TÁI NHẬN DIỆN VẬT THỂ (ticket 10)
     reid <video> <x,y,w,h> [--max-frames N]
@@ -468,6 +473,60 @@ EOF
       "${_ghi_arg[@]}" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
       --metrics-summary "data/demoip_${_stamp}_summary.json" \
+      ${_con_lai[@]+"${_con_lai[@]}"}
+    ;;
+
+  demoip-reid)
+    # 12-12: KỊCH BẢN "CHE / RA KHỎI KHUNG RỒI VÀO LẠI" — bật re-ID.
+    #
+    # Vì sao có target riêng thay vì đổi mặc định `demoip`: đo 11-12 trên `clip_be2` (441 frame,
+    # CÓ GT `docs/gt/vat_be_vaolai`, @192, 2 lần/cấu hình):
+    #
+    #   cấu hình            | mIoU  | bịa mask khi vật vắng | nhận lại
+    #   --no-reid           | 0,859 | 0/3 frame GT rỗng     | —        (không có cơ chế)
+    #   --reid --reid-cue object | 0,792 | 0/3             | [338, 344]
+    #
+    # ⇒ re-ID **thắng về cơ chế** (nhận lại đúng sau khi vật vắng) nhưng **thua mIoU 0,067** vì mask
+    # của frame nhận lại bám rộng hơn (f344: 0,81 → 0,48). Chênh 0,067 < ngưỡng nhiễu của chính clip
+    # (`gt_noise` be2 = 0,1228) ⇒ KHÔNG nói "re-ID kém chính xác hơn"; chỉ nói được "cùng mức, khác
+    # cơ chế". Vì thế: chọn cờ theo KỊCH BẢN demo, đúng như AGENTS §6 dặn.
+    #
+    # `--reid-obj-threshold 0.75` + `--reid-obj-ncc-min 0.40`: hiệu chuẩn 01-11 + 3 ca SAI 20-21/11
+    # (ncc 0,356–0,545; cos 0,663–0,974) ⇒ ncc 0,40 chặn ca 0,356, cos 0,75 chặn 0,663/0,734,
+    # tập nhãn vẫn 17/17 đúng, 0 chặn oan. BIÊN HẸP (0,770 vs 0,75 = 0,020) — đừng nới.
+    #
+    # ⚠ @320 + re-ID ĐÃ THỬ VÀ BỊ BÁC (11-12): mask BỊA 46 015 / 43 497 px ở f270/f300 nơi GT RỖNG.
+    # Đừng "nâng 320 cho nét hơn" — nó chậm 2,6× (361 vs 138 ms) VÀ bịa mask.
+    activate_env
+    bash scripts/cam_relay.sh start
+    _url="$(bash scripts/cam_relay.sh snapurl)"
+    if ! bash scripts/cam_relay.sh status >/dev/null 2>&1; then
+      echo "[demoip-reid] relay chưa sẵn sàng — chạy ./run relay start"
+      exit 1
+    fi
+    _stamp="$(date +%m%d-%H%M%S)"
+    _size_arg=""; _tau="60"
+    if printf '%s' " $* " | grep -q -- " --image-size "; then
+      :
+    else
+      _size_arg="--image-size 192"
+    fi
+    _ghi_arg=(); _con_lai=()
+    for _a in "$@"; do
+      if [ "$_a" = "ghi" ] || [ "$_a" = "--ghi" ]; then
+        _ghi_arg=(--record "data/demoip_reid_${_stamp}.mp4")
+      else
+        _con_lai+=("$_a")
+      fi
+    done
+    exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth \
+      --reid --reid-cue object --reid-obj-threshold 0.75 --reid-obj-ncc-min 0.40 \
+      --trajectory-seconds 5 $_size_arg --mask-threshold -1.0 --min-obj-score-draw 0 \
+      --box-smooth-tau-ms "$_tau" --tu-do 17 --cong-mat \
+      --hud-scale 1.5 --window-scale 2.0 \
+      "${_ghi_arg[@]}" \
+      --metrics-csv "data/demoip_reid_${_stamp}_metrics.csv" \
+      --metrics-summary "data/demoip_reid_${_stamp}_summary.json" \
       ${_con_lai[@]+"${_con_lai[@]}"}
     ;;
   fast)

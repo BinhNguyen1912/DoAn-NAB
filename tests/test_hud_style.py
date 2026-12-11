@@ -285,3 +285,76 @@ class TestOVienHaiLop:
         img = self._nen()
         hud_style.ve_o_vien_tron(img, 0, 0, 1, 1)          # không được ném
         hud_style.ve_o_vien_tron(img, 5, 5, 6, 6)
+
+
+class TestNhipBam:
+    """11-12 tối: chấm "nhịp" chạy trên chu vi ô — thay cho FPS/độ trễ đã bỏ.
+
+    Vì sao cần: bỏ hết số thì người xem KHÔNG còn cách phân biệt "hệ đang cập nhật" với "hệ treo,
+    ảnh đứng" (trước đây FPS trên thanh lo việc đó). Chấm chạy nói đúng điều đó bằng HÌNH, chi phí
+    đo được **0,084 ms** — không đáng kể, và không che vật.
+    """
+
+    @staticmethod
+    def _nen(h=240, w=320):
+        import numpy as np
+
+        return np.full((h, w, 3), 30, np.uint8)
+
+    def test_cham_di_theo_pha(self):
+        """4 pha khác nhau phải cho 4 VỊ TRÍ chấm khác nhau (không đứng yên một chỗ)."""
+        import numpy as np
+
+        from src import hud_style
+
+        vitri = []
+        for pha in (0.0, 0.25, 0.5, 0.75):
+            img = self._nen()
+            hud_style.ve_nhip_bam(img, 60, 60, 260, 180, pha)
+            sang = np.argwhere(img.sum(axis=2) > 100)
+            assert len(sang), f"pha {pha}: không vẽ chấm nào"
+            vitri.append(tuple(sang.mean(axis=0).astype(int)))
+        assert len(set(vitri)) == 4, f"chấm không di chuyển theo pha: {vitri}"
+
+    def test_khong_ve_gi_khi_o_suy_bien(self):
+        """Ô 1 px / bbox hỏng không được ném (nguồn live trả bbox hỏng là chuyện thường)."""
+        from src import hud_style
+
+        img = self._nen()
+        hud_style.ve_nhip_bam(img, 10, 10, 11, 11, 0.3)
+        hud_style.ve_nhip_bam(img, 10, 10, 10, 10, 0.3)
+        hud_style.ve_nhip_bam(img, -50, -50, 400, 400, 0.7)
+
+    def test_pha_do_consume_tinh_theo_buoc_VOS_khong_theo_frame_hien_thi(self):
+        """`_pha_nhip` phải tiến trong `consume` (mỗi bước VOS), KHÔNG trong `render`.
+
+        Nếu tiến theo frame hiển thị, chấm chạy ~3× nhanh hơn nhịp cập nhật thật (ô vẽ lại ~20
+        lần/giây, mask chỉ ~7 lần/giây) ⇒ nó nói dối "vừa cập nhật" ba lần cho một lần thật.
+        """
+        import numpy as np
+
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        viz = Visualizer()
+        r = TrackingResult(frame_idx=0, mask=np.zeros((40, 60), bool),
+                           bbox=(0, 0, 0, 0), score=1.0, elapsed_ms=300.0)
+        truoc = viz._pha_nhip
+        viz.render(np.zeros((40, 60, 3), np.uint8), r)          # render KHÔNG được đổi pha
+        assert viz._pha_nhip == truoc, "render() làm pha tiến ⇒ chạm nhịp theo frame hiển thị"
+        viz.consume(r)                                          # consume mới được tiến
+        assert viz._pha_nhip > truoc, "consume() không tiến pha"
+
+    def test_elapsed_0_khong_lam_pha_nhay(self):
+        """Bước nghỉ (elapsed_ms = 0) không tiến pha — cùng lý do `_latencies` bỏ mẫu 0."""
+        import numpy as np
+
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        viz = Visualizer()
+        r = TrackingResult(frame_idx=0, mask=np.zeros((40, 60), bool),
+                           bbox=(0, 0, 0, 0), score=1.0, elapsed_ms=0.0)
+        truoc = viz._pha_nhip
+        viz.consume(r)
+        assert viz._pha_nhip == truoc

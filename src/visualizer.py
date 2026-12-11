@@ -206,6 +206,7 @@ class Visualizer:
         self._trajectory = deque(maxlen=_tran)  # (cx, cy) tâm đối tượng
         self._traj_ts = deque(maxlen=_tran)     # mốc thời gian của từng điểm
         self._latencies = deque(maxlen=_LATENCY_WINDOW)       # ms, cửa sổ trượt
+        self._pha_nhip = 0.0          # vị trí chấm "nhịp bám" trên chu vi ô (0..1)
         self._font_path = font_path or find_vietnamese_font()
         self._font_size = int(font_size)
         # TƯƠNG THÍCH: giữ thuộc tính để caller/test cũ không vỡ, nhưng KHÔNG nhánh vẽ nào đọc nó
@@ -269,6 +270,10 @@ class Visualizer:
         elapsed = float(getattr(result, "elapsed_ms", 0.0) or 0.0)
         if elapsed > 0:
             self._latencies.append(elapsed)
+            # Nhịp chạy 1 vòng / ~1,2 s: đủ chậm để mắt thấy chuyển động, đủ nhanh để không ai
+            # tưởng ảnh đứng. Đặt ở `consume` (mỗi bước VOS) chứ không ở `render` (mỗi frame hiển
+            # thị) — nếu đặt ở render thì chấm chạy ~3× nhanh hơn nhịp cập nhật thật.
+            self._pha_nhip = (self._pha_nhip + elapsed / 1200.0) % 1.0
         if result.mask is None or not result.mask.any():
             self.lost_frames += 1
             self.consecutive_lost += 1
@@ -423,6 +428,10 @@ class Visualizer:
                                      _COLOR_XAC_NHAN, co_cho_nhan)
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             hud_style.ve_o_vien_tron(img, x1, y1, x2, y2, mau=_COLOR_BOX, do_day=_LINE_THICKNESS)
+            # 11-12 tối: VẠCH NHỊP chạy trên nét ô — thay cho FPS/độ trễ đã bỏ. Nó nói "hệ đang
+            # cập nhật" bằng hình, nên người xem phân biệt được *ống kính đứng* với *hệ treo*.
+            # `pha` tính theo SỐ BƯỚC VOS (không theo frame hiển thị) — xem `ve_nhip_bam`.
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, self._pha_nhip)
             # 11-12 (tối, yêu cầu người dùng nguyên văn): *"focus đối tượng là box thôi, bỏ text
             # đối tượng ... gì đi"* ⇒ KHÔNG vẽ chip tên/điểm trên đỉnh ô nữa. Chip đó khiến ô trông
             # như một widget trang trí và đè lên vật khi vật ở nửa trên khung; bản thân ô xanh đã

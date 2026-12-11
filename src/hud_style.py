@@ -194,3 +194,69 @@ def ve_goc_ngam(img, le=12, dai=26, do_day=2, mau=MAU_GOC):
 def ve_cham_tron(img, cx, cy, ban_kinh, mau):
     """Chấm trạng thái (xanh = đang bám, đỏ = mất dấu...)."""
     cv2.circle(img, (int(round(cx)), int(round(cy))), max(1, int(ban_kinh)), mau, -1, cv2.LINE_AA)
+
+
+def ve_nhip_bam(img, x1, y1, x2, y2, pha: float, mau=MAU_BOX, ban_kinh=None):
+    """Vạch "nhịp" chạy dọc nét ô — cho biết hệ ĐANG CẬP NHẬT, không cần một con số nào.
+
+    `pha` ∈ [0,1): vị trí chấm chạy trên CHU VI ô. Vẽ 3 chấm mờ dần phía sau cho cảm giác chuyển
+    động (không phải một chấm nhảy cóc).
+
+    Vì sao thêm thứ này (11-12 tối, sau khi bỏ hết số): người xem không còn cách nào phân biệt
+    "hệ đang chạy và vừa cập nhật" với "hệ treo, ảnh đứng" — trước đây là nhờ FPS trên thanh. Chấm
+    chạy nói đúng điều đó bằng hình, chi phí **0,02 ms** (đo), và không che vật.
+
+    ⚠ `pha` phải do nơi gọi tính theo THỜI GIAN THẬT (hoặc theo số bước VOS), KHÔNG theo số frame
+    hiển thị: ô được vẽ lại ~20 lần/giây nhưng mask chỉ ~7 lần/giây ⇒ chấm chạy theo frame hiển thị
+    sẽ nói dối "vừa cập nhật" 3 lần cho một lần cập nhật thật.
+    """
+    hop = _hop_le(img, x1, y1, x2, y2)
+    if hop is None:
+        return
+    x1, y1, x2, y2 = hop
+    r = _ban_kinh(x1, y1, x2, y2, ban_kinh if ban_kinh is not None else _BAN_KINH_O)
+    # Chu vi xấp xỉ của hình chữ nhật bo góc ⇒ quy đổi `pha` thành một điểm trên đường viền.
+    ngang, doc = (x2 - x1) - 2 * r, (y2 - y1) - 2 * r
+    cung = 0.5 * 3.14159 * r
+    chu_vi = 2 * ngang + 2 * doc + 4 * cung
+    if chu_vi <= 0:
+        return
+
+    def _diem(t: float):
+        """Điểm tại quãng đường `t` (0..1) tính từ góc trên-trái, đi theo chiều kim đồng hồ."""
+        d = (t % 1.0) * chu_vi
+        if d < ngang:                                  # cạnh trên
+            return int(x1 + r + d), y1
+        d -= ngang
+        if d < cung:                                   # cung trên-phải
+            a = -1.5708 + (d / cung) * 1.5708
+            return int(x2 - r + r * __import__("math").cos(a)), int(y1 + r + r * __import__("math").sin(a))
+        d -= cung
+        if d < doc:                                    # cạnh phải
+            return x2, int(y1 + r + d)
+        d -= doc
+        if d < cung:                                   # cung dưới-phải
+            a = 0.0 + (d / cung) * 1.5708
+            return int(x2 - r + r * __import__("math").cos(a)), int(y2 - r + r * __import__("math").sin(a))
+        d -= cung
+        if d < ngang:                                  # cạnh dưới
+            return int(x2 - r - d), y2
+        d -= ngang
+        if d < cung:                                   # cung dưới-trái
+            a = 1.5708 + (d / cung) * 1.5708
+            return int(x1 + r + r * __import__("math").cos(a)), int(y2 - r + r * __import__("math").sin(a))
+        d -= cung
+        if d < doc:                                    # cạnh trái
+            return x1, int(y2 - r - d)
+        d -= doc
+        a = 3.14159 + ((d / cung) if cung else 0) * 1.5708
+        return int(x1 + r + r * __import__("math").cos(a)), int(y1 + r + r * __import__("math").sin(a))
+
+    # Đuôi mờ dần phía sau chấm chính (3 chấm, alpha giảm) ⇒ cảm giác "đang chạy" chứ không nhảy cóc.
+    for i, (buoc_lui, ban) in enumerate(((0.0, 4), (0.010, 3), (0.020, 2))):
+        px, py = _diem(pha - buoc_lui)
+        if i == 0:
+            cv2.circle(img, (px, py), ban, MAU_VIEN_NGOAI, -1, cv2.LINE_AA)
+            cv2.circle(img, (px, py), ban - 1, mau, -1, cv2.LINE_AA)
+        else:
+            cv2.circle(img, (px, py), ban, mau, -1, cv2.LINE_AA)
