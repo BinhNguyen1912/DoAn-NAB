@@ -497,24 +497,53 @@ class TestOBonGoc:
             assert net[gy - 2:gy + 3, gx - 2:gx + 3].any(), f"góc ({gx},{gy}) không có nét"
 
     def test_o_NHO_thi_roi_ve_vien_kin_khong_chong_goc(self):
-        """Ô ≤ 13 px cạnh ngắn: 4 góc dài 6 px sẽ CHỒNG nhau thành viền kín nham nháp.
+        """Ô quá nhỏ thì rơi về viền kín; và ngưỡng ấy phải tính **ĐỘ LOE CỦA LINE_AA**.
 
-        Đo lúc làm: ô 4×4 / 6×6 / 10×10 đều "ĐẦY" (2×6 = 12 ≥ cạnh ngắn), từ 16×16 mới có khe.
-        Nên dưới ngưỡng đó phải rơi về `ve_o_vien_tron` — vẽ MỘT lần, không vẽ chồng 2 lớp.
+        Lịch sử (2 lần tôi kết luận sai trước khi đo đúng):
+          - bản 1: ngưỡng 14 px, lý lẽ "`2d = 12 < 14` ⇒ có khe".
+          - audit 12-12 đo trên ẢNH: `cv2.line(thickness=5, LINE_AA)` từ `(50,50)` tới `(80,50)`
+            vẽ ra **47..84** ⇒ loe **3,5 px MỖI MÚT**. Nên `2d < cạnh` vẫn RÁP KÍN: đo được khe
+            thật chỉ xuất hiện từ ô **~37 px**, không phải 14.
+        Nay: ngưỡng suy từ `khe_mt = max(4, 15% cạnh)`, `d ≤ (cạnh − khe − 2×_LOE_AA)/2`, và dưới
+        6 px thì trả 0 (góc 5 px không đọc ra "góc").
+
+        Test khoá **BẤT BIẾN** (khe thật ≥ 4 px ở MỌI cỡ có vẽ góc), không khoá con số ngưỡng —
+        con số sai hai lần rồi, bất biến thì không.
         """
         from src import hud_style
 
-        for n in (2, 4, 6, 10, 13):
+        for n in (2, 4, 6, 10, 16, 20):
             assert hud_style.dai_goc_hop_le(10, 10, 10 + n, 10 + n) == 0, f"ô {n}px vẫn đòi vẽ góc"
-        assert hud_style.dai_goc_hop_le(10, 10, 26, 26) >= 6
+        for n in (30, 40, 60, 100, 300):
+            assert hud_style.dai_goc_hop_le(10, 10, 10 + n, 10 + n) >= 6, f"ô {n}px phải vẽ 4 góc"
 
-        # Ô nhỏ KHÔNG được ném, phải có nét, và nét không được dày hơn viền kín (chồng 2 lớp
-        # màu+đệm ở cỡ này làm ô 10 px thành một khối đặc).
-        nho_goc = self._nen(60, 60)
-        hud_style.ve_o_bon_goc(nho_goc, 10, 10, 20, 20)
-        vien_kin = self._nen(60, 60)
-        hud_style.ve_o_vien_tron(vien_kin, 10, 10, 20, 20)
-        assert np.array_equal(nho_goc, vien_kin), "ô 10 px không rơi đúng về viền kín"
+        # BẤT BIẾN: hễ có vẽ góc thì trên ảnh phải có KHE ≥ 4 px giữa 2 góc trên cùng một cạnh.
+        for n in (24, 25, 30, 36, 40, 50, 60, 80, 100):
+            img = self._nen(500, 500)
+            hud_style.ve_o_bon_goc(img, 50, 50, 50 + n, 50 + n)
+            d = hud_style.dai_goc_hop_le(50, 50, 50 + n, 50 + n)
+            if d == 0:
+                continue
+            m = self._net(img, self._nen(500, 500))
+            # đoạn mực liên tiếp trên hàng tâm nét
+            doan, bat = [], None
+            for x in range(40, 50 + n + 20):
+                v = m[50, x]
+                if v and bat is None:
+                    bat = x
+                if not v and bat is not None:
+                    doan.append((bat, x - 1))
+                    bat = None
+            assert len(doan) >= 2, f"ô {n}px: cạnh trên không tách thành 2 góc ({doan})"
+            khe = doan[1][0] - doan[0][1] - 1
+            assert khe >= 4, (
+                f"ô {n}px (d={d}): khe thật chỉ {khe} px ⇒ 4 góc RÁP thành viền kín "
+                "(nguyên nhân không phải `2d` mà là LINE_AA loe ~3,5 px/mút)")
+
+        # Ô nhỏ KHÔNG được ném và phải có nét — kể cả khi CHẠM MÉP (audit 12-12: bản đầu ra 0 px).
+        nho = self._nen(60, 60)
+        hud_style.ve_o_bon_goc(nho, 0, 0, 10, 10)
+        assert self._net(nho, self._nen(60, 60)).any(), "ô 10 px chạm mép không vẽ gì"
 
     def test_cham_nhip_dung_CUNG_chieu_dai_goc_voi_net(self):
         """Chấm nhịp phải tính `d` qua CÙNG hàm với nét ô.

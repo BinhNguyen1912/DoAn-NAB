@@ -103,7 +103,11 @@ def _inset_khi_cham_mep(img, x1, y1, x2, y2) -> int:
     # nhiều hơn thế là bóp ô lệch khỏi vật.
     can = _DO_DAY_NEN + 1
     thua = max(0, can - x1, can - y1, x2 - (w - can), y2 - (h - can))
-    return min(thua, 12)
+    # KHÔNG được thụt quá phần còn lại: ô 10×10 ở góc `(0,0)` cho `thua = 6`, mà thụt 6 mỗi bên thì
+    # hộp thành ÂM ⇒ `_hop_le` trả `None` ⇒ **không vẽ gì cả** (audit 12-12 bắt; hành vi này có từ
+    # trước bản 4 góc, ở cả `ve_o_vien_tron`). Chặn ở 1/4 cạnh ngắn: nét cụt một nửa vẫn đọc được,
+    # còn "không vẽ gì" thì mất dấu hiệu đang bám đúng lúc vật đi vào góc khung.
+    return min(thua, 12, max(0, min(x2 - x1, y2 - y1) // 4))
 
 
 # Tham số ô 4 GÓC (12-12, yêu cầu người dùng: *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm
@@ -119,6 +123,9 @@ def _inset_khi_cham_mep(img, x1, y1, x2, y2) -> int:
 # ⇒ 4 góc nét 3 px + đệm CÙNG TÔNG đậm hơn cho tương phản gần GẤP ĐÔI viền kín, trong khi lượng mực
 # giảm **5×** (2 023 vs 10 240 px). Đó là lý do nó "nhẹ mắt" hơn hẳn dù nét không mảnh.
 _DAI_GOC = 30            # chiều dài mỗi cạnh của góc chữ L (px)
+# LINE_AA của OpenCV LOE nét ra ngoài hai đầu đoạn ~3,5 px mỗi đầu (đo: `(50,50)->(80,50)` dày 5
+# vẽ ra cột 47..84). Nên mọi phép tính "còn khe hay không" phải trừ 2×3,5 ≈ 7, không chỉ trừ 2d.
+_LOE_AA = 4
 _DEM_GOC = 2             # bề dày lớp đệm cùng tông phía ngoài
 
 
@@ -136,20 +143,32 @@ def dai_goc_hop_le(x1, y1, x2, y2, dai=_DAI_GOC) -> int:
 
     Trả **0** khi hộp quá nhỏ để có 4 góc rời nhau — nơi gọi phải rơi về viền kín (xem
     `ve_o_bon_goc`), nếu không hai góc trên/dưới chồng nhau thành một viền kín nham nháp.
+
+    ⚠ Khe phải trừ **ĐỘ LOE của LINE_AA** — audit 12-12 đo được và nó là bẫy thật:
+    `cv2.line(..., thickness=5, LINE_AA)` từ `(50,50)` tới `(80,50)` vẽ ra **47..84**, tức loe
+    **3,5 px MỖI MÚT**. Nên điều kiện `2d < cạnh` (đúng về số học) vẫn cho cạnh RÁP KÍN: đo trên
+    ảnh, khe thật chỉ xuất hiện từ ô **~37 px** chứ không phải 14 px như bản đầu tôi viết.
+    Hai lần trước tôi kết luận sai vì đo khe bằng "cột không có pixel" trên dải ±3 px — dải đó
+    dính nét của cạnh DỌC hai bên, nên khe đo được nhỏ hơn khe thật.
     """
     ngan = min(int(x2) - 1 - int(x1), int(y2) - 1 - int(y1))
     # `dai <= 0` = "không muốn vẽ góc" (cùng hợp đồng với `ve_o_net_dut_tron`, nơi `dai = 0`
     # nghĩa là không vẽ gì). Thiếu nhánh này thì `max(6, min(0, …)) = 6` nuốt mất ý định.
     if int(dai) <= 0:
         return 0
-    # Sàn 6 px cho góc ĐỌC ĐƯỢC, nhưng sàn này phải chừa khe: 2×6 = 12 > cạnh ngắn của ô ≤13 px thì
-    # bốn góc chạm nhau (đo: ô 4×4 → 6×6 → 10×10 đều "ĐẦY", từ 16×16 mới có khe). Dưới ngưỡng đó
-    # thì trả 0 để nơi gọi dùng viền kín.
-    if ngan < 14:
-        return 0
     # Không dài hơn 40 % cạnh ngắn: ô nhỏ mà góc dài bằng nửa cạnh thì bốn góc gần chạm nhau, thành
     # viền kín đứt quãng — mất đúng cái "thở" mà kiểu 4 góc đem lại.
-    return max(6, min(int(dai), int(0.4 * ngan)))
+    d = min(int(dai), int(0.4 * ngan))
+    # CO `d` để chừa khe THẬT, chứ không loại ô — loại thì bút bi (~15×60 px ở 640×480) lại quay về
+    # giao diện "dày" mà người dùng vừa kêu. Khe mục tiêu ≥ 4 px và ≥ 15 % cạnh ngắn (tỉ lệ để ô
+    # lớn cũng có "thở" đúng như kiểu 4 góc), rồi trừ tiếp 2 lần loe của LINE_AA:
+    #     khe_thật = ngan − 2d − 2×_LOE_AA  ⇒  d ≤ (ngan − khe_mt − 2×_LOE_AA) / 2
+    khe_mt = max(4, int(0.15 * ngan))
+    d = min(d, (ngan - khe_mt - 2 * _LOE_AA) // 2)
+    # Dưới 6 px thì góc không đọc ra "góc" nữa ⇒ đành rơi về viền kín (cạnh ngắn < ~24 px).
+    if d < 6:
+        return 0
+    return d
 
 
 def hop_o_thuc(img, x1, y1, x2, y2):
@@ -182,21 +201,35 @@ def ve_o_bon_goc(img, x1, y1, x2, y2, mau=MAU_BOX, do_day=_DO_DAY_NET,
 
     Tự THỤT khi chạm mép khung (cùng lý do `_inset_khi_cham_mep`: nét ở `x1 = 0` bị cắt một nửa).
 
-    ⚠ Hộp quá nhỏ (cạnh ngắn < 14 px) thì **rơi về `ve_o_vien_tron`** — hàm đó vẽ lớp viền TỐI
-    `MAU_VIEN_NGOAI` phía ngoài, tức gờ đen trên vật nhỏ, đúng thứ người dùng nói "không thích
-    border đen". Đây là đánh đổi đã biết, không phải sơ suất: ở 10–13 px thì 4 góc chồng nhau
-    thành viền kín nham nháp, còn hơn gờ đen thì tệ hơn. Ca chạm được thật: vật rất nhỏ ở
-    `image_size 192` (bút bi ~4×18 px).
+    ⚠ Hộp quá nhỏ (cạnh ngắn < ~24 px, xem `dai_goc_hop_le`) thì **rơi về `ve_o_vien_tron`** —
+    hàm đó vẽ lớp viền TỐI `MAU_VIEN_NGOAI` phía ngoài, tức gờ đen, đúng thứ người dùng nói
+    "không thích border đen". Đây là đánh đổi đã biết: ở cỡ đó 4 góc không đủ dài để đọc ra "góc",
+    còn hơn là ráp thành viền kín nham nháp.
     """
-    hop = hop_o_thuc(img, x1, y1, x2, y2)
-    if hop is None:
+    # Thụt mép phải tính trên hộp ĐÃ cắt theo khung nhưng TRƯỚC khi `_hop_le` loại hộp nhỏ — nếu
+    # không, ô nhỏ chạm mép (`0,0,10,10`) trả `None` và **không vẽ gì cả** (audit 12-12 bắt: hành vi
+    # này có từ trước, không phải hồi quy, nhưng vô lý — mất dấu hiệu "đang bám" đúng lúc vật đi
+    # vào góc khung). Tự clamp ở đây thay vì gọi `hop_o_thuc` (hàm đó trả `None` cho hộp < 2 px).
+    h, w = img.shape[:2]
+    x1, y1 = max(0, int(round(x1))), max(0, int(round(y1)))
+    x2, y2 = min(w, int(round(x2))), min(h, int(round(y2)))
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        # Hộp SUY BIẾN sau khi cắt (toàn bộ nằm ngoài khung) — chỉ ca này mới thực sự không vẽ được.
         return
-    x1, y1, x2, y2 = hop
     xa, ya = x2 - 1, y2 - 1
+    # THỤT khi chạm mép (`_inset_khi_cham_mep`): nét nằm ở `x1 = 0` thật ra có nửa ngoài khung.
+    # Áp TRƯỚC khi xét cỡ, nhưng KHÔNG được để `_hop_le` trả `None` rồi bỏ vẽ (bẫy của bản đầu).
+    thut = _inset_khi_cham_mep(img, x1, y1, x2, y2)
+    # KHÔNG clamp thêm ở đây: `_inset_khi_cham_mep` đã tự chặn ở 1/4 cạnh ngắn (để ô nhỏ không
+    # thành hộp âm rồi bị `_hop_le` loại ⇒ không vẽ gì). Thêm guard thứ hai thì đột biến bỏ một
+    # trong hai vẫn XANH — đúng bẫy đã gặp ở vòng review trước (`d <= 0` và `tong <= 0`).
+    if thut and min(x2 - 1 - thut - (x1 + thut), y2 - 1 - thut - (y1 + thut)) >= 2:
+        x1, y1, x2, y2 = x1 + thut, y1 + thut, x2 - thut, y2 - thut
+        xa, ya = x2 - 1, y2 - 1
     d = dai_goc_hop_le(x1, y1, x2, y2, dai)
     if d <= 0:
-        # Hộp quá nhỏ để 4 góc rời nhau (≤ 13 px cạnh ngắn). Rơi về viền kín: ở cỡ đó mắt chỉ thấy
-        # "một cái ô", còn 4 góc chồng nhau thì ra viền kín nham nháp mà lại đắt hơn.
+        # Hộp quá nhỏ để 4 góc rời nhau mà vẫn còn khe. Rơi về viền kín: ở cỡ đó mắt chỉ thấy
+        # "một cái ô".
         return ve_o_vien_tron(img, x1, y1, x2, y2, mau=mau, do_day=do_day)
 
     def _goc(x, y, sx, sy, mau_vien, day):

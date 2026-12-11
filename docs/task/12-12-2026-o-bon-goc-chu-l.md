@@ -192,3 +192,62 @@ Checksum khôi phục trùng (`hs=ab764c9a…`, `vz=e77a5a46…`).
 
 **Gate:** `./run lint` sạch · `./run test` **2860 passed**, 7 deselected (395 s) ·
 chạy thật `clip_be2` 40 frame: mean **106 ms**, p95 **114 ms**, 9,41 FPS.
+
+---
+
+## ✅ Bổ sung vòng 3 — audit thứ 3 bắt 2 lỗi mà 2 vòng trước bỏ lọt
+
+Audit độc lập (`general`, prompt chỉ đọc) tìm ra **2 lỗi thật**, cả hai đều **đo được trên ảnh**:
+
+### Lỗi 1 — "khe" giữa 4 góc chỉ là số học, trên ảnh RÁP KÍN từ 14 → ~37 px
+Tôi (và reviewer vòng 1) đều lý luận `2d = 12 < 14` ⇒ có khe. **Sai**, vì quên **LINE_AA loe nét**:
+
+```
+cv2.line((50,50) -> (80,50), thickness=5, LINE_AA)  ⇒  cột có mực 47..84   (loe 3,5 px MỖI MÚT)
+```
+
+Nên `khe_thật = cạnh − 2d − 7`, và đo trên ảnh: ô 20/25/30/31 px → khe **0 px** (viền kín nham
+nháp, đúng thứ người dùng vừa kêu); khe chỉ hiện từ ô **~37 px**.
+
+**Sửa:** co `d` để chừa khe thật thay vì loại ô —
+`khe_mt = max(4, 15 % cạnh)`, `d ≤ (cạnh − khe_mt − 2×_LOE_AA) / 2`, dưới 6 px thì rơi về viền kín.
+Kết quả đo lại: ô **25 px** đã có khe **5 px (21 %)**, ô 300 px có 232 px (78 %).
+
+Vì sao **co `d`** chứ không loại ô: bút bi của bạn ở 640×480 là ~15×60 px — loại thì nó quay về
+giao diện "dày" mà bạn vừa kêu.
+
+### Lỗi 2 — ô nhỏ CHẠM MÉP vẽ ra **0 pixel**
+`_inset_khi_cham_mep` trả **6** cho ô 10×10 ở góc `(0,0)` ⇒ thụt 6 mỗi bên ⇒ hộp **âm** ⇒
+`_hop_le` trả `None` ⇒ **không vẽ gì**. Nghĩa là mất dấu hiệu "đang bám" **đúng lúc vật đi vào góc
+khung** — ca mà đề cương quan tâm nhất ("vật rời khung rồi vào lại").
+
+Kiểm lại: **không phải hồi quy** của đợt này (bản `HEAD~2` = trước mọi thay đổi cũng ra 0 px, ở cả
+`ve_o_vien_tron`), nhưng vô lý nên sửa: chặn thụt ở **1/4 cạnh ngắn**.
+
+Đo sau sửa: `(0,0,5,5)` → **46 px**, `(0,0,10,10)` → **88 px**, `(318,238,320,240)` → **28 px** —
+không còn ca nào 0 px.
+
+### Điều tôi KHÔNG sửa (đo lại thấy audit nói quá)
+Audit nói mực chấm nhịp "tràn ra ngoài nét 2 px". Đo: **0 %** pixel chấm nằm ngoài nét với dung sai
+2 px; chấm là đĩa bán kính 4 trong khi nửa bề dày nét là 2,5 px ⇒ nó **phủ lên** nét, đúng ý đồ
+(chấm phải nổi hơn nét, không chìm vào). Không sửa.
+
+### Một guard thừa đã gỡ
+Tôi thêm clamp `thut ≤ 1/4` ở **cả** `_inset_khi_cham_mep` **và** `ve_o_bon_goc` ⇒ đột biến bỏ một
+trong hai vẫn XANH. Gỡ bản trong `ve_o_bon_goc`, chỉ giữ một nguồn sự thật. Đúng bẫy `d<=0` /
+`tong<=0` của vòng trước.
+
+### Diễn tập ĐỎ vòng 3 — 3/3
+| đột biến | kết quả |
+|---|---|
+| bỏ trừ độ loe AA (tái lập ngưỡng 14) | **ĐỎ** |
+| bỏ trừ `_LOE_AA` (chỉ còn 15 %) | **ĐỎ** |
+| bỏ chặn inset 1/4 (ô nhỏ → 0 px) | **ĐỎ** |
+
+Checksum khôi phục trùng (`e276f72c…`).
+
+**Test khoá BẤT BIẾN, không khoá con số**: ngưỡng đã sai 2 lần (14 → 24), nên test nay khẳng định
+"hễ có vẽ góc thì trên **ảnh** phải có khe ≥ 4 px giữa 2 góc trên cùng một cạnh" cho 9 cỡ ô.
+
+**Gate:** `./run lint` sạch · `./run test` **2860 passed**, 7 deselected (387 s) ·
+chạy thật `clip_be2` 40 frame: mean **101 ms**, p95 **111 ms**, 9,89 FPS.
