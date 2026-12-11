@@ -143,3 +143,42 @@ riêng.
 - `docs/task/11-12-2026-hud-doc-duoc-tren-mot-man.md` — `--hud-scale`/`--window-scale`.
 - `docs/task/25-11-2026-lag-2004ms-va-cong-bao-oan-khi-may-cham.md` — nguồn luật "không dán nhãn
   khi đỉnh ô nằm trong dải HUD" (đã áp cho CLI, **chưa** áp cho web: xem Next steps).
+
+---
+
+## 🔁 Bổ sung (sau khi reviewer giao kết quả đầy đủ)
+
+Tin nhắn kết quả của reviewer tới muộn hơn tôi dự kiến và có thêm **P1-1** — mục này nằm trong
+bảng nhưng tôi đã bỏ sót ở lượt sửa đầu. Đã đóng nốt:
+
+### P1-1 — nhãn ô đè thanh thông số (đường web) — **đã xác minh bằng máy**
+Thanh thông số web (thêm cùng đợt 11-12): panel `y ∈ [4, 32]`, chữ baseline **23**. Nhãn cũ
+`(x1, max(18, y1-6))` ⇒ `y1 ∈ {18, 20, 24}` cho baseline **18** — giữa chữ thanh.
+Đo trước khi sửa bằng spy `cv2.putText`; sau khi sửa: `y1 ≤ 35` **không** dán nhãn, `y1 = 90` dán.
+Đáy thanh lấy từ `_cao_thanh_stats()` (một công thức cho cả vẽ và canh lề) + test so đáy panel
+**thật** với hàm vẽ (`test_day_thanh_khop_voi_panel_thuc_ve`).
+
+### P2-1 — `"—"` chưa được test khoá
+`tests/test_hud_style.py::TestSoChuaDo` (4 test): FPS/độ trễ chưa đo ⇒ `—`; có số ⇒ đúng số;
+`score = −0.54` (logits thô) ⇒ in `-0.54`; ô phụ chưa đo ⇒ bỏ ô.
+
+### P3-2, P3-3 — sửa luôn (cùng file, rẻ)
+- `_put_text` nhánh không-font gọi thẳng `cv2.putText` ⇒ spy `_chu` hụt 2 dòng
+  `_draw_face_warning`. Nay cả hai nhánh đi qua `_chu`.
+- Xoá `_HUD_DAY = 130` (không ai đọc); ghi rõ `ve_o_net_dut` là bản gốc, `render()` dùng
+  `hud_style.ve_o_net_dut_tron`.
+
+### Đột biến bổ sung
+| Đột biến | Test đỏ |
+|---|---|
+| M7 bỏ `co_cho_nhan` ở web | `test_o_sat_thanh_thi_KHONG_dan_nhan` |
+| M8 in `0.0` thay `—` | `test_fps_va_do_tre_chua_do_thi_la_gach` |
+| M9 `_day_thanh_stats` lệch 1 px | `test_day_thanh_khop_voi_panel_thuc_ve` |
+
+Tổng: **9/9 đột biến ĐỎ** (M1–M9). Gate sau bổ sung: `./run lint` sạch · `./run test`
+**2824 passed**, 7 deselected (416 s). Commit `c033d59`.
+
+### Còn nợ sau bổ sung (đã có ở Next steps, giữ nguyên)
+`scripts/measure_hud_jitter.py` (P3-1 — nợ MỚI: bảng màu mới làm `hop_tu_frame` trả `None` cho
+frame bình thường, `pct_o_do` đếm frame cảnh báo nhưng nhãn in "ô ĐỎ (bình thường)"), chip tên ô +
+4 góc ngắm còn thiếu ở đường web, đo độ giật HUD.
