@@ -316,6 +316,69 @@ class TestNhipBam:
             vitri.append(tuple(sang.mean(axis=0).astype(int)))
         assert len(set(vitri)) == 4, f"chấm không di chuyển theo pha: {vitri}"
 
+    def test_cham_LUON_nam_tren_net_o_4_goc(self):
+        """12-12: đổi ô sang 4 GÓC thì chấm nhịp phải chạy TRONG 4 đoạn góc đó.
+
+        Lỗi bị bắt bằng ẢNH: bản đầu giữ nguyên công thức chu vi đầy đủ ⇒ 3/8 pha (0,25 / 0,50 /
+        0,75 — đúng giữa mỗi cạnh) chấm nằm **lơ lửng giữa khoảng trống**, không dính nét nào. Mắt
+        đọc ra là "hệ vẽ hai thứ rời nhau", và nó phá đúng thứ chấm nhịp sinh ra để nói.
+
+        Kiểm bằng hình học, không bằng "có gọi hàm": với mọi pha, trong ô 6 px quanh chấm phải có
+        pixel của nét ô.
+        """
+        import numpy as np
+
+        from src import hud_style
+
+        x1, y1, x2, y2 = 40, 40, 280, 200
+        chi_net = self._nen()
+        hud_style.ve_o_bon_goc(chi_net, x1, y1, x2, y2)
+        net = np.abs(chi_net.astype(int) - self._nen().astype(int)).sum(axis=2) > 25
+
+        lac = []
+        for i in range(40):
+            pha = i / 40.0
+            img = self._nen()
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, pha)
+            # Chấm nằm NGOÀI nét ⇒ điểm ảnh khác đi mà không có nét nào ở đó.
+            khac = (np.abs(img.astype(int) - self._nen().astype(int)).sum(axis=2) > 25) & ~net
+            if not khac.any():
+                continue
+            ys, xs = np.nonzero(khac)
+            # Cho dung sai bán kính chấm (4 px) + LINE_AA: chỉ coi là "lơ lửng" khi điểm xa nhất
+            # của chấm cách nét > 3 px (dùng phép giãn nét để đo khoảng cách).
+            gian = net.copy()
+            for _ in range(3):
+                g = gian.copy()
+                g[1:, :] |= gian[:-1, :]
+                g[:-1, :] |= gian[1:, :]
+                g[:, 1:] |= gian[:, :-1]
+                g[:, :-1] |= gian[:, 1:]
+                gian = g
+            ngoai = [(int(x), int(y)) for x, y in zip(xs, ys) if not gian[y, x]]
+            if ngoai:
+                lac.append((round(pha, 3), ngoai[0]))
+        assert not lac, (
+            f"chấm nhịp nằm NGOÀI nét ô ở {len(lac)}/40 pha (pha, điểm): {lac[:6]} — "
+            "chấm phải chạy dọc nét 4 góc, không chạy trên chu vi tưởng tượng")
+
+    def test_cham_khop_o_vien_kin(self):
+        """Đối chứng dương: `bon_goc=False` (ô viền kín) chấm vẫn chạy trên CẠNH GIỮA.
+
+        Nếu không có test này, một bản sửa sai (luôn dùng công thức 4 góc) vẫn xanh ở trên mà làm
+        hỏng đường vẽ ô viền kín.
+        """
+        import numpy as np
+
+        from src import hud_style
+
+        img = self._nen()
+        hud_style.ve_nhip_bam(img, 40, 40, 280, 200, 0.0, bon_goc=False)
+        # pha 0 = góc trên-trái, đi theo chiều kim đồng hồ ⇒ phải có chấm ở NỬA TRÊN, giữa đoạn
+        sang = np.argwhere(img.sum(axis=2) > 100)
+        assert len(sang)
+        assert sang[:, 0].min() < 90, "pha 0 của ô viền kín phải ở cạnh TRÊN"
+
     def test_khong_ve_gi_khi_o_suy_bien(self):
         """Ô 1 px / bbox hỏng không được ném (nguồn live trả bbox hỏng là chuyện thường)."""
         from src import hud_style
@@ -358,3 +421,151 @@ class TestNhipBam:
         truoc = viz._pha_nhip
         viz.consume(r)
         assert viz._pha_nhip == truoc
+
+
+class TestOBonGoc:
+    """12-12: ô chuyển từ VIỀN KÍN sang 4 GÓC chữ L (yêu cầu người dùng: *"đường box xanh dày quá,
+    làm 4 góc kiểu 2 cạnh chụm vào nhau"*).
+
+    Số đo trên frame sạch: tương phản GÓC **44,8** (viền kín 2 lớp: 25,3) mà lượng mực **2 023 px**
+    thay vì **10 240** ⇒ nhẹ mắt hơn 5× trong khi vẫn đọc rõ hơn. Ba luật dưới đây là thứ dễ hỏng
+    nhất khi ai sửa hàm này, và cả ba đều từng hỏng thật trong lúc làm.
+    """
+
+    @staticmethod
+    def _nen(h=300, w=400):
+        return np.full((h, w, 3), 120, np.uint8)
+
+    @staticmethod
+    def _net(img, goc):
+        return (np.abs(img.astype(int) - goc.astype(int)).sum(axis=2) > 25)
+
+    def test_GIUA_CANH_khong_co_net(self):
+        """Điểm khác biệt DUY NHẤT so với viền kín: giữa 4 cạnh TRỐNG.
+
+        Không có test này thì một bản sửa "thụt góc cho đẹp" vẫn xanh trong khi nét đã chạy kín
+        vòng — tức quay lại đúng thứ người dùng kêu ("dày quá").
+        """
+        from src import hud_style
+
+        goc = self._nen()
+        hud_style.ve_o_bon_goc(goc, 40, 40, 360, 260)
+        net = self._net(goc, self._nen())
+        # giữa mỗi cạnh (dải ±6 px quanh trung điểm)
+        mx, my = (40 + 359) // 2, (40 + 259) // 2
+        assert not net[my - 6:my + 7, mx - 6:mx + 7].any(), "giữa cạnh TRÁI..PHẢI vẫn có nét"
+        assert not net[40:260, mx - 6:mx + 7].any(), "giữa cạnh TRÊN..DƯỚI vẫn có nét"
+        # đối chứng dương: 4 góc PHẢI có nét, nếu không test trên vô nghĩa
+        for gx, gy in ((40, 40), (359, 40), (40, 259), (359, 259)):
+            assert net[gy - 2:gy + 3, gx - 2:gx + 3].any(), f"góc ({gx},{gy}) không có nét"
+
+    def test_o_NHO_thi_roi_ve_vien_kin_khong_chong_goc(self):
+        """Ô ≤ 13 px cạnh ngắn: 4 góc dài 6 px sẽ CHỒNG nhau thành viền kín nham nháp.
+
+        Đo lúc làm: ô 4×4 / 6×6 / 10×10 đều "ĐẦY" (2×6 = 12 ≥ cạnh ngắn), từ 16×16 mới có khe.
+        Nên dưới ngưỡng đó phải rơi về `ve_o_vien_tron` — vẽ MỘT lần, không vẽ chồng 2 lớp.
+        """
+        from src import hud_style
+
+        for n in (2, 4, 6, 10, 13):
+            assert hud_style.dai_goc_hop_le(10, 10, 10 + n, 10 + n) == 0, f"ô {n}px vẫn đòi vẽ góc"
+        assert hud_style.dai_goc_hop_le(10, 10, 26, 26) >= 6
+
+        # Ô nhỏ KHÔNG được ném, phải có nét, và nét không được dày hơn viền kín (chồng 2 lớp
+        # màu+đệm ở cỡ này làm ô 10 px thành một khối đặc).
+        nho_goc = self._nen(60, 60)
+        hud_style.ve_o_bon_goc(nho_goc, 10, 10, 20, 20)
+        vien_kin = self._nen(60, 60)
+        hud_style.ve_o_vien_tron(vien_kin, 10, 10, 20, 20)
+        assert np.array_equal(nho_goc, vien_kin), "ô 10 px không rơi đúng về viền kín"
+
+    def test_cham_nhip_dung_CUNG_chieu_dai_goc_voi_net(self):
+        """Chấm nhịp phải tính `d` qua CÙNG hàm với nét ô.
+
+        Bản đầu để hai nơi tự tính: nét ô dùng `min(dai, 0,4×cạnh)`, chấm nhịp dùng hằng số
+        `_DAI_GOC` ⇒ trên ô cạnh ngắn (d bị chặn còn ~13 px) chấm chạy vượt quá nét và rơi vào
+        khoảng trống. Test dùng ô NHỎ để `d` bị chặn, nếu không hằng số 30 trùng kết quả và test
+        không phân biệt được (đã diễn tập: bản "hard-code 30" từng XANH trên ô 159 px).
+        """
+        from src import hud_style
+
+        x1, y1, x2, y2 = 40, 40, 100, 160          # 59×119 ⇒ d bị chặn = 0,4×59 = 23 < 30
+        d = hud_style.dai_goc_hop_le(x1, y1, x2, y2)
+        assert 0 < d < hud_style._DAI_GOC, f"ô test chưa làm d bị chặn (d={d})"
+
+        chi_net = self._nen()
+        hud_style.ve_o_bon_goc(chi_net, x1, y1, x2, y2)
+        net = self._net(chi_net, self._nen())
+        gian = net.copy()                          # dung sai 3 px cho LINE_AA + bán kính chấm
+        for _ in range(3):
+            g = gian.copy()
+            g[1:, :] |= gian[:-1, :]
+            g[:-1, :] |= gian[1:, :]
+            g[:, 1:] |= gian[:, :-1]
+            g[:, :-1] |= gian[:, 1:]
+            gian = g
+
+        lac = []
+        for i in range(24):
+            pha = i / 24.0
+            img = self._nen()
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, pha)
+            ys, xs = np.nonzero(self._net(img, self._nen()))
+            ngoai = [(int(x), int(y)) for x, y in zip(xs, ys) if not gian[y, x]]
+            if ngoai:
+                lac.append((round(pha, 3), ngoai[0]))
+        assert not lac, f"chấm ra ngoài nét ở {len(lac)}/24 pha: {lac[:4]}"
+
+    def test_cham_nhip_khop_o_CHAM_MEP(self):
+        """Ô sát mép khung: `ve_o_bon_goc` THỤT vào tới 12 px, nên chấm nhịp cũng phải thụt theo.
+
+        Đo TRƯỚC khi sửa (đối chứng dương, dùng lại công thức chấm cũ): **24/24 pha** ngoài nét trên
+        ô `x1 = 0`. Sau khi cho cả hai dùng `hop_o_thuc`: **0/24**. Đây là ca thường gặp nhất khi vật
+        đi ra rìa khung (kịch bản "vật rời khung rồi vào lại" của đề cương) nên không được để hở.
+        """
+        from src import hud_style
+
+        for x1, y1, x2, y2 in ((0, 200, 160, 420), (480, 200, 640, 420),
+                               (200, 0, 360, 180), (0, 0, 150, 150)):
+            nen = self._nen(480, 640)
+            chi_net = nen.copy()
+            hud_style.ve_o_bon_goc(chi_net, x1, y1, x2, y2)
+            net = self._net(chi_net, nen)
+            assert net.any(), f"ô ({x1},{y1},{x2},{y2}) không vẽ ra nét"
+            gian = net.copy()
+            for _ in range(3):
+                g = gian.copy()
+                g[1:, :] |= gian[:-1, :]
+                g[:-1, :] |= gian[1:, :]
+                g[:, 1:] |= gian[:, :-1]
+                g[:, :-1] |= gian[:, 1:]
+                gian = g
+            lac = []
+            for i in range(24):
+                img = nen.copy()
+                hud_style.ve_nhip_bam(img, x1, y1, x2, y2, i / 24.0)
+                ys, xs = np.nonzero(self._net(img, nen))
+                ngoai = [(int(x), int(y)) for x, y in zip(xs, ys) if not gian[y, x]]
+                if ngoai:
+                    lac.append((round(i / 24.0, 3), ngoai[0]))
+            assert not lac, f"ô chạm mép ({x1},{y1},{x2},{y2}): chấm ngoài nét {len(lac)}/24 {lac[:3]}"
+
+    def test_o_QUA_NHO_thi_KHONG_ve_cham(self):
+        """Ô ≤ 13 px: chấm nhịp bán kính 4 (+đuôi) gần bằng cả ô ⇒ nó CHE ô, không "nói nhịp".
+
+        Đã cân nhắc fallback cho chấm chạy trên viền kín ở cỡ này và BỎ: ở 10 px mắt không đọc
+        được chấm, chỉ thấy một cục xanh. Nên luật là *không vẽ* — và phải có test, vì "không vẽ"
+        rất dễ bị nới thành "vẽ cho đủ".
+        """
+        from src import hud_style
+
+        for n in (4, 6, 10, 13):
+            assert hud_style.dai_goc_hop_le(30, 30, 30 + n, 30 + n) == 0
+            img = self._nen(80, 80)
+            hud_style.ve_nhip_bam(img, 30, 30, 30 + n, 30 + n, 0.4)
+            assert np.array_equal(img, self._nen(80, 80)), f"ô {n}px vẫn vẽ chấm nhịp"
+        # đối chứng dương: ô 20 px (d = 7) PHẢI có chấm — nếu không, test trên chỉ chứng minh
+        # "hàm không vẽ gì cả"
+        to = self._nen(200, 200)
+        hud_style.ve_nhip_bam(to, 60, 60, 110, 110, 0.4)
+        assert not np.array_equal(to, self._nen(200, 200)), "ô 50 px mà không vẽ chấm"

@@ -206,7 +206,7 @@ class Visualizer:
         self._trajectory = deque(maxlen=_tran)  # (cx, cy) tâm đối tượng
         self._traj_ts = deque(maxlen=_tran)     # mốc thời gian của từng điểm
         self._latencies = deque(maxlen=_LATENCY_WINDOW)       # ms, cửa sổ trượt
-        self._pha_nhip = 0.0          # vị trí chấm "nhịp bám" trên chu vi ô (0..1)
+        self._pha_nhip = 0.0          # vị trí chấm "nhịp bám" trên NÉT ô (12-12: 4 góc chữ L)
         self._font_path = font_path or find_vietnamese_font()
         self._font_size = int(font_size)
         # TƯƠNG THÍCH: giữ thuộc tính để caller/test cũ không vỡ, nhưng KHÔNG nhánh vẽ nào đọc nó
@@ -427,10 +427,16 @@ class Visualizer:
                 self._ve_chip_tren_o(img, x1, y1, self._co_dau("CHƯA XÁC MINH", "CHUA XAC MINH"),
                                      _COLOR_XAC_NHAN, co_cho_nhan)
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
-            hud_style.ve_o_vien_tron(img, x1, y1, x2, y2, mau=_COLOR_BOX, do_day=_LINE_THICKNESS)
+            # 12-12 (yêu cầu người dùng): *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm vào
+            # nhau"* ⇒ 4 góc chữ L, nét 3 px + đệm cùng tông. Đo trên frame sạch: tương phản GÓC
+            # 44,8 (viền kín 2 lớp: 25,3) mà lượng mực **2 023 px** thay vì 10 240 ⇒ nhẹ mắt hơn
+            # 5× trong khi vẫn đọc rõ. Giữ `ve_o_vien_tron` cho ô nét đứt / đường web.
+            hud_style.ve_o_bon_goc(img, x1, y1, x2, y2, mau=_COLOR_BOX)
             # 11-12 tối: VẠCH NHỊP chạy trên nét ô — thay cho FPS/độ trễ đã bỏ. Nó nói "hệ đang
             # cập nhật" bằng hình, nên người xem phân biệt được *ống kính đứng* với *hệ treo*.
             # `pha` tính theo SỐ BƯỚC VOS (không theo frame hiển thị) — xem `ve_nhip_bam`.
+            # 12-12: ô đổi sang 4 GÓC nên chấm phải chạy trong 4 đoạn góc (`bon_goc=True` mặc định)
+            # — nếu không nó bay lơ lửng giữa cạnh trống (đã đo bằng ảnh: 15/40 pha).
             hud_style.ve_nhip_bam(img, x1, y1, x2, y2, self._pha_nhip)
             # 11-12 (tối, yêu cầu người dùng nguyên văn): *"focus đối tượng là box thôi, bỏ text
             # đối tượng ... gì đi"* ⇒ KHÔNG vẽ chip tên/điểm trên đỉnh ô nữa. Chip đó khiến ô trông

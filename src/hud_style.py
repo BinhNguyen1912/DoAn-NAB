@@ -104,6 +104,98 @@ def _inset_khi_cham_mep(img, x1, y1, x2, y2) -> int:
     return min(thua, 12)
 
 
+# Tham số ô 4 GÓC (12-12, yêu cầu người dùng: *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm
+# vào nhau"*). ĐO trên frame sạch `demoip_1211-122309_raw`:
+#
+#   kiểu                 tương phản GÓC   px nét
+#   viền kín 2 lớp            25,3        10 240
+#   4 góc 2 px                23,1         1 065
+#   4 góc 2 px + đệm          19,8         1 309
+#   **4 góc 3 px + đệm**      **44,8**     2 023   ← chọn
+#   4 góc 3 px + đệm tối      45,5         2 023   (bị người dùng từ chối: "không thích border đen")
+#
+# ⇒ 4 góc nét 3 px + đệm CÙNG TÔNG đậm hơn cho tương phản gần GẤP ĐÔI viền kín, trong khi lượng mực
+# giảm **5×** (2 023 vs 10 240 px). Đó là lý do nó "nhẹ mắt" hơn hẳn dù nét không mảnh.
+_DAI_GOC = 30            # chiều dài mỗi cạnh của góc chữ L (px)
+_DEM_GOC = 2             # bề dày lớp đệm cùng tông phía ngoài
+
+
+def mau_dam(mau, he_so: float = 0.55):
+    """Tông ĐẬM của một màu — dùng làm lớp đệm (tránh đưa màu lạ như đen vào khung)."""
+    return tuple(max(0, int(c * he_so)) for c in mau)
+
+
+def dai_goc_hop_le(x1, y1, x2, y2, dai=_DAI_GOC) -> int:
+    """Chiều dài cạnh chữ L **thật sự** dùng cho hộp này.
+
+    Tách ra hàm riêng vì `ve_o_bon_goc` và `ve_nhip_bam` BẮT BUỘC tính cùng một số: chấm nhịp mà
+    đi theo chiều dài khác nét ô thì nó bay ngoài nét (đúng lỗi bản 12-12: đổi ô sang 4 góc nhưng
+    chấm vẫn chạy trên chu vi đầy đủ ⇒ 3/8 pha chấm nằm lơ lửng giữa cạnh trống).
+
+    Trả **0** khi hộp quá nhỏ để có 4 góc rời nhau — nơi gọi phải rơi về viền kín (xem
+    `ve_o_bon_goc`), nếu không hai góc trên/dưới chồng nhau thành một viền kín nham nháp.
+    """
+    ngan = min(int(x2) - 1 - int(x1), int(y2) - 1 - int(y1))
+    # Sàn 6 px cho góc ĐỌC ĐƯỢC, nhưng sàn này phải chừa khe: 2×6 = 12 > cạnh ngắn của ô ≤13 px thì
+    # bốn góc chạm nhau (đo: ô 4×4 → 6×6 → 10×10 đều "ĐẦY", từ 16×16 mới có khe). Dưới ngưỡng đó
+    # thì trả 0 để nơi gọi dùng viền kín.
+    if ngan < 14:
+        return 0
+    # Không dài hơn 40 % cạnh ngắn: ô nhỏ mà góc dài bằng nửa cạnh thì bốn góc gần chạm nhau, thành
+    # viền kín đứt quãng — mất đúng cái "thở" mà kiểu 4 góc đem lại.
+    return max(6, min(int(dai), int(0.4 * ngan)))
+
+
+def hop_o_thuc(img, x1, y1, x2, y2):
+    """Hộp SAU khi cắt theo khung + thụt khi chạm mép — dùng CHUNG cho mọi thứ vẽ theo ô.
+
+    Vì sao phải tách (12-12, bắt khi vẽ thử ô chạm mép): `ve_o_bon_goc` thụt vào tới 12 px để nét
+    không bị cắt nửa độ dày, nhưng `ve_nhip_bam` tính trên hộp GỐC ⇒ chấm nhịp chạy lệch ra ngoài
+    nét đúng ở những ô sát mép khung — mà đó là ca thường gặp nhất khi vật đi ra rìa (kịch bản
+    "vật rời khung rồi vào lại" của đề cương). Trả `None` khi hộp rỗng sau khi xử lý.
+    """
+    hop = _hop_le(img, x1, y1, x2, y2)
+    if hop is None:
+        return None
+    x1, y1, x2, y2 = hop
+    thut = _inset_khi_cham_mep(img, x1, y1, x2, y2)
+    if not thut:
+        return x1, y1, x2, y2
+    hop = _hop_le(img, x1 + thut, y1 + thut, x2 - thut, y2 - thut)
+    return hop
+
+
+def ve_o_bon_goc(img, x1, y1, x2, y2, mau=MAU_BOX, do_day=_DO_DAY_NET,
+                 dai=_DAI_GOC, dem=True):
+    """Vẽ ô bằng **4 GÓC chữ L** (hai cạnh chụm vào nhau), không phải viền kín.
+
+    Kiểu này giống khung ngắm máy ảnh: mắt vẫn thấy đúng vùng bao, nhưng không có đường kẻ chạy
+    suốt 4 cạnh ⇒ (a) nhẹ mắt hơn nhiều khi demo trên màn chiếu, (b) không "cắt" vật ở giữa cạnh,
+    (c) ít đè lên mask hơn.
+
+    Tự THỤT khi chạm mép khung (cùng lý do `_inset_khi_cham_mep`: nét ở `x1 = 0` bị cắt một nửa).
+    """
+    hop = hop_o_thuc(img, x1, y1, x2, y2)
+    if hop is None:
+        return
+    x1, y1, x2, y2 = hop
+    xa, ya = x2 - 1, y2 - 1
+    d = dai_goc_hop_le(x1, y1, x2, y2, dai)
+    if d <= 0:
+        # Hộp quá nhỏ để 4 góc rời nhau (≤ 13 px cạnh ngắn). Rơi về viền kín: ở cỡ đó mắt chỉ thấy
+        # "một cái ô", còn 4 góc chồng nhau thì ra viền kín nham nháp mà lại đắt hơn.
+        return ve_o_vien_tron(img, x1, y1, x2, y2, mau=mau, do_day=do_day)
+
+    def _goc(x, y, sx, sy, mau_vien, day):
+        cv2.line(img, (x, y), (x + sx * d, y), mau_vien, day, cv2.LINE_AA)
+        cv2.line(img, (x, y), (x, y + sy * d), mau_vien, day, cv2.LINE_AA)
+
+    for x, y, sx, sy in ((x1, y1, 1, 1), (xa, y1, -1, 1), (x1, ya, 1, -1), (xa, ya, -1, -1)):
+        if dem:                                        # lớp đệm CÙNG TÔNG đậm hơn, to hơn
+            _goc(x, y, sx, sy, mau_dam(mau), int(do_day) + _DEM_GOC)
+        _goc(x, y, sx, sy, mau, int(do_day))
+
+
 def ve_o_vien_tron(img, x1, y1, x2, y2, mau=MAU_BOX, do_day=_DO_DAY_NET, ban_kinh=None):
     """Vẽ VIỀN ô bo tròn "2 LỚP": lớp TỐI phía ngoài + lớp MÀU phía trong.
 
@@ -196,11 +288,17 @@ def ve_cham_tron(img, cx, cy, ban_kinh, mau):
     cv2.circle(img, (int(round(cx)), int(round(cy))), max(1, int(ban_kinh)), mau, -1, cv2.LINE_AA)
 
 
-def ve_nhip_bam(img, x1, y1, x2, y2, pha: float, mau=MAU_BOX, ban_kinh=None):
+def ve_nhip_bam(img, x1, y1, x2, y2, pha: float, mau=MAU_BOX, ban_kinh=None, bon_goc=True):
     """Vạch "nhịp" chạy dọc nét ô — cho biết hệ ĐANG CẬP NHẬT, không cần một con số nào.
 
-    `pha` ∈ [0,1): vị trí chấm chạy trên CHU VI ô. Vẽ 3 chấm mờ dần phía sau cho cảm giác chuyển
-    động (không phải một chấm nhảy cóc).
+    `pha` ∈ [0,1): vị trí chấm chạy **trên nét CÓ THẬT của ô**. Vẽ 3 chấm mờ dần phía sau cho cảm
+    giác chuyển động (không phải một chấm nhảy cóc).
+
+    ⚠ `bon_goc=True` (12-12) khớp với `ve_o_bon_goc`: ô chỉ có nét ở 4 GÓC, nên chấm phải chạy
+    TRONG 4 đoạn góc đó — bản đầu vẫn cho chạy trên chu vi đầy đủ và đo được bằng ảnh: 3/8 pha
+    (0,25 / 0,50 / 0,75) chấm nằm **lơ lửng giữa cạnh trống**, không dính nét nào. Truyền
+    `bon_goc=False` khi vẽ chấm trên ô viền kín (`ve_o_vien_tron`) — đường đó vẫn dùng cho ô nét
+    đứt, nhưng nét đứt thì không có chấm nhịp.
 
     Vì sao thêm thứ này (11-12 tối, sau khi bỏ hết số): người xem không còn cách nào phân biệt
     "hệ đang chạy và vừa cập nhật" với "hệ treo, ảnh đứng" — trước đây là nhờ FPS trên thanh. Chấm
@@ -210,47 +308,75 @@ def ve_nhip_bam(img, x1, y1, x2, y2, pha: float, mau=MAU_BOX, ban_kinh=None):
     hiển thị: ô được vẽ lại ~20 lần/giây nhưng mask chỉ ~7 lần/giây ⇒ chấm chạy theo frame hiển thị
     sẽ nói dối "vừa cập nhật" 3 lần cho một lần cập nhật thật.
     """
-    hop = _hop_le(img, x1, y1, x2, y2)
+    hop = hop_o_thuc(img, x1, y1, x2, y2)
     if hop is None:
         return
     x1, y1, x2, y2 = hop
-    r = _ban_kinh(x1, y1, x2, y2, ban_kinh if ban_kinh is not None else _BAN_KINH_O)
-    # Chu vi xấp xỉ của hình chữ nhật bo góc ⇒ quy đổi `pha` thành một điểm trên đường viền.
-    ngang, doc = (x2 - x1) - 2 * r, (y2 - y1) - 2 * r
-    cung = 0.5 * 3.14159 * r
-    chu_vi = 2 * ngang + 2 * doc + 4 * cung
-    if chu_vi <= 0:
-        return
+    xa, ya = x2 - 1, y2 - 1
 
-    def _diem(t: float):
-        """Điểm tại quãng đường `t` (0..1) tính từ góc trên-trái, đi theo chiều kim đồng hồ."""
-        d = (t % 1.0) * chu_vi
-        if d < ngang:                                  # cạnh trên
-            return int(x1 + r + d), y1
-        d -= ngang
-        if d < cung:                                   # cung trên-phải
-            a = -1.5708 + (d / cung) * 1.5708
-            return int(x2 - r + r * __import__("math").cos(a)), int(y1 + r + r * __import__("math").sin(a))
-        d -= cung
-        if d < doc:                                    # cạnh phải
-            return x2, int(y1 + r + d)
-        d -= doc
-        if d < cung:                                   # cung dưới-phải
-            a = 0.0 + (d / cung) * 1.5708
-            return int(x2 - r + r * __import__("math").cos(a)), int(y2 - r + r * __import__("math").sin(a))
-        d -= cung
-        if d < ngang:                                  # cạnh dưới
-            return int(x2 - r - d), y2
-        d -= ngang
-        if d < cung:                                   # cung dưới-trái
-            a = 1.5708 + (d / cung) * 1.5708
-            return int(x1 + r + r * __import__("math").cos(a)), int(y2 - r + r * __import__("math").sin(a))
-        d -= cung
-        if d < doc:                                    # cạnh trái
-            return x1, int(y2 - r - d)
-        d -= doc
-        a = 3.14159 + ((d / cung) if cung else 0) * 1.5708
-        return int(x1 + r + r * __import__("math").cos(a)), int(y1 + r + r * __import__("math").sin(a))
+    if bon_goc:
+        # 4 góc chữ L: mỗi góc là 2 đoạn dài `d`. Chấm chạy hết một góc (2 đoạn) mới sang góc kế —
+        # "nhảy" qua khoảng trống giữa hai góc, đúng như nét ô đang có.
+        d = dai_goc_hop_le(x1, y1, x2, y2)
+        # MỘT guard duy nhất cho "ô quá nhỏ": `d = 0` ⇒ dưới đây `_doan = 0` ⇒ chia 0. Không viết
+        # thêm guard thứ hai (`tong <= 0`) vì hai guard che lẫn nhau — đột biến bỏ một cái vẫn xanh
+        # (đã diễn tập Đ12/Đ13: cả hai đều xanh), tức test không còn khoá được gì.
+        if d <= 0:
+            # Ô ≤ 13 px cạnh ngắn ⇒ `ve_o_bon_goc` đã rơi về VIỀN KÍN. Không vẽ chấm ở đây: chấm
+            # chính bán kính 4 + đuôi 3 + 2 ⇒ đường kính ~9 px, gần bằng cả ô ⇒ nó che kín ô chứ
+            # không "nói nhịp" được gì. (Đã cân nhắc cho chấm chạy trên viền kín ở cỡ này: mắt
+            # không đọc được chấm nên thêm phức tạp mà không thêm thông tin.)
+            return
+        goc = ((x1, y1, 1, 1), (xa, y1, -1, 1), (xa, ya, -1, -1), (x1, ya, 1, -1))
+        _doan = 2 * d
+        tong = 4 * _doan
+
+        def _diem(t: float):
+            q = (t % 1.0) * tong
+            i = min(3, int(q // _doan))                 # góc thứ mấy
+            con = q - i * _doan                          # quãng đường trong góc đó
+            gx, gy, sx, sy = goc[i]
+            if con <= d:                                 # đoạn NGANG của góc
+                return int(gx + sx * con), int(gy)
+            return int(gx), int(gy + sy * (con - d))     # đoạn DỌC
+    else:
+        r = _ban_kinh(x1, y1, x2, y2, ban_kinh if ban_kinh is not None else _BAN_KINH_O)
+        # Chu vi xấp xỉ của hình chữ nhật bo góc ⇒ quy đổi `pha` thành một điểm trên đường viền.
+        ngang, doc = (x2 - x1) - 2 * r, (y2 - y1) - 2 * r
+        cung = 0.5 * 3.14159 * r
+        chu_vi = 2 * ngang + 2 * doc + 4 * cung
+        if chu_vi <= 0:
+            return
+
+        def _diem(t: float):
+            """Điểm tại quãng đường `t` (0..1) tính từ góc trên-trái, đi theo chiều kim đồng hồ."""
+            d = (t % 1.0) * chu_vi
+            if d < ngang:                                  # cạnh trên
+                return int(x1 + r + d), y1
+            d -= ngang
+            if d < cung:                                   # cung trên-phải
+                a = -1.5708 + (d / cung) * 1.5708
+                return int(x2 - r + r * __import__("math").cos(a)), int(y1 + r + r * __import__("math").sin(a))
+            d -= cung
+            if d < doc:                                    # cạnh phải
+                return x2, int(y1 + r + d)
+            d -= doc
+            if d < cung:                                   # cung dưới-phải
+                a = 0.0 + (d / cung) * 1.5708
+                return int(x2 - r + r * __import__("math").cos(a)), int(y2 - r + r * __import__("math").sin(a))
+            d -= cung
+            if d < ngang:                                  # cạnh dưới
+                return int(x2 - r - d), y2
+            d -= ngang
+            if d < cung:                                   # cung dưới-trái
+                a = 1.5708 + (d / cung) * 1.5708
+                return int(x1 + r + r * __import__("math").cos(a)), int(y2 - r + r * __import__("math").sin(a))
+            d -= cung
+            if d < doc:                                    # cạnh trái
+                return x1, int(y2 - r - d)
+            d -= doc
+            a = 3.14159 + ((d / cung) if cung else 0) * 1.5708
+            return int(x1 + r + r * __import__("math").cos(a)), int(y1 + r + r * __import__("math").sin(a))
 
     # Đuôi mờ dần phía sau chấm chính (3 chấm, alpha giảm) ⇒ cảm giác "đang chạy" chứ không nhảy cóc.
     for i, (buoc_lui, ban) in enumerate(((0.0, 4), (0.010, 3), (0.020, 2))):

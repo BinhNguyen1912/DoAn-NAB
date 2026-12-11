@@ -2362,7 +2362,8 @@ class LiveTrackingSession:
             x1, y1, x2, y2 = [int(v) for v in result.bbox]
             if x2 > x1 and y2 > y1:
                 # 11-12: cùng kiểu ô với CLI (bo tròn, xanh) — hai đường demo phải nhìn như một hệ.
-                hud_style.ve_o_vien_tron(img, x1, y1, x2, y2, mau=hud_style.MAU_BOX, do_day=2)
+                # 12-12: cùng kiểu với CLI (4 góc chữ L) — hai đường demo phải nhìn như một hệ.
+                hud_style.ve_o_bon_goc(img, x1, y1, x2, y2, mau=hud_style.MAU_BOX)
 
             # QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12, yêu cầu người dùng: "bỏ hết các đường tím
             # đi ... cho đỡ giựt"). Không còn nhánh nào vẽ polyline; `show_trajectory` chỉ còn là
