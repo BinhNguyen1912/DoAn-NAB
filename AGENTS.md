@@ -130,6 +130,69 @@ DOAN-NAB/
 Mỗi dòng là một kết luận **đã đo trên máy này**. Đọc mục này trước khi (a) đề xuất tối ưu/đổi
 model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
 
+---
+
+### 6.0. QUY TẮC ƯU TIÊN: **VẬT TRƯỚC, MẶT SAU** (08-12) — áp cho MỌI AI và MỌI đường chạy
+
+**Đề tài là "bám bắt ĐỐI TƯỢNG NGƯỜI DÙNG CHỌN", không phải "bám khuôn mặt".** Người dùng vẽ ô
+quanh cái chai / remote / cái bút / cái hộp ⇒ **mục tiêu là VẬT ĐÓ**. Khuôn mặt trong khung là
+**nhiễu**, không phải mục tiêu.
+
+#### Quy tắc bắt buộc khi viết/sửa code
+
+1. **`reid_cue` mặc định phải là `object`**, không phải `face`. ⚠️ **Chưa đổi trên `main`** (08-12: `origin/main` vẫn là `face`).
+   Khi đổi phải làm **cùng lúc ở 3 chỗ** (thiếu một chỗ là cờ chết): `src/config.py`
+   (`DEFAULTS["reid_cue"]`) · `configs/default.yaml` (`reid_cue:`) · `tools/run_live.py` (`--reid-cue`
+   lấy từ config khi người dùng không truyền). **Và phải đo trước khi đổi** — AGENTS §6 ghi bảng 2×2
+   ngày 23-11 trên clip **CÓ GT** cho re-ID **thua** (`binh1` 0,4236 vs 0,7794) ⇒ đổi mặc định là
+   thay đổi hành vi, không phải sửa lỗi. Cue `face` chỉ đúng khi mục tiêu THẬT SỰ là khuôn mặt;
+   khi đó phải truyền tường minh `--reid-cue face` và ghi lý do vào log.
+2. **Mọi cơ chế "nhận lại sau khi mất dấu" phải lưu mẫu của CHÍNH VẬT** (mask/crop của vùng người
+   dùng chọn), không lưu mẫu khuôn mặt làm đại diện cho vật.
+3. **Cổng MẶT (`--cong-mat`) không được biến thành cơ chế nhận diện.** Nó chỉ có một việc: **không vẽ
+   mask/ô lên mặt người**. Nó không tìm vật, không xác nhận danh tính, và **không thay** `--reid`.
+4. **Khi viết câu cảnh báo/thông báo cho người dùng, lý do phải là "vật"**: vd sai — *"re-ID bám vào
+   mặt người"*; đúng — *"re-ID bám vào vùng nền, không phải vật đã chọn"*.
+5. **Khi thêm cờ mới liên quan nhận diện, kiểm cả 3 đường**: CLI `tools/run_live.py`, worker
+   `tools/live_worker.py` + allowlist `src/worker/command.py`, và config `src/config.py` +
+   `configs/default.yaml`. Thiếu một đường là cờ chết (đã sập 2 lần: `show_trajectory` 03-12,
+   `min_obj_score_draw` 04-12).
+
+#### Bằng chứng đã đo (đọc kèm khi trích)
+
+- Cue `face` trên vật không-phải-mặt: **không có mẫu nào để so** ⇒ re-ID câm. Tệ hơn, nó **so nhầm
+  sang mặt người** trong khung — đo 21-11 (`demoip_1121-121732`): cổng nhảy báo đúng ở f178 (bám sang
+  **cửa/tường be** cùng tông với điện thoại be) rồi **vẽ mask SAI 65 frame**.
+- Cue `object` **có thể bịa mask**: đo 23-11 trên 2 clip có GT — `binh1` mIoU **0,4236** (có re-ID) vs
+  **0,7794** (tắt); `be2` **0,8577** vs **0,8754**. ⇒ Muốn **tắt hẳn** nhận lại thì `--no-reid`; nhưng
+  khi **đã bật** thì phải là `object`.
+- **`--no-reid` KHÔNG phải "ưu tiên mặt"** — nó là **tắt tầng nhận lại**. Đừng nhầm hai thứ này.
+- Kịch bản **vật rời khung rồi vào lại** là ca DUY NHẤT re-ID thắng rõ: đo 29-11 trên
+  `data/test-binh.mp4` — mask nằm trên chai **56,8 %** (không re-ID) → **93,6 %** (`--reid-cue object`).
+  Nhưng **không** đổi mặc định `demoip` sang `--reid` vì bảng 2×2 ngày 23-11 trên clip **có GT** cho
+  re-ID thua (0,4236 vs 0,7794) ⇒ chọn cờ theo **kịch bản demo**, không theo một clip.
+- ⛔ **`./run demoip-reid` ĐÃ BỊ KHOÁ 12-12 (tối) — đừng bật lại mà chưa có cơ chế mới.** Người dùng
+  tự chạy rồi báo: *"khi mất dấu nó nhận diện tùm lum, sai rồi, không được dùng"*. Đọc CSV của chính
+  phiên đó (`data/demoip_reid_1211-234648_metrics.csv`, 132 bước, `git_rev c20c62e`): mất dấu bước
+  52–57 → nhận lại bước 58 với cos **0,872** / ncc **0,733**, `verify_cos` hai bước sau **0,831 /
+  0,841 — PASS cả hai** ⇒ **MỌI cổng của re-ID đều cho qua** mà vùng nhận không phải vật. Đây là
+  cùng kết luận đã ghi ngày 23-11 ("cổng xác minh mask-vs-mask PASS trên vùng SAI", `binh1` 0,4236)
+  — nay có thêm ca **live, do người dùng tự chạy**.
+  **Không sửa ngưỡng**: mọi ca đã đo (đúng lẫn sai) đều nằm trong dải cos 0,75–0,99 ⇒ không tồn tại
+  ngưỡng tách được. Khoá bằng `tests/test_identity_guard.py::TestKhoiDemoipReidDaBiKhoa` (3 test,
+  diễn tập ĐỎ 2/2). Chẩn đoán vẫn được qua thẳng `tools/run_live.py --reid ...`.
+  **Hệ quả phải nói kèm:** kịch bản đề cương *"vật rời khung rồi vào lại"* hiện **không có cơ chế
+  nào** trên đường demo — bám liên tục thì bám sang vùng khác, re-ID thì nhận bừa.
+
+#### Câu một dòng để trích vào PR/báo cáo
+
+> Mục tiêu là **vật người dùng chọn**; khuôn mặt trong khung là **nhiễu**. Khi bật nhận lại thì dùng
+> `reid_cue=object` (chiều đúng là vậy; **mặc định trên `main` vẫn là `face`** — đổi là việc của một PR
+> riêng, phải đo trước); `--no-reid` là tắt nhận lại (không phải "ưu tiên mặt"); cổng MẶT chỉ để
+> không vẽ lên mặt.
+
+---
+
 - **Đo trước, hứa sau.** Đề xuất tối ưu/đổi model phải kèm số đo trên chính máy này *trước* khi
   đưa ra phương án nhiều ngày. Ngày 05-11 hai đề xuất đã bị số đo bác bỏ: ONNX INT8 cho encoder
   chậm hơn PyTorch ở `image_size 320` (196 vs 166 ms), và `--reanchor-every` bị pipeline tự tắt
@@ -165,6 +228,38 @@ model, (b) sửa `src/reid.py`, (c) hứa một con số FPS trong báo cáo.
   nhận `(x1,y1,x2,y2)` ⇒ phải qua `xywh_to_xyxy()` trước `engine.start()`. Bug này đã làm **toàn bộ
   số Phase 4c đo bằng ô chọn sai** (hộp cao âm, ô bao trôi). Số đúng (đo lại 08-11): 8,8 FPS
   (`vos_every=1`) → **29,9 FPS** (`vos_every=3`, mask 8,6 lần/giây).
+- **Colab T4 vs CPU: chính là câu trả lời cho "ô đỏ đi sau vật" — đo 08-12, CÙNG clip, cùng `@192`,
+  `--no-reid`, KHÔNG reanchor.** (Người dùng chạy trên Colab; tôi đọc CSV cắt 5 frame warmup.)
+
+  | Môi trường | mean ổn định | lần/giây | Số frame hình 30 FPS **không** có kết quả mới |
+  |---|---|---|---|
+  | **T4 GPU** | **34,6 ms** | **28,9** | **~1/30 = 4 %** ✅ |
+  | CPU Colab | 197 ms | 5,1 | 25/30 = 83 % |
+  | CPU laptop này | 109 ms | 9,2 | 21/30 = 70 % |
+
+  ⇒ **Trên GPU, "ô đi sau vật" gần như biến mất** (chỉ 4 % frame lệch thay vì 70 %). LK nội suy
+  (`--lk-interp`, thêm 08-12) chỉ cần khi chạy CPU; trên GPU nó bù 4 % thay vì 70 % nên lợi ích nhỏ.
+  **Đây là lý do hợp lệ duy nhất để dùng GPU cho đồ án** (video OFFLINE — Colab không thấy webcam).
+  `docs/task/22-10-2026-colab-gpu-so-lieu-va-fix.md` ghi 49,6 ms @512; số 08-12 @192 là **34,6 ms**.
+  **XÁC NHẬN ĐỘC LẬP 08-12 (Colab thật, hostname `018cbadd0b6d`, `torch 2.14.1+cu130`,
+  `CUDA True`):** 5 frame warmup `3697 / 103 / 64 / 34 / 35` ms, ổn định **n=55 mean 35,4 ms,
+  p50 34,5, p95 43,5 ⇒ 28,3 frame/giây** — trùng số 34,6 ms ở trên ⇒ hai lần đo độc lập khớp.
+  Công thức chạy được: `docs/colab-1-o-code.md` (1 ô dán vào Colab; tự CHẶN nếu là
+  "local runtime" bằng `hostname` + `ls /content` + `torch.cuda` — vì đã gặp ca người dùng
+  tưởng đang ở Colab mà code chạy trên WSL local: `nvidia-smi: not found`, `torch +cpu`).
+  URL checkpoint phải là **`.../segment_anything_2/092824/...`** (tháng 9). Bản `072824` trả
+  **HTTP 403** ⇒ file 0 byte ⇒ pipeline chết với `mã 1` **không nói tại sao**. Luôn kiểm
+  `size >= 100 MB` sau tải và có nguồn dự phòng HuggingFace
+  (`scripts/colab_run_all.py:CKPT_URLS` đã có sẵn 2 nấc).
+  Kèm: `mean_latency_ms` của `run_live` **bị nhiễm warmup** — 5 frame đầu trên T4 là
+  `688 / 78 / 37 / 39 / 33 ms` ⇒ đọc `mean=66` mà `p95=53` là dấu hiệu số đã bị bẩn (p95 < mean
+  chỉ xảy ra khi có outlier lẻ). **Luôn cắt ≥5 frame đầu rồi mới lấy mean.**
+- **`--reanchor-every N` LÀM CHẬM GẤP ĐÔI — đừng dùng cho demo.** Đo 08-12 trên T4, cùng clip,
+  cùng `@192`: `--reanchor-every 10` → **66 ms**; không reanchor → **34,6 ms**. Nguyên nhân đọc từ
+  `src/live_pipeline.py:211-224`: nó gọi `engine.reset()` + `engine.start()` mỗi N frame, mà
+  `engine.start()` là bước ĐẮT (nạp frame đầu + dựng `inference_state`). Docstring tự ghi
+  *"Đánh đổi: mất bộ nhớ dài hạn"* ⇒ với demo bám vật nó vừa chậm vừa kém. Chỉ dùng khi cần đo
+  tốc độ thuần trong fixture ngắn.
 - **Chống nhấp nháy mask mặc định TẮT**: đo 3 clip, `holds = 0` trên 2 clip, và trên `binh2` IoU
   hiển thị không cao hơn (0,681 vs 0,706) ⇒ bật là thêm trễ vô ích. Chỉ bật `--mask-smoothing 0.5`
   khi có clip bị che thật sự chứng minh được lợi ích.

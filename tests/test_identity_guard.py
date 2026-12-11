@@ -706,3 +706,141 @@ class TestHangSoCauHinhShip:
         moi = re.findall(r"--tu-do\s+(\d+)", "\n".join(lenh))
         assert moi, "không thấy `--tu-do` trong khối demoip của `run` — đổi lệnh thì cập nhật hằng số"
         assert {int(v) for v in moi} == {DEMOIP_TU_VE_DO_STEPS}
+
+
+class TestKhoiDemoipKhongGhiVideo:
+    """05-12: `./run demoip` KHÔNG ghi video mặc định (người dùng: "bỏ --record cho mượt tối đa").
+
+    Vì sao cần test: đã có tiền lệ cả một lớp cờ "tồn tại nhưng không có đường đi" (§6 AGENTS:
+    `show_trajectory` 03-12, `min_obj_score_draw` 04-12). Ở đây nguy cơ là ngược lại — ai đó thêm
+    lại `--record` vô điều kiện thì triệu chứng "giật" quay lại mà không ai biết vì sao, và
+    cờ `ghi` biến thành cờ chết.
+
+    Số đo đứng sau quyết định (A/B 3 vòng × 3 cấu hình, @192, live relay): không ghi
+    **23,96 ± 0,06 FPS** · ghi ổ D: **20,44 ± 0,33 FPS** · độ trễ như nhau (97,4 vs 100,0 ms,
+    delta nằm trong nhiễu). Log: `docs/task/05-12-2026-chan-doan-demo-lag-cham-bam-lau.md` mục 4.5.
+    """
+
+    @staticmethod
+    def _khoi_demoip():
+        """Các DÒNG LỆNH (bỏ comment) của target `demoip` trong `run`."""
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parents[1] / "run").read_text(encoding="utf-8")
+        khoi = text.split("  demoip)", 1)[-1].split("    ;;", 1)[0]
+        return [d for d in khoi.splitlines() if not d.lstrip().startswith("#")]
+
+    @classmethod
+    def _exec_demoip(cls):
+        """Lệnh `exec` đã GOM các dòng nối bằng `\\` (một lệnh logic)."""
+        lenh = cls._khoi_demoip()
+        for idx, d in enumerate(lenh):
+            if not d.lstrip().startswith("exec "):
+                continue
+            gom = [d.rstrip().rstrip("\\")]
+            j = idx + 1
+            while d.rstrip().endswith("\\") and j < len(lenh):
+                d = lenh[j]
+                gom.append(d.rstrip().rstrip("\\"))
+                j += 1
+            return " ".join(x.strip() for x in gom)
+        return None
+
+    def test_khong_co_record_vo_dieu_kien(self):
+        """`--record` KHÔNG được nằm trên lệnh `exec` (chỉ trong nhánh bật bằng cờ `ghi`)."""
+        cmd = self._exec_demoip()
+        assert cmd is not None, "không tìm được dòng `exec` của khối demoip trong `run`"
+        assert "--record " not in cmd + " ", (
+            "lệnh exec của `./run demoip` lại ghi video vô điều kiện — mặc định phải TẮT, "
+            "chỉ bật qua cờ `ghi` (đo: ghi làm nhịp hình 23,96 → 20,44 FPS)"
+        )
+        assert "--metrics-csv" in cmd and "--metrics-summary" in cmd, (
+            "bỏ video KHÔNG được bỏ CSV/summary — mất chúng là mất khả năng chẩn đoán"
+        )
+
+    def test_co_co_ghi_de_bat_lai(self):
+        """Cờ `ghi` phải thật sự nối vào `--record`, nếu không nó là cờ chết."""
+        noi_dung = "\n".join(self._khoi_demoip())
+        assert '"_ghi_arg"' in noi_dung or "${_ghi_arg[@]}" in noi_dung, (
+            "dòng exec phải dùng \"${_ghi_arg[@]}\" để cờ ghi có đường đi"
+        )
+        assert "--record" in noi_dung, "cờ `ghi` không nối vào `--record` ⇒ bật cũng không ghi"
+        assert '"ghi"' in noi_dung, "không thấy nhánh xử lý cờ `ghi`"
+
+    def test_co_ghi_khong_duoc_lot_vao_argv_cua_run_live(self):
+        """`ghi` là cờ CỦA `./run`, `run_live.py` KHÔNG biết nó ⇒ phải LỌC RA khỏi `$@`.
+
+        Bug đo 10-12 (chạy thật): `./run demoip ghi` chết ngay bằng
+        `run_live.py: error: unrecognized arguments: ghi` — đúng lúc cần quay lại clip có video
+        nguồn (`_raw`). Nguyên nhân: vòng lặp chỉ dựng `_ghi_arg` rồi vẫn truyền `"$@"` nguyên vẹn
+        (còn chứa `ghi`) xuống `exec`.
+
+        Vì sao test cũ KHÔNG bắt được: nó chỉ kiểm `'"ghi"' in noi_dung` (có nhánh xử lý) và
+        `${_ghi_arg[@]}` (có đường đi) — cả hai đều đúng trên bản lỗi. Phải khoá điều kiện THỨ BA:
+        sau khi tách cờ, phần còn lại mới được truyền xuống, và `"$@"` trần KHÔNG được xuất hiện.
+        """
+        khoi = self._khoi_demoip()
+        noi_dung = "\n".join(khoi)
+        # CHỈ xét dòng `exec` (nơi argv được chốt). `for _a in "$@"` là ĐỌC `$@` — hợp lệ, và bản
+        # đầu của test này bắt oan chính nó (đã đo: đỏ trên code đã sửa đúng).
+        # Lệnh `exec` trải nhiều dòng (mỗi dòng một cờ) ⇒ phải ghép lại mới thấy toàn bộ argv.
+        bat_dau = next(i for i, d in enumerate(khoi) if d.lstrip().startswith("exec "))
+        lenh = " ".join(d.strip() for d in khoi[bat_dau:])
+        tran = '$' + '@'          # ghép chuỗi: literal trong test KHÔNG được tự khớp chính nó
+        assert f'"{tran}"' not in lenh, (
+            "dòng `exec` còn truyền `\"$@\"` nguyên vẹn xuống run_live.py ⇒ cờ riêng của `./run` "
+            "(như `ghi`) sẽ lọt vào argparse và làm `./run demoip ghi` chết với 'unrecognized "
+            "arguments: ghi' (bug đo 10-12)"
+        )
+        assert "_con_lai" in noi_dung, (
+            "phải tách cờ riêng của `./run` ra khỏi `$@` (mảng `_con_lai`) trước khi exec"
+        )
+        assert "_con_lai[@]" in lenh, (
+            "phần cờ còn lại của người dùng phải được truyền tiếp xuống run_live.py"
+        )
+
+
+class TestKhoiDemoipReidDaBiKhoa:
+    """12-12: `./run demoip-reid` phải TỪ CHỐI chạy, không được lặng lẽ bật re-ID trở lại.
+
+    Người dùng tự chạy rồi báo: *"khi mất dấu nó nhận diện tùm lum, sai rồi, không được dùng"*.
+
+    Đo lại trên chính phiên của họ (`data/demoip_reid_1211-234648_metrics.csv`, 132 bước): mất dấu
+    bước 52–57 → nhận lại bước 58 với cos **0,872** / ncc **0,733**, rồi `verify_cos` hai bước sau
+    **0,831 / 0,841 — PASS cả hai** — tức MỌI cổng của re-ID đều cho qua, mà vùng nhận được không
+    phải vật. Trùng đúng kết luận đã có trong AGENTS §6 (23-11: re-ID `binh1` mIoU 0,4236 vs 0,7794;
+    "cổng xác minh mask-vs-mask PASS trên vùng SAI"). ⇒ Không sửa ngưỡng; tắt đường demo.
+
+    Vì sao cần test: đây là quyết định dựa trên **quan sát của NGƯỜI DÙNG**, mà người dùng không
+    ngồi canh `run` mỗi lần ai đó refactor. Bỏ dòng `exit` hoặc đổi sang chạy thật ⇒ ĐỎ ngay.
+    """
+
+    @staticmethod
+    def _khoi_reid():
+        from pathlib import Path
+
+        text = (Path(__file__).resolve().parents[1] / "run").read_text(encoding="utf-8")
+        assert "  demoip-reid)" in text, "mất hẳn target `demoip-reid` — cập nhật test này"
+        return text.split("  demoip-reid)", 1)[-1].split("    ;;", 1)[0]
+
+    def test_target_demoip_reid_CO_Y_exit_khong_chay(self):
+        khoi = self._khoi_reid()
+        lenh = [d for d in khoi.splitlines() if not d.lstrip().startswith("#")]
+        assert any(d.strip() == "exit 2" for d in lenh), (
+            "`demoip-reid` không còn `exit 2` ⇒ nó sẽ CHẠY re-ID, và re-ID đã được đo là nhận SAI "
+            "vùng khác sau khi mất dấu (phiên 1211-234648: cos 0,872 + verify 0,831/0,841 PASS "
+            "mà không phải vật)"
+        )
+
+    def test_khong_con_lenh_exec_bat_reid(self):
+        """Đối chứng: khối này KHÔNG được còn `exec` nào bật `--reid` (nếu có thì `exit` bị vượt)."""
+        khoi = self._khoi_reid()
+        lenh = [d for d in khoi.splitlines() if not d.lstrip().startswith("#")]
+        chay_that = [d for d in lenh if d.lstrip().startswith("exec ")]
+        for d in chay_that:
+            assert "--reid " not in d and "--reid \\" not in d, f"vẫn còn exec bật re-ID: {d}"
+
+    def test_huong_dan_khong_moi_dung_reid(self):
+        """Thông báo khoá phải chỉ sang `./run demoip` — nếu chỉ nói 'đã khoá' thì người dùng kẹt."""
+        khoi = self._khoi_reid()
+        assert "./run demoip" in khoi, "thông báo khoá không nói đường thay thế"

@@ -52,8 +52,22 @@ rỗng trông RẤT đẹp và hoàn toàn sai.
 
 ⇒ **Cấu hình ngày mai:**
 - Demo thường (không bị che): `./run demoip`
-- Kịch bản **che / ra khung rồi vào lại**: `./run demoip-reid` (MỚI)
+- ~~Kịch bản **che / ra khung rồi vào lại**: `./run demoip-reid` (MỚI)~~ ← **ĐÃ KHOÁ 12-12 TỐI**
 - **Không** dùng `--image-size 320` với re-ID.
+
+> ⛔ **ĐÍNH CHÍNH 12-12 (tối) — KHÔNG dùng `demoip-reid` nữa.** Người dùng tự chạy rồi báo: *"khi
+> mất dấu nó nhận diện tùm lum, sai rồi, không được dùng"*. Đọc lại chính CSV của phiên đó
+> (`data/demoip_reid_1211-234648_metrics.csv`, 132 bước): mất dấu bước 52–57 → nhận lại bước 58
+> với cos **0,872** / ncc **0,733**, `verify_cos` hai bước sau **0,831 / 0,841 PASS cả hai** ⇒
+> **mọi cổng của re-ID đều cho qua** mà vùng nhận được không phải vật. Trùng kết luận AGENTS §6
+> ngày 23-11 (`binh1`: re-ID mIoU 0,4236 vs 0,7794; "cổng xác minh PASS trên vùng SAI").
+> Nay `./run demoip-reid` in cảnh báo + **`exit 2`**, khoá bằng
+> `tests/test_identity_guard.py::TestKhoiDemoipReidDaBiKhoa`. Muốn thử lại để chẩn đoán thì dùng
+> thẳng `tools/run_live.py --reid ...` (đường đó vẫn còn).
+>
+> Hệ quả cho kịch bản đề cương "vật rời khung rồi vào lại": **hiện KHÔNG có cơ chế nào** cho ca
+> này trên đường demo. "Bám liên tục" (`demoip`) bám sang vùng khác; re-ID nhận bừa. Cần cơ chế
+> khác (mô hình chuyển động / chấm mask-vs-mask có GT) — việc > 4 giờ, phải plan 3 ý kiến.
 
 ### 3. UI: chấm "nhịp bám" chạy quanh ô
 Bỏ thanh thông số (đợt trước) làm mất khả năng phân biệt **"hệ đang cập nhật"** với **"hệ treo,
@@ -81,8 +95,9 @@ tức nói dối "vừa cập nhật" ba lần cho một lần. Có test khoá.
    Mọi kết luận ở trên là từ CSV + 4 lần chạy A/B riêng trên clip CÓ GT.
 
 ## 📌 Việc cần làm tiếp (Next steps)
-- [ ] **Ngày mai: chạy `./run demoip-reid` VỚI `ghi`** để có `_raw` + `_web` ⇒ lần sau chấm được
-      "che nửa vật thì bám còn đúng không" bằng pixel (thứ duy nhất chứng minh được).
+- [x] ~~Chạy `./run demoip-reid` với `ghi`~~ — **đã làm, và kết quả là KHOÁ nó** (xem đính chính
+      ở trên): re-ID nhận sai mà mọi cổng đều PASS. Việc còn lại: chạy `./run demoip ghi` để có
+      `_raw` + `_web` cho lần chấm pixel sau.
 - [ ] **Đo cấu hình re-ID trên clip "che NỬA vật"**: `clip_be2` là vật **vắng hẳn**. Ca "che một
       nửa" (đề cương) chưa có clip có GT ⇒ chưa biết re-ID có cứu được không.
 - [ ] Ngưỡng `0,75 / 0,40` có **BIÊN HẸP** (min_good 0,770 vs 0,75 = 0,020). Muốn nới phải đo lại

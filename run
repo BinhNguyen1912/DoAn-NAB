@@ -152,7 +152,8 @@ Lệnh tắt của đồ án Camera AI — ./run <lệnh>
     relay           Bật camera relay Windows→WSL (khi usbipd kẹt "Device busy (exported)")
     demoip          Demo bám VẬT bằng webcam qua relay (không cần usbipd)
                     re-ID TẮT ⇒ che/ra khung là MẤT, không tự tìm lại
-    demoip-reid     Như demoip nhưng BẬT re-ID (vật bị che / ra khung rồi vào lại)
+    demoip-reid     [ĐÃ KHOÁ 12-12] re-ID nhận SAI vùng khác sau khi mất dấu ⇒ in cảnh báo,
+                    KHÔNG chạy. Dùng demoip.
                     đo trên `clip_be2` có GT: nhận lại đúng ở f338/f344; mIoU
                     0,792 vs 0,859 của --no-reid (chênh < nhiễu clip 0,123 ⇒ cùng mức)
                     ĐỪNG dùng @320: đo 11-12 thấy mask BỊA 46k px khi vật vắng
@@ -477,7 +478,27 @@ EOF
     ;;
 
   demoip-reid)
-    # 12-12: KỊCH BẢN "CHE / RA KHỎI KHUNG RỒI VÀO LẠI" — bật re-ID.
+    # ⛔ KHOÁ 12-12 (người dùng, sau khi tự chạy): *"khi mất dấu nó nhận diện tùm lum, sai rồi, không
+    # được dùng"*. Đo lại trên chính phiên của họ (`data/demoip_reid_1211-234648_metrics.csv`, 132
+    # bước, `git_rev c20c62e`): mất dấu ở bước 52–57 → nhận lại ở bước 58 với cos **0,872** /
+    # ncc **0,733**, rồi `verify_cos` 2 bước sau **0,831 / 0,841 PASS** — tức MỌI cổng của re-ID đều
+    # cho qua — mà vùng nhận được KHÔNG phải vật. Đúng kết luận đã có trong AGENTS §6:
+    #   • 23-11: "CƠ CHẾ ĐÚNG ĐỂ TỰ TÌM LẠI LÀ KHÔNG ĐÓNG BĂNG LAN TRUYỀN — KHÔNG PHẢI RE-ID"
+    #     (`binh1`: re-ID 0,4236 vs không re-ID 0,7794; re-ID nhận SAI vào tường/áo)
+    #   • 23-11: "cổng xác minh mask-vs-mask PASS trên vùng SAI" (verify_cos 0,8707/0,8746)
+    #   • 23-11: mẫu-ô gồm cả nền ⇒ cos(tường) 0,779 > 0,75 — đã REVERT
+    # ⇒ Không sửa ngưỡng (mọi ca đã đo đều nằm trong dải ca-đúng). Tắt đường này cho tới khi có cơ
+    # chế khác (mô hình chuyển động / mask-vs-GT), vì "nhận tùm lum" tệ hơn "không nhận lại".
+    #
+    # `--no-reid` vẫn là mặc định của `./run demoip`. Muốn tự chạy lại để CHẨN ĐOÁN (không phải demo)
+    # thì dùng thẳng `tools/run_live.py --reid ...` — đường đó vẫn còn, có test, không bị khoá.
+    echo "[demoip-reid] ĐÃ KHOÁ 12-12: re-ID nhận SAI vào vùng khác sau khi mất dấu."
+    echo "  Bằng chứng: phiên của bạn — cos 0,872 + verify 0,831/0,841 đều PASS mà không phải vật."
+    echo "  Đo trước đó (23-11, có GT): re-ID mIoU 0,4236 vs 0,7794 khi tắt."
+    echo "  ⇒ Dùng:  ./run demoip        (bám liên tục, không nhận lại)"
+    echo "  Chẩn đoán (không phải demo): tools/run_live.py --reid --reid-cue object ..."
+    exit 2
+    # ----- phần dưới KHÔNG chạy tới (giữ để bật lại nhanh khi có cơ chế mới) -----
     #
     # Vì sao có target riêng thay vì đổi mặc định `demoip`: đo 11-12 trên `clip_be2` (441 frame,
     # CÓ GT `docs/gt/vat_be_vaolai`, @192, 2 lần/cấu hình):
