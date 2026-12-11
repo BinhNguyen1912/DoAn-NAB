@@ -443,7 +443,11 @@ class Visualizer:
         # 4) HUD: thanh thông số trên + CHIP trạng thái dưới (11-12). Thứ tự vẽ quan trọng: chip
         #    trạng thái vẽ SAU cùng để nó luôn đọc được, kể cả khi vật đi vào đáy khung.
         fps = self.effective_fps if display_fps is None else display_fps
-        hud_style.ve_goc_ngam(img)
+        # 11-12 tối: góc ngắm và ô cùng nói "vùng quan tâm ở ĐÂY" ⇒ chỉ vẽ góc ngắm khi KHÔNG có ô
+        # (đang mất dấu / cổng MẶT ẩn). Có cả hai thì chúng chồng nhau ở 4 góc khung và mắt phải
+        # chọn giữa hai khung — nhiễu thị giác không mang thông tin mới.
+        if dang_an or dang_nghi or dang_chua_xac_minh:
+            hud_style.ve_goc_ngam(img)
         # 11-12 (review P2-2): hai ô "VOS"/"LK" từng đọc `getattr(self, "vos_fps"/"lk_pct")` mà
         # KHÔNG chỗ nào trong repo gán hai thuộc tính đó (`grep '\.vos_fps\s*='` chỉ ra
         # `_stats.vos_fps` của đường WEB) ⇒ hai ô **không bao giờ hiện** = đúng lớp "cờ chết"

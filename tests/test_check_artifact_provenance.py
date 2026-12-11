@@ -278,3 +278,47 @@ class TestArtifactThatTrongRepo:
         assert goc.is_dir(), f"không thấy {goc} — test phải chạy trong repo"
         hong = [r for r in cap.quet(goc, cap.CHO_PHEP) if r["loi_schema"]]
         assert not hong, [f"{r['file']}: {r['loi_schema']}" for r in hong]
+
+
+class TestCachePhanLoai:
+    """11-12: `phan_loai` phải CACHE theo rev, nếu không chính cổng này tự đỏ vì CHẬM.
+
+    Đo trên máy này (repo trên `/mnt/d`, ổ 9p): mỗi lệnh git **93–111 ms**, repo có **235** artifact
+    `data/*.json` mang **152 rev duy nhất** ⇒ quét không cache tốn **131,5 s**, vượt `--timeout=120`
+    của pytest ⇒ test đỏ với `Failed: Timeout` chứ không phải vì artifact hỏng. Có cache: **33,9 s**
+    (130 hit / 93 miss).
+
+    Bài học khi làm việc này: bản vá đầu bọc `lru_cache` nhưng **thay nhầm thân hàm** (patch ghi
+    `return _phan_loai_cached(rev)` vào chính hàm cache) ⇒ đệ quy vô hạn, và bản trước đó thì bọc
+    cache mà không ai GỌI nó (`cache_info()` = 0 hit) — đúng kiểu "sửa mà không có đường đi".
+    """
+
+    def test_goi_lai_cung_rev_chi_ton_mot_lan_git(self, monkeypatch):
+        import scripts.check_artifact_provenance as cap
+
+        cap._phan_loai_cached.cache_clear()
+        goi = []
+        monkeypatch.setattr(cap, "_git", lambda *a: (goi.append(a), (0, ""))[1])
+        for _ in range(5):
+            assert cap.phan_loai("0da1113") == "ok"
+        assert len(goi) == 2, f"5 lần cùng rev phải chỉ 2 lệnh git (rev-parse + merge-base), tốn {len(goi)}"
+        assert cap._phan_loai_cached.cache_info().hits == 4
+
+    def test_cache_khong_lam_sai_ket_qua(self, monkeypatch):
+        import scripts.check_artifact_provenance as cap
+
+        cap._phan_loai_cached.cache_clear()
+        monkeypatch.setattr(cap, "_git",
+                            lambda *a: (1, "") if "rev-parse" in a else (0, ""))
+        assert cap.phan_loai("deadbee") == "chet"
+        monkeypatch.setattr(cap, "_git",
+                            lambda *a: (0, "") if "rev-parse" in a else (1, ""))
+        cap._phan_loai_cached.cache_clear()
+        assert cap.phan_loai("deadbee") == "lech"
+
+    def test_rev_khong_hop_le_thi_chet(self):
+        import scripts.check_artifact_provenance as cap
+
+        assert cap.phan_loai("--help") == "chet"
+        assert cap.phan_loai("zzzz") == "chet"
+        assert cap.phan_loai(None) == "thieu-rev"

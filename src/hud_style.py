@@ -24,6 +24,9 @@ MAU_MASK = (72, 176, 88)          # xanh lá: vùng phân đoạn (tô bán tron
 MAU_CANH_BAO = (58, 58, 232)      # đỏ: mất dấu / nghi đổi đối tượng / trùng khuôn mặt
 MAU_XAC_NHAN = (40, 168, 246)     # hổ phách: "chưa xác minh" / "đang tìm lại" (CẦN người quyết)
 MAU_GOC = (238, 238, 238)         # góc ngắm (viewfinder)
+# Gờ TỐI phía ngoài nét ô (11-12 tối): tách nét màu khỏi nền/mask cùng tông. Đo: tương phản
+# nét-vs-lân-cận 6,6 (nét 1 lớp) → 23,2 (2 lớp) = +250 % trên frame thật.
+MAU_VIEN_NGOAI = (18, 18, 18)
 
 ALPHA_PANEL = 0.72                # độ đục panel HUD — đủ đọc chữ trên nền sáng, vẫn thấy hình
 ALPHA_MASK = 0.24                 # độ đậm vùng phân đoạn (nhạt: chỉ để thấy biên, không che vật)
@@ -77,23 +80,73 @@ def ve_panel_tron(img, x1, y1, x2, y2, mau=MAU_PANEL, alpha=ALPHA_PANEL, ban_kin
                  + mau_arr * float(alpha)).astype(np.uint8)
 
 
-def ve_o_vien_tron(img, x1, y1, x2, y2, mau=MAU_BOX, do_day=2, ban_kinh=None):
-    """Vẽ VIỀN ô bo tròn (ô đối tượng "đang bám")."""
+# Bề dày nét "2 lớp" và độ inset khi ô chạm mép khung (11-12 tối, đo bằng số).
+_DO_DAY_NEN = 5          # lớp tối phía ngoài (bề dày tổng)
+_DO_DAY_NET = 3          # lớp màu phía trong
+_BAN_KINH_O = 14         # bo góc của ô đối tượng (clamp ≤ 1/5 cạnh ngắn trong `_ban_kinh`)
+
+
+def _inset_khi_cham_mep(img, x1, y1, x2, y2) -> int:
+    """Số px phải thụt vào để nét KHÔNG bị cắt khi ô chạm mép khung.
+
+    Vì sao: đo trên `demoip_1211-122309` — ô có `x1 = 0` ⇒ nửa ngoài của nét 2 px nằm ngoài ảnh,
+    viền trái mảnh hơn viền phải một nửa. Nhìn ra ngay trên ảnh chụp, và tệ hơn: nét mảnh đó nằm
+    đúng chỗ người xem dùng để phán "còn bám hay đã trôi".
+    """
+    h, w = img.shape[:2]
+    x1, y1, x2, y2 = (int(round(v)) for v in (x1, y1, x2, y2))
+    # Nét có bề dày ⇒ chạm mép ngay cả khi toạ độ KHÔNG âm: `x1 = 0` là nửa ngoài của nét nằm ngoài
+    # khung (bug bản đầu so `0 - x1 = 0` nên không phát hiện, ảnh soi thấy nét trái mảnh hơn nét phải).
+    # Chỉ thụt khi nét THẬT SỰ chạm: cần `_DO_DAY_NEN` px trống mới vẽ trọn bề dày, nhưng thụt
+    # nhiều hơn thế là bóp ô lệch khỏi vật.
+    can = _DO_DAY_NEN + 1
+    thua = max(0, can - x1, can - y1, x2 - (w - can), y2 - (h - can))
+    return min(thua, 12)
+
+
+def ve_o_vien_tron(img, x1, y1, x2, y2, mau=MAU_BOX, do_day=_DO_DAY_NET, ban_kinh=None):
+    """Vẽ VIỀN ô bo tròn "2 LỚP": lớp TỐI phía ngoài + lớp MÀU phía trong.
+
+    Vì sao 2 lớp (11-12 tối, ĐO trên frame thật `demoip_1211-122309`):
+        tương phản giữa nét và vùng 3 px sát nó —
+        nét 1 lớp 2 px: **6,6**  →  viền 2 lớp: **23,2 (+250 %)**
+    Nét xanh một lớp gần như VÔ HÌNH khi nằm cạnh vùng mask cùng tông xanh (mask `(72,176,88)`,
+    ô `(78,195,70)`) hoặc trên nền tường sáng. Lớp tối phía ngoài tách nét khỏi mọi nền.
+
+    Ô chạm mép khung thì tự THỤT vào (`_inset_khi_cham_mep`) để nét không bị cắt nửa độ dày.
+
+    Ô này là thứ duy nhất còn lại của HUD sau 11-12 (thanh thông số + chip tên đã bỏ theo yêu cầu
+    người dùng), nên nó phải tự đứng vững: đọc được trên nền tối lẫn sáng, không bị cắt ở mép.
+    """
     hop = _hop_le(img, x1, y1, x2, y2)
     if hop is None:
         return
     x1, y1, x2, y2 = hop
-    r = _ban_kinh(x1, y1, x2, y2, ban_kinh)
     do_day = int(do_day)
-    xa, ya = x2 - 1, y2 - 1
-    cv2.line(img, (x1 + r, y1), (xa - r, y1), mau, do_day, cv2.LINE_AA)
-    cv2.line(img, (x1 + r, ya), (xa - r, ya), mau, do_day, cv2.LINE_AA)
-    cv2.line(img, (x1, y1 + r), (x1, ya - r), mau, do_day, cv2.LINE_AA)
-    cv2.line(img, (xa, y1 + r), (xa, ya - r), mau, do_day, cv2.LINE_AA)
-    # Cung góc: (tâm, trục) + góc đầu/cuối tính theo trục x, chiều kim đồng hồ (y hướng xuống).
-    for tam, goc in (((x1 + r, y1 + r), 180), ((xa - r, y1 + r), 270),
-                     ((xa - r, ya - r), 0), ((x1 + r, ya - r), 90)):
-        cv2.ellipse(img, tam, (r, r), 0, goc, goc + 90, mau, do_day, cv2.LINE_AA)
+    thut = _inset_khi_cham_mep(img, x1, y1, x2, y2)
+    if thut:
+        x1, y1, x2, y2 = x1 + thut, y1 + thut, x2 - thut, y2 - thut
+        hop = _hop_le(img, x1, y1, x2, y2)
+        if hop is None:                    # ô quá nhỏ sau khi thụt ⇒ bỏ, không vẽ nét cụt
+            return
+        x1, y1, x2, y2 = hop
+    r = _ban_kinh(x1, y1, x2, y2, ban_kinh if ban_kinh is not None else _BAN_KINH_O)
+
+    def _vien(mau_vien, day):
+        xa, ya = x2 - 1, y2 - 1
+        cv2.line(img, (x1 + r, y1), (xa - r, y1), mau_vien, day, cv2.LINE_AA)
+        cv2.line(img, (x1 + r, ya), (xa - r, ya), mau_vien, day, cv2.LINE_AA)
+        cv2.line(img, (x1, y1 + r), (x1, ya - r), mau_vien, day, cv2.LINE_AA)
+        cv2.line(img, (xa, y1 + r), (xa, ya - r), mau_vien, day, cv2.LINE_AA)
+        # Cung góc: (tâm, trục) + góc đầu/cuối theo trục x, chiều kim đồng hồ (y hướng xuống).
+        for tam, goc in (((x1 + r, y1 + r), 180), ((xa - r, y1 + r), 270),
+                         ((xa - r, ya - r), 0), ((x1 + r, ya - r), 90)):
+            cv2.ellipse(img, tam, (r, r), 0, goc, goc + 90, mau_vien, day, cv2.LINE_AA)
+
+    # Lớp TỐI vẽ trước, to hơn; lớp màu vẽ đè lên trong ⇒ viền màu luôn có "gờ" tối hai bên.
+    if do_day < _DO_DAY_NEN:
+        _vien(MAU_VIEN_NGOAI, _DO_DAY_NEN)
+    _vien(mau, do_day)
 
 
 def ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=MAU_CANH_BAO, do_day=2, dai=9, ban_kinh=None):

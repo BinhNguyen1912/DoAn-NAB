@@ -449,15 +449,22 @@ EOF
       fi
     done
     # MỘT MÀN HÌNH (11-12, yêu cầu người dùng: demo bằng máy này, không projector): chữ HUD 16 px
-    # trên khung 640×480 không đọc được khi ngồi xa, và cửa sổ 640×480 chỉ chiếm 1/4 màn 1280×720.
+    # trên khung 640×480 không đọc được khi ngồi xa, và cửa sổ 640×480 chỉ chiếm 1/4 màn.
     #   --hud-scale 1.5    → chữ HUD 16 → 24 px
-    #   --window-scale 1.6 → cửa sổ 640×480 → 1024×768 (vừa màn 1280×720, chừa chỗ thanh tiêu đề)
+    #   --window-scale 2.0 → MONG MUỐN 1280×960, nhưng `run_live` KẸP theo màn hình đo được.
+    #
+    # Vì sao không đặt 1.6 nữa (đo 11-12 tối): màn khả dụng thật của máy này là **1280×672**
+    # (1280×720 trừ taskbar) ⇒ ×1,6 = 1024×768 CAO hơn màn 96 px, mất phần đáy đúng chỗ chip trạng
+    # thái. Ngoài ra cửa sổ do **WSLg** quản nên `cv2.resizeWindow` KHÔNG có tác dụng — `run_live`
+    # phải phóng thẳng ẢNH. Nay để 2.0 (nói ý "to hết mức") và để `_he_so_vua_man` chọn hệ số thật:
+    # trên màn này ra **1,37 → 874×656**; cắm màn 1920×1080 thì tự thành 1280×960.
+    #
     # Hai cờ CHỈ đổi tầng hiển thị: khung frame/mask/bbox/metrics không đổi ⇒ artifact vẫn tái lập.
     # Người dùng tự truyền `--hud-scale`/`--window-scale` thì cờ của họ đứng SAU và đè được.
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
       --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" $_size_arg \
       --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms "$_tau" --tu-do 17 --cong-mat \
-      --hud-scale 1.5 --window-scale 1.6 \
+      --hud-scale 1.5 --window-scale 2.0 \
       "${_ghi_arg[@]}" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
       --metrics-summary "data/demoip_${_stamp}_summary.json" \

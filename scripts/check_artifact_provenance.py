@@ -28,6 +28,7 @@ import argparse
 import json
 import re
 import subprocess
+from functools import lru_cache
 import sys
 from pathlib import Path
 
@@ -86,6 +87,25 @@ def _git(*args: str) -> tuple[int, str]:
     return p.returncode, (p.stdout or p.stderr).strip()
 
 
+@lru_cache(maxsize=512)
+def _phan_loai_cached(rev: str) -> str:
+    """Phần đắt của `phan_loai` — CACHE theo rev.
+
+    Vì sao cần (đo 11-12, trên `/mnt/d`): mỗi lệnh git tốn **105 ms** (ổ đĩa mạng 9p), và repo có
+    **235** artifact `data/*_metrics.json` mà phần lớn dùng CHUNG vài rev ⇒ quét không cache tốn
+    ~50 s và làm test của chính cổng này vượt `--timeout=120`, đỏ vì CHẬM chứ không vì artifact hỏng.
+    Rev là bất biến trong một lần chạy (có ai commit giữa lúc quét thì ta đang đo trạng thái cũ —
+    chấp nhận được cho một cổng CI).
+    """
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", rev):
+        return "chet"
+    rc, _ = _git("rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}")
+    if rc != 0:
+        return "chet"
+    rc, _ = _git("merge-base", "--is-ancestor", rev, "HEAD")
+    return "ok" if rc == 0 else "lech"
+
+
 def phan_loai(rev: str | None) -> str:
     """`ok` / `lech` / `chet` — xem docstring đầu file."""
     # `git_rev = "--help"` từng được chấm `ok`: git hiểu `--help` ở tầng trên ⇒ rc 0 cho cả hai lệnh
@@ -95,13 +115,7 @@ def phan_loai(rev: str | None) -> str:
         # "rev chết" (rev từng tồn tại rồi mất) mà là "chưa từng khai". Tách nhãn để không gộp hai
         # chuyện khác nhau (bài học P2 18-11) và để allowlist được theo NHÓM mà cổng vẫn bắt file MỚI.
         return "thieu-rev"
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", rev):
-        return "chet"
-    rc, _ = _git("rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}")
-    if rc != 0:
-        return "chet"
-    rc, _ = _git("merge-base", "--is-ancestor", rev, "HEAD")
-    return "ok" if rc == 0 else "lech"
+    return _phan_loai_cached(rev)
 
 
 # Artifact SINH TRƯỚC luật provenance (schema cũ, KHÔNG có field `git_rev`) — giữ nguyên bằng chứng đã

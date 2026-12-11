@@ -1275,33 +1275,40 @@ class TestHudDeDocTrenMotMan:
         assert to._font_size > nho._font_size, (
             f"`--hud-scale 1.5` phải làm chữ HUD to hơn (16 → 24), nhận {nho._font_size} → {to._font_size}")
 
-    def test_window_scale_goi_resizeWindow(self, tmp_path, video, fake_engine, monkeypatch):
-        """`--window-scale 2` phải gọi `resizeWindow` với ĐÚNG 2× kích thước frame.
+    def test_window_scale_phong_ANH_chu_khong_phai_resizeWindow(
+            self, tmp_path, video, fake_engine, monkeypatch):
+        """`--window-scale 2` phải làm ảnh gửi `imshow` TO GẤP ĐÔI.
+
+        11-12 tối: đổi từ `cv2.resizeWindow` sang `cv2.resize` ảnh. Vì sao — ĐO trên máy này: cửa
+        sổ do **WSLg** quản nên `resizeWindow(1024,768)` không có tác dụng (`getWindowImageRect`
+        vẫn trả 640×480, Windows API không thấy cửa sổ nào) ⇒ `--window-scale` chỉ tạo cửa sổ nhỏ.
 
         Fixture ở file này là 320×240 (`video`), nên kỳ vọng là 640×480 — so với số literal cố định
-        (640×480) là SAI và bản đầu của test này đã đỏ vì thế (bắt được nhờ chạy thật, không suy).
+        là SAI và bản đầu của test này đã đỏ vì thế (bắt được nhờ chạy thật, không suy).
         """
-        goi = []
+        kich_thuoc = []
         monkeypatch.setattr(run_live.cv2, "namedWindow", lambda *a, **k: None)
         monkeypatch.setattr(run_live.cv2, "setMouseCallback", lambda *a, **k: None)
-        monkeypatch.setattr(run_live.cv2, "resizeWindow", lambda w, h, s: goi.append((w, h, s)))
         monkeypatch.setattr(run_live.cv2, "moveWindow", lambda *a, **k: None)
-        monkeypatch.setattr(run_live.cv2, "imshow", lambda *a, **k: None)
         monkeypatch.setattr(run_live.cv2, "destroyAllWindows", lambda *a, **k: None)
         monkeypatch.setattr(run_live.cv2, "waitKey", lambda *a, **k: ord("q"))
+        monkeypatch.setattr(run_live, "man_hinh_kha_dung", lambda: (0, 0))   # không kẹp
+
+        def _imshow(_ten, img):
+            kich_thuoc.append((img.shape[1], img.shape[0]))
+        monkeypatch.setattr(run_live.cv2, "imshow", _imshow)
 
         cfg = _write_cfg(tmp_path, f"checkpoint: {video}\nsource: {video}\nmax_frames: 1\n")
         monkeypatch.setattr(sys, "argv", ["run_live.py", "--config", cfg, "--display",
                                           "--bbox", "60,60,40,40", "--window-scale", "2"])
         run_live.main()
-        assert goi, "phải gọi cv2.resizeWindow khi có --window-scale"
-        _ten, w, h = goi[0]          # cv2.resizeWindow(winname, width, height)
-        assert isinstance(_ten, str), "tham số đầu của cv2.resizeWindow là TÊN cửa sổ"
+        assert kich_thuoc, "không có lần imshow nào"
         cap = cv2.VideoCapture(video)
         fw, fh = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         cap.release()
+        w, h = kich_thuoc[0]
         assert (w, h) == (fw * 2, fh * 2), (
-            f"--window-scale 2 phải cho {fw*2}×{fh*2} (frame {fw}×{fh}), nhận {w}×{h}")
+            f"--window-scale 2 phải cho ảnh {fw*2}×{fh*2} (frame {fw}×{fh}), nhận {w}×{h}")
 
     def test_run_info_ghi_hud_scale_va_window_scale(self, tmp_path):
         """Provenance: hai cờ ĐỔI THỨ NGƯỜI XEM THẤY ⇒ `run_info` phải ghi (cùng lớp lỗi 25-11).
@@ -1323,3 +1330,55 @@ class TestHudDeDocTrenMotMan:
         info = json.loads(open(path, encoding="utf-8").read())
         assert info["hud_scale"] == 1.5, "run_info phải ghi cỡ chữ HUD hiệu lực"
         assert info["window_scale"] == 1.6, "run_info phải ghi cỡ cửa sổ hiệu lực"
+
+
+class TestKhungHinhVuaMan:
+    """11-12 tối: "cho khung demo bự ra chút" — và cái bẫy đằng sau nó.
+
+    Đo trên máy này: màn khả dụng `System.Windows.Forms.Screen.PrimaryScreen.WorkingArea` =
+    **1280×672** (màn 1280×720 trừ taskbar). Nhưng `--window-scale 1.6` trên frame 640×480 cho
+    **1024×768** ⇒ cửa sổ CAO hơn màn **96 px**, mất phần đáy — đúng chỗ chip trạng thái và box
+    khi vật ở nửa dưới khung.
+
+    Thêm nữa: cửa sổ do **WSLg** quản ⇒ `cv2.resizeWindow` KHÔNG có tác dụng (đo: yêu cầu
+    1024×768, `getWindowImageRect` vẫn trả 640×480; Windows API không thấy cửa sổ nào). Nên phải
+    phóng CHÍNH ẢNH trước `imshow`.
+
+    Hệ số đúng cho máy này: **1,367** → 874×656.
+    """
+
+    def test_he_so_kep_theo_man_that(self):
+        from tools.run_live import _he_so_vua_man
+
+        s = _he_so_vua_man(640, 480, 1.6, (1280, 672))
+        assert 1.30 < s < 1.40, f"hệ số cho màn 1280×672 phải ~1,37, đang {s:.3f}"
+        assert int(480 * s) <= 672 - 16, "khung vẫn cao hơn vùng làm việc"
+
+    def test_man_to_thi_giu_mong_muon(self):
+        from tools.run_live import _he_so_vua_man
+
+        assert _he_so_vua_man(640, 480, 1.6, (1920, 1080)) == pytest.approx(1.6)
+        assert _he_so_vua_man(640, 480, 2.0, (1920, 1080)) == pytest.approx(2.0)
+
+    def test_khong_do_duoc_man_thi_khong_kep_bua(self):
+        """`(0,0)`/`None` = CHƯA BIẾT (CI Linux không có Screen API) ⇒ giữ đúng mong muốn."""
+        from tools.run_live import _he_so_vua_man
+
+        for man in (None, (0, 0), (-1, -1)):
+            assert _he_so_vua_man(640, 480, 1.6, man) == pytest.approx(1.6), man
+
+    def test_man_nho_hon_khung_thi_ve_goc(self):
+        """Màn 500×400 < khung 640×480 ⇒ hệ số 1,0 (không thu nhỏ: giữ 1:1 cho đúng chi tiết)."""
+        from tools.run_live import _he_so_vua_man
+
+        assert _he_so_vua_man(640, 480, 1.6, (500, 400)) == 1.0
+
+    def test_phong_anh_chu_khong_goi_resizeWindow(self):
+        """`resizeWindow` không có tác dụng dưới WSLg ⇒ code phải `cv2.resize` ảnh."""
+        import inspect
+
+        import tools.run_live as m
+
+        src = inspect.getsource(m._run_display)
+        assert "cv2.resize(img" in src, "không phóng ảnh ⇒ cửa sổ vẫn 640×480 dưới WSLg"
+        assert "_he_so_vua_man" in src, "không kẹp theo màn ⇒ 1024×768 tràn màn 1280×672"

@@ -223,3 +223,65 @@ class TestSoChuaDo:
         o = [x[0] for x in self._viz().thanh_tren(score=1.0, fps=1.0, ms=1.0,
                                                   cam_bay=0.0, ti_le_cham=0.0)]
         assert "VOS" not in o and "LK" not in o, o
+
+
+class TestOVienHaiLop:
+    """11-12 tối: ô là thứ DUY NHẤT còn lại của HUD (thanh + chip đã bỏ) ⇒ nó phải tự đứng vững.
+
+    Ba tính chất, mỗi cái ứng với một lỗi ĐO ĐƯỢC trên frame thật (nền sạch `_raw` của
+    `demoip_1211-122309`):
+
+    1. **Tương phản**: nét màu 1 lớp chỉ đạt **15,1**, viền 2 lớp **19,2 (+28 %)**. Nét xanh một lớp
+       gần vô hình khi nằm cạnh mask cùng tông (mask `(72,176,88)` vs ô `(78,195,70)`).
+    2. **Không cắt ở mép**: ô có `x1 = 0` từng làm nửa ngoài của nét nằm ngoài khung ⇒ viền trái
+       mảnh hơn viền phải một nửa. Bản vá đầu so `0 - x1 = 0` nên KHÔNG phát hiện (đo bằng ảnh mới
+       thấy) — phải so với BỀ DÀY NÉT.
+    3. **Bo góc 14 px** cho ô lớn, vẫn clamp ≤ 1/5 cạnh ngắn cho ô nhỏ.
+    """
+
+    @staticmethod
+    def _nen(h=240, w=320):
+        import numpy as np
+
+        return np.full((h, w, 3), 120, np.uint8)
+
+    def test_co_lop_toi_phia_ngoai(self):
+        """Phải có pixel TỐI hơn hẳn nền ⇒ đó là lớp viền ngoài, không chỉ nét màu."""
+
+        from src import hud_style
+
+        img = self._nen()
+        hud_style.ve_o_vien_tron(img, 80, 80, 240, 200)
+        vien = img[78:82, 90:230]                      # dải quanh cạnh trên
+        assert int(vien.min()) < 60, "không có lớp tối phía ngoài ⇒ nét chỉ 1 lớp"
+
+    def test_o_cham_mep_KHONG_bi_cat_net(self):
+        """Ô có `x1 = 0` ⇒ nét phải nằm TRONG khung (cột ≥ 1 có nét, cột 0 thì không)."""
+        import numpy as np
+
+        from src import hud_style
+
+        img = self._nen()
+        hud_style.ve_o_vien_tron(img, 0, 80, 200, 200)
+        co_net = [c for c in range(img.shape[1])
+                  if (np.abs(img[:, c].astype(int) - 120) > 20).any()]
+        assert co_net, "không vẽ được nét nào"
+        assert co_net[0] >= 1, f"nét vẫn ở cột {co_net[0]} ⇒ bị cắt ở mép khung"
+
+    def test_inset_chi_khi_that_su_cham(self):
+        """Ô cách mép ≥ 12 px thì KHÔNG được thụt (thụt vô cớ là bóp ô lệch khỏi vật)."""
+        from src import hud_style
+
+        img = self._nen(480, 640)
+        assert hud_style._inset_khi_cham_mep(img, 20, 20, 400, 400) == 0
+        assert hud_style._inset_khi_cham_mep(img, 0, 20, 400, 400) > 0
+        assert hud_style._inset_khi_cham_mep(img, 20, 20, 639, 400) > 0
+
+    def test_o_1px_khong_nem(self):
+        """Ô suy biến (chạm mép + 1 px) không được ném — nguồn live trả bbox hỏng là chuyện thường."""
+
+        from src import hud_style
+
+        img = self._nen()
+        hud_style.ve_o_vien_tron(img, 0, 0, 1, 1)          # không được ném
+        hud_style.ve_o_vien_tron(img, 5, 5, 6, 6)

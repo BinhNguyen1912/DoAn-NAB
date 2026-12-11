@@ -1094,6 +1094,55 @@ def _co_cho_run_interactive(args):
     }
 
 
+def man_hinh_kha_dung() -> tuple[int, int]:
+    """Cỡ vùng làm việc của màn hình (trừ taskbar), hoặc `(0, 0)` = KHÔNG đo được.
+
+    Đo trên máy này (11-12): `System.Windows.Forms.Screen.PrimaryScreen.WorkingArea` = **1280×672**
+    (màn 1280×720 trừ taskbar). Không có `cmd.exe` (CI Linux) ⇒ trả `(0,0)` và nơi gọi phải coi đó
+    là "chưa biết", KHÔNG đoán bừa một con số.
+    """
+    try:
+        import os
+        import shutil
+        import subprocess
+
+        if os.geteuid() == 0:
+            return (0, 0)
+        # `powershell` KHÔNG có trong PATH của WSL — phải `powershell.exe` (đo 11-12: gọi tên trần
+        # ⇒ `FileNotFoundError` ⇒ hàm trả (0,0) và việc kẹp theo màn âm thầm không chạy).
+        exe = shutil.which("powershell.exe") or shutil.which("powershell")
+        if exe is None:
+            return (0, 0)
+        ra = subprocess.run(
+            [exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "Add-Type -AssemblyName System.Windows.Forms;"
+             "$w=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea;"
+             '"$($w.Width)x$($w.Height)"'],
+            capture_output=True, text=True, timeout=8, check=False)
+        w, h = ra.stdout.strip().split("x")
+        return (int(w), int(h))
+    except Exception:  # noqa: BLE001 — không đo được thì thôi, không được treo/giết phiên
+        return (0, 0)
+
+
+def _he_so_vua_man(rong: int, cao: int, mong_muon: float,
+                   man: tuple[int, int] | None = None) -> float:
+    """Hệ số phóng lớn nhất ≤ `mong_muon` mà khung vẫn NẰM GỌN trong màn hình.
+
+    Hàm THUẦN (test không cần màn hình): `man = None` hoặc `(0, 0)` ⇒ trả `mong_muon` (không có
+    thông tin thì không kẹp bừa).
+
+    Vì sao cần kẹp: `--window-scale 1.6` trên frame 640×480 cho 1024×768, mà màn khả dụng chỉ
+    **1280×672** ⇒ cửa sổ CAO hơn màn 96 px, mất phần đáy (chỗ chip trạng thái và box khi vật ở
+    nửa dưới khung). Hệ số đúng cho máy này: **1,36** → 874×656.
+    """
+    if not man or man[0] <= 0 or man[1] <= 0 or rong <= 0 or cao <= 0:
+        return float(mong_muon)
+    # Chừa 8 px mỗi bên cho thanh tiêu đề cửa sổ của WSLg.
+    du = min((man[0] - 16) / rong, (man[1] - 16) / cao)
+    return float(min(mong_muon, du)) if du > 1.0 else 1.0
+
+
 def _run_display(engine, args):
     """Chế độ --display: cửa sổ OpenCV, kéo chuột chọn đối tượng + phím r chọn lại (ticket 05)."""
     selector = PromptSelector(frame_shape=(480, 640, 3))  # shape thật được bind lại khi chạy
@@ -1114,7 +1163,19 @@ def _run_display(engine, args):
         # Phải làm ở lần `imshow` ĐẦU vì đó là lúc duy nhất biết kích thước frame thật (`_run_display`
         # không nhận frame trước khi chạy) — `resizeWindow` trước đó sẽ dùng cỡ đoán sai.
         _wscale = float(getattr(args, "window_scale", 1.0) or 1.0)
-        _da_resize = {"xong": _wscale <= 0 or _wscale == 1.0}
+        # 11-12 tối: PHÓNG CHÍNH ẢNH thay vì trông vào `resizeWindow`.
+        #
+        # Vì sao (ĐO trên máy này): cửa sổ do **WSLg** quản (Wayland, `/mnt/wslg`), không phải cửa sổ
+        # Windows gốc ⇒ `cv2.resizeWindow(1024,768)` KHÔNG có tác dụng (`getWindowImageRect` trả
+        # 640×480 bất kể lệnh; Windows API cũng không thấy cửa sổ nào). Nên `--window-scale` chỉ
+        # tạo một cửa sổ 4:3 nhỏ giữa màn. Nay: tự `cv2.resize` ảnh rồi `imshow` — WSLg chỉ việc
+        # hiển thị đúng cỡ ảnh. Chi phí đo được: LINEAR 0,72 ms ở ×1,6 (không đáng kể so với
+        # 100+ ms/bước VOS).
+        #
+        # Đồng thời KẸP theo màn hình khả dụng: màn đo được **1280×672** (720 trừ taskbar) nên
+        # ×1,6 = 1024×768 CAO HƠN màn 96 px ⇒ mất phần đáy (chỗ chip trạng thái). `_he_so_vua_man`
+        # chọn hệ số lớn nhất giữ đúng tỉ lệ khung.
+        _phong = {"xong": _wscale <= 0 or _wscale == 1.0}
 
         if armed_bbox:
             print(f"[pipeline] bbox chỉ định sẵn {armed_bbox} — track ngay (r để chọn lại bằng chuột)")
@@ -1124,10 +1185,13 @@ def _run_display(engine, args):
         seen_visible = {"ok": False}
 
         def on_display(img, mode):
-            if not _da_resize["xong"]:
-                _da_resize["xong"] = True
-                h, w = img.shape[0], img.shape[1]
-                cv2.resizeWindow(WINDOW_NAME, max(1, int(w * _wscale)), max(1, int(h * _wscale)))
+            if not _phong["xong"]:
+                _phong["xong"] = True
+                _s = _he_so_vua_man(img.shape[1], img.shape[0], _wscale, man_hinh_kha_dung())
+                if _s > 1.001:
+                    img = cv2.resize(img, None, fx=_s, fy=_s, interpolation=cv2.INTER_LINEAR)
+                    print(f"[pipeline] cửa sổ {img.shape[1]}×{img.shape[0]} "
+                          f"(hệ số {_s:.2f} — WSLg bỏ qua resizeWindow nên phóng thẳng ảnh)")
             cv2.imshow(WINDOW_NAME, img)
             key = cv2.waitKey(1) & 0xFF
             if _window_closed(WINDOW_NAME, seen_visible):
