@@ -276,7 +276,19 @@ EOF
     else
       video=data/_gui_test.mp4
     fi
-    exec "$PYTHON" tools/run_live.py --source "$video" --display --smooth --reid --image-size 384 "$@"
+    # MẶC ĐỊNH ĐỔI 08-12 — đo trên 6 clip × 2 mức (binh1, binh2, be2, vat_be, webcam, fast):
+    #   @192: 86–91 ms (10,9–11,6 frame/s)  ·  @384: 357–371 ms (2,7–2,8 frame/s)
+    #   ⇒ 384 CHẬM 4,1× ở MỌI clip. Không có clip nào khác biệt (chênh < 5 %).
+    # Bám đúng không kém: IoU hộp bao vs GT người tô trên binh1 (12 frame) =
+    #   0,860 @384  vs  0,847 @192  (chênh 0,013 — dưới nhiễu GT của chính clip, 0,1228).
+    # --reid: BỎ khỏi mặc định. AGENTS §6 ghi bảng 2×2 ngày 23-11 trên clip CÓ GT:
+    #   re-ID làm mIoU TỆ ĐI (binh1 0,4236 vs 0,7794) vì bịa mask khi vật rời khung.
+    #   Đường `video` để XEM clip ⇒ tắt. Muốn nhận lại khi vật ra/vào khung thì truyền tay:
+    #     ./run video <clip> --reid --reid-cue object
+    # Cờ người dùng đứng SAU `exec` nên luôn đè được (argparse lấy giá trị cuối):
+    #   ./run video <clip> --image-size 384      chi tiết hơn, chậm 4,1×
+    #   ./run video <clip> --reid --reid-cue object
+    exec "$PYTHON" tools/run_live.py --source "$video" --display --smooth --no-reid --image-size 192 "$@"
     ;;
   relay)
     # Relay webcam Windows → WSL qua HTTP MJPEG: cứu cánh khi usbipd kẹt "exported"
@@ -378,20 +390,78 @@ EOF
     # trong (kể cả viết trong comment!) sẽ cắt cụt khối trước dòng `exec` ⇒ test đỏ oan. Đã sập đúng
     # như vậy 2 lần khi thêm `case` rồi khi viết comment giải thích. Dùng `if/grep` và ĐỪNG gõ lại
     # chuỗi đó trong comment của khối này.
-    _size_arg=""; _tau="125"
+    # MẶC ĐỊNH 160 (05-12) — đo **3 lần mỗi mức** trên `data/clip_be2.mp4` (441 frame, `--no-reid`):
+    #   160: mean_latency **70,1 ± 0,9** ms · p95 77–86 ms · mask ~10 lần/s
+    #   192: mean_latency **90,5 ± 3,4** ms · p95 94–109 ms · mask ~9 lần/s
+    #   ⇒ 160 nhanh hơn **23 %** với std 0,9 ⇒ khác biệt THẬT, không phải nhiễu.
+    # mIoU: 0,8265 (160) vs 0,8465 (192) nhưng **n=2 frame GT** (`docs/gt/be2_lan2` có đúng f0/f344)
+    # ⇒ chênh 0,020 nằm SÂU trong ngưỡng nhiễu của chính clip (0,1228, đo 24-11) ⇒ **không kết luận
+    # được**. Đừng trích "160 kém chính xác hơn" từ cặp số này.
+    # CẢNH BÁO khi đọc lại A/B 160-vs-192: `data/ab_2026-12-04_1312_metrics.json` ghi `vos_ms` của
+    # 192 là **358 ± 446** — đó là OUTLIER (lần 1 = 873 ms lúc `loadavg` 3,8). Hai lần còn lại là
+    # 100,4 và 100,9 ms. Số đúng phải đo riêng từng lần (bảng trên), không lấy mean của file đó.
+    # τ theo NHỊP BƯỚC THẬT, không theo bảng cứng (05-12, sau khi người dùng báo "lag").
+    # Quy luật: τ ≈ **0,5 × một bước** (đo được). τ > 1 bước ⇒ trễ tích luỹ, ô đuổi sau vật —
+    # đúng triệu chứng "box bám chậm".
+    # Số ĐO TRONG PHIÊN CÓ `--display --smooth` (khác headless! headless 160 = 70 ms, có display
+    # **103 ms** vì phần vẽ/ghi/cổng MẶT không phụ thuộc `image_size`):
+    #   `demoip_1204-134832` (160): mean **103,1 ms** ⇒ 1 bước 115 ms ⇒ τ đúng ~**58 ms**
+    #   `demoip_1204-102259` (192): mean  **99,1 ms** ⇒ 1 bước 111 ms ⇒ τ đúng ~**55 ms**
+    #   `demoip_1204-114148` (320): mean **266,6 ms** ⇒ 1 bước 277 ms ⇒ τ đúng ~**139 ms**
+    # Trước đó để τ=125 ở 160/192 (≈1,1 × bước) ⇒ CHÍNH LÀ nguyên nhân "bám chậm".
+    # 160 KHÔNG nhanh hơn 192 khi có display (103 vs 99 ms) ⇒ quay về 192 làm mặc định.
+    _size_arg=""; _tau="60"
     if printf '%s' " $* " | grep -q -- " --image-size 320 "; then
-      _size_arg="--image-size 320"; _tau="250"
+      _size_arg="--image-size 320"; _tau="140"
     elif printf '%s' " $* " | grep -q -- " --image-size "; then
       :                                   # người dùng chọn mức khác ⇒ KHÔNG can thiệp
     else
       _size_arg="--image-size 192"
     fi
+    # GHI VIDEO: MẶC ĐỊNH TẮT (05-12, người dùng: "bỏ --record giúp tôi đi, cho mượt tối đa").
+    # Đo A/B 3 vòng × 3 cấu hình (40 bước, @192, live relay, artifact
+    # `.scratch/diagnose-demo-lag/*.json` — log `docs/task/05-12-2026-chan-doan-demo-lag-cham-bam-lau.md` mục 4.5):
+    #   không ghi     : mean 97,4 ± 1,9 ms · hiển thị **23,96 ± 0,06 FPS**
+    #   ghi /tmp      : mean 97,4 ± 3,9 ms · hiển thị **20,48 ± 0,18 FPS**
+    #   ghi ổ D:      : mean 100,0 ± 1,3 ms · hiển thị **20,44 ± 0,33 FPS**
+    # ⇒ độ trễ KHÔNG đổi (delta +2,5 ms nằm trong nhiễu), nhưng nhịp hình giảm **~15 %** vì mỗi frame
+    # phải vẽ HUD + ghi 2 file. Vì vậy mặc định bỏ ghi; bật lại bằng cờ `ghi` (hoặc `--ghi`):
+    #   ./run demoip ghi        → ghi mp4 HUD + `_raw` + CSV + summary như trước
+    #   ./run demoip            → KHÔNG ghi video; VẪN ghi CSV + summary (số đo cho báo cáo)
+    #     · muốn có mp4 để nộp bài/dựng ảnh quỹ đạo thì dùng `ghi`.
+    #     · KHÔNG bỏ CSV/summary: mất chúng là mất khả năng chẩn đoán (đúng việc vừa phải làm 05-12).
+    # Bốn cờ ghi được chuyển vào `$_ghi_arg` — người dùng tự truyền `--record ...` thì cờ của họ đứng SAU
+    # và đè được, đúng quy ước "cờ người dùng thắng" của khối này.
+    # Phím `q` = thoát đúng cách (src/live_pipeline.py QUIT_KEYS): Ctrl+C và `finally` cũng chốt CSV,
+    # nhưng `q` là đường sạch nhất để không cắt cụt file.
+    # Cờ `ghi` là cờ CỦA RIÊNG `./run`, KHÔNG phải của `run_live.py` ⇒ phải LỌC NÓ RA khỏi `$@`
+    # trước khi exec. Bug đo 10-12: vòng lặp cũ chỉ dựng `_ghi_arg` mà vẫn để `ghi` trong `$@`,
+    # nên `./run demoip ghi` chết ngay bằng `run_live.py: error: unrecognized arguments: ghi`
+    # — đúng lúc cần quay lại clip có video nguồn (`_raw`). Phần CÒN LẠI của `$@` vẫn phải được
+    # truyền tiếp để cờ người dùng đứng SAU và đè được (quy ước của khối này).
+    _ghi_arg=()
+    _con_lai=()
+    for _a in "$@"; do
+      if [ "$_a" = "ghi" ] || [ "$_a" = "--ghi" ]; then
+        _ghi_arg=(--record "data/demoip_${_stamp}.mp4")
+      else
+        _con_lai+=("$_a")
+      fi
+    done
+    # MỘT MÀN HÌNH (11-12, yêu cầu người dùng: demo bằng máy này, không projector): chữ HUD 16 px
+    # trên khung 640×480 không đọc được khi ngồi xa, và cửa sổ 640×480 chỉ chiếm 1/4 màn 1280×720.
+    #   --hud-scale 1.5    → chữ HUD 16 → 24 px
+    #   --window-scale 1.6 → cửa sổ 640×480 → 1024×768 (vừa màn 1280×720, chừa chỗ thanh tiêu đề)
+    # Hai cờ CHỈ đổi tầng hiển thị: khung frame/mask/bbox/metrics không đổi ⇒ artifact vẫn tái lập.
+    # Người dùng tự truyền `--hud-scale`/`--window-scale` thì cờ của họ đứng SAU và đè được.
     exec "$PYTHON" tools/run_live.py --source "$_url" --display --smooth --no-reid \
       --trajectory-seconds 5 --reid-cue object --reid-obj-ncc-min "$_ncc" --reid-obj-threshold "$_objth" $_size_arg \
       --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms "$_tau" --tu-do 17 --cong-mat \
-      --record "data/demoip_${_stamp}.mp4" \
+      --hud-scale 1.5 --window-scale 1.6 \
+      "${_ghi_arg[@]}" \
       --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
-      --metrics-summary "data/demoip_${_stamp}_summary.json" "$@"
+      --metrics-summary "data/demoip_${_stamp}_summary.json" \
+      ${_con_lai[@]+"${_con_lai[@]}"}
     ;;
   fast)
     activate_env

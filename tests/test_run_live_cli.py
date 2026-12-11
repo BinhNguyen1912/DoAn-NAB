@@ -119,6 +119,7 @@ class TestThietBiXuongEngine:
         run_live.main()
         data = json.loads(info.read_text(encoding="utf-8"))
         assert data["device"] == "cpu", "artifact job không ghi thiết bị ⇒ dễ bị trích như số GPU"
+        assert data["record_raw_path"] is None, "nguồn file không được khai video nguồn sạch live"
 
     def test_run_info_headless_ghi_frame_shape_va_KHONG_bia_co_cong(self, tmp_path, video,
                                                                    monkeypatch):
@@ -519,6 +520,93 @@ max_frames: 2
         out = capsys.readouterr().out
         assert "chuyển mã H.264 thất bại" in out
         assert "không có ffmpeg" not in out
+
+    def test_duong_dan_video_nguon_sach_nam_canh_video_hud(self):
+        from tools.run_live import _raw_record_path
+
+        assert _raw_record_path("data/demoip_1204-154325.mp4") == (
+            "data/demoip_1204-154325_raw.mp4")
+
+    def test_nguon_live_tu_dong_mo_video_nguon_sach(self, monkeypatch, tmp_path):
+        calls = []
+        monkeypatch.setattr(run_live.Visualizer, "open_recorder", lambda *_a, **_k: True)
+        monkeypatch.setattr(
+            run_live.Visualizer, "open_raw_recorder",
+            lambda _self, path, **_kwargs: calls.append(path) or True,
+        )
+        args = type("Args", (), {
+            "record": str(tmp_path / "demo.mp4"),
+            "source": "http://127.0.0.1:8090/snapshot.jpg",
+            "max_trajectory": 10,
+            "show_trajectory": False,
+        })()
+
+        run_live._make_visualizer(args, record_size=(640, 480), record_fps=30)
+
+        assert calls == [str(tmp_path / "demo_raw.mp4")]
+        assert args._raw_record_path == str(tmp_path / "demo_raw.mp4")
+
+    def test_ket_thuc_khi_chua_co_frame_raw_khong_khai_file_trong_run_info(
+            self, monkeypatch, capsys, tmp_path):
+        viz = run_live.Visualizer()
+        viz.open_raw_recorder(str(tmp_path / "demo_raw.mp4"))
+        args = type("Args", (), {"_raw_record_path": str(tmp_path / "demo_raw.mp4")})()
+        observed = []
+        monkeypatch.setattr(
+            run_live, "_finish_metrics",
+            lambda _metrics, current_args, _viz: observed.append(current_args._raw_record_path),
+        )
+
+        run_live._finish_outputs(viz, object(), args)
+
+        assert observed == [None]
+        assert "đã ghi video nguồn sạch" not in capsys.readouterr().out
+
+    @pytest.mark.parametrize("release_error", [RuntimeError("raw release failed"), KeyboardInterrupt()])
+    def test_raw_release_loi_khong_chan_xuat_video_hud(
+            self, monkeypatch, tmp_path, release_error):
+        writers = []
+        hud = tmp_path / "hud.mp4"
+        hud.write_bytes(b"hud placeholder")
+        raw = tmp_path / "hud_raw.mp4"
+
+        class FakeWriter:
+            def __init__(self, path, *_args):
+                self.path = str(path)
+                writers.append(self)
+
+            def isOpened(self):
+                return True
+
+            def write(self, _frame):
+                pass
+
+            def release(self):
+                if self.path == str(raw):
+                    raise release_error
+
+        monkeypatch.setattr("src.visualizer.cv2.VideoWriter", FakeWriter)
+        viz = run_live.Visualizer()
+        viz.open_recorder(str(hud), frame_size=(320, 240))
+        viz.open_raw_recorder(str(raw), frame_size=(320, 240))
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        viz.update(frame, TrackingResult(frame_idx=0, mask=None, bbox=(0, 0, 0, 0),
+                                         score=0.0, elapsed_ms=1.0))
+        args = type("Args", (), {"record": str(hud), "_raw_record_path": str(raw)})()
+        exported = []
+        observed = []
+        monkeypatch.setattr(run_live, "transcode_for_web",
+                            lambda source, target: exported.append((source, target)) or target)
+        monkeypatch.setattr(
+            run_live, "_finish_metrics",
+            lambda _metrics, current_args, _viz: observed.append(current_args._raw_record_path),
+        )
+
+        run_live._finish_outputs(viz, object(), args)
+
+        assert observed == [None]
+        assert exported == [(str(hud), str(tmp_path / "hud_web.mp4"))]
+        assert len(writers) == 2
 
     def test_duong_dan_ban_web_luon_la_mp4_va_khong_phai_file_goc(self):
         """`--record demo.avi` ⇒ `demo_web.mp4`: H.264 trong AVI thì Chrome vẫn không phát được."""
@@ -944,9 +1032,11 @@ class TestRecordPacingTheoNguon:
         assert viz._pace_realtime is True
         viz.close_recorder()
 
-    def test_nguon_file_tat_pacing(self, tmp_path):
-        viz = run_live._make_visualizer(self._args(tmp_path, "data/binh1.mp4"))
+    def test_nguon_file_tat_pacing_va_khong_tao_sidecar_raw(self, tmp_path):
+        args = self._args(tmp_path, "data/binh1.mp4")
+        viz = run_live._make_visualizer(args)
         assert viz._pace_realtime is False
+        assert not hasattr(args, "_raw_record_path")
         viz.close_recorder()
 
 
@@ -1097,3 +1187,139 @@ def test_run_info_ghi_cua_so_quy_dao(tmp_path):
 
     src = inspect.getsource(run_live._write_run_info)
     assert "trajectory_seconds" in src and "max_trajectory" in src
+
+
+def test_run_live_sidecar_warning_does_not_raise_on_closed_console(monkeypatch):
+    def broken_pipe(*_args, **_kwargs):
+        raise BrokenPipeError("closed stdout")
+
+    monkeypatch.setattr("builtins.print", broken_pipe)
+    run_live._safe_warning("warning")
+
+
+def test_broken_pipe_notice_at_startup_still_reaches_finalization(monkeypatch, tmp_path):
+    calls = []
+
+    class FakeVisualizer:
+        recording = True
+        raw_recording = True
+
+        def __init__(self, **_kwargs):
+            pass
+
+        def open_recorder(self, *_args, **_kwargs):
+            return True
+
+        def open_raw_recorder(self, *_args, **_kwargs):
+            return True
+
+        def close_raw_recorder(self):
+            calls.append("close_raw")
+
+        def close_recorder(self):
+            calls.append("close_hud")
+
+    def broken_pipe(*_args, **_kwargs):
+        raise BrokenPipeError("closed stdout")
+
+    monkeypatch.setattr(run_live, "Visualizer", FakeVisualizer)
+    monkeypatch.setattr("builtins.print", broken_pipe)
+    monkeypatch.setattr(run_live, "_finish_metrics", lambda *_args: calls.append("metrics"))
+    monkeypatch.setattr(run_live, "_export_web_record", lambda _args: calls.append("export"))
+    args = type("Args", (), {
+        "record": str(tmp_path / "demo.mp4"),
+        "source": "http://127.0.0.1:8090/snapshot.jpg",
+        "max_trajectory": 10,
+        "show_trajectory": False,
+    })()
+
+    viz = run_live._make_visualizer(args, record_size=(320, 240))
+    run_live._finish_outputs(viz, object(), args)
+
+    assert calls == ["close_raw", "metrics", "close_hud", "export"]
+
+
+class TestHudDeDocTrenMotMan:
+    """Một màn hình: chữ HUD 16 px trên khung 640×480 là KHÔNG đọc được khi ngồi xa.
+
+    Yêu cầu 11-12: "hiện làm 1 màn trước đi" — demo bằng máy này, không projector. Cần
+    (a) phóng to cửa sổ, (b) phóng to chữ HUD, mà KHÔNG đổi pipeline.
+    """
+
+    def test_co_co_hud_scale_va_window_scale(self):
+        """Hai cờ phải tồn tại và đi vào Visualizer/cửa sổ — nếu không chúng là cờ chết."""
+        parser = run_live.build_parser() if hasattr(run_live, "build_parser") else None
+        if parser is None:
+            pytest.skip("run_live không tách build_parser")
+        a = parser.parse_args(["--hud-scale", "1.5", "--window-scale", "2"])
+        assert a.hud_scale == 1.5 and a.window_scale == 2
+
+    def test_hud_scale_doi_co_chu_that(self, tmp_path):
+        """Phải kiểm ĐƯỜNG NỐI `_make_visualizer`, không chỉ khả năng của `Visualizer`.
+
+        Bản đầu chỉ so `Visualizer(font_size=16)` với `Visualizer(font_size=24)` ⇒ đột biến "bỏ
+        `font_size=` khỏi `_make_visualizer`" SỐNG SÓT (diễn tập 11-12). Đó đúng lớp lỗi "cờ chết"
+        AGENTS §6 đã ghi 2 lần.
+        """
+        from types import SimpleNamespace
+
+        from src.visualizer import Visualizer
+
+        def viz(scale):
+            a = SimpleNamespace(max_trajectory=100, show_trajectory=False,
+                                trajectory_seconds=None, record=None, hud_scale=scale)
+            return run_live._make_visualizer(a)
+
+        nho, to = viz(1.0), viz(1.5)
+        assert isinstance(to, Visualizer)
+        assert to._font_size > nho._font_size, (
+            f"`--hud-scale 1.5` phải làm chữ HUD to hơn (16 → 24), nhận {nho._font_size} → {to._font_size}")
+
+    def test_window_scale_goi_resizeWindow(self, tmp_path, video, fake_engine, monkeypatch):
+        """`--window-scale 2` phải gọi `resizeWindow` với ĐÚNG 2× kích thước frame.
+
+        Fixture ở file này là 320×240 (`video`), nên kỳ vọng là 640×480 — so với số literal cố định
+        (640×480) là SAI và bản đầu của test này đã đỏ vì thế (bắt được nhờ chạy thật, không suy).
+        """
+        goi = []
+        monkeypatch.setattr(run_live.cv2, "namedWindow", lambda *a, **k: None)
+        monkeypatch.setattr(run_live.cv2, "setMouseCallback", lambda *a, **k: None)
+        monkeypatch.setattr(run_live.cv2, "resizeWindow", lambda w, h, s: goi.append((w, h, s)))
+        monkeypatch.setattr(run_live.cv2, "moveWindow", lambda *a, **k: None)
+        monkeypatch.setattr(run_live.cv2, "imshow", lambda *a, **k: None)
+        monkeypatch.setattr(run_live.cv2, "destroyAllWindows", lambda *a, **k: None)
+        monkeypatch.setattr(run_live.cv2, "waitKey", lambda *a, **k: ord("q"))
+
+        cfg = _write_cfg(tmp_path, f"checkpoint: {video}\nsource: {video}\nmax_frames: 1\n")
+        monkeypatch.setattr(sys, "argv", ["run_live.py", "--config", cfg, "--display",
+                                          "--bbox", "60,60,40,40", "--window-scale", "2"])
+        run_live.main()
+        assert goi, "phải gọi cv2.resizeWindow khi có --window-scale"
+        _ten, w, h = goi[0]          # cv2.resizeWindow(winname, width, height)
+        assert isinstance(_ten, str), "tham số đầu của cv2.resizeWindow là TÊN cửa sổ"
+        cap = cv2.VideoCapture(video)
+        fw, fh = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.release()
+        assert (w, h) == (fw * 2, fh * 2), (
+            f"--window-scale 2 phải cho {fw*2}×{fh*2} (frame {fw}×{fh}), nhận {w}×{h}")
+
+    def test_run_info_ghi_hud_scale_va_window_scale(self, tmp_path):
+        """Provenance: hai cờ ĐỔI THỨ NGƯỜI XEM THẤY ⇒ `run_info` phải ghi (cùng lớp lỗi 25-11).
+
+        Gọi thẳng `_write_run_info` với `SimpleNamespace` — KHÔNG chạy `main()`: bản đầu chạy cả
+        `main()` và đỏ vì lý do sai (phiên `--display` thoát trước khi tới chỗ ghi `run_info`), đúng
+        bài học "test phải chạm ĐÚNG hàm, không chạm cả đường ống".
+        """
+        import json
+        from types import SimpleNamespace
+
+        csv_out = tmp_path / "hud_metrics.csv"
+        args = SimpleNamespace(
+            metrics_csv=str(csv_out), metrics_summary=None, source="0", smooth=True,
+            cong_mat=True, _co_cong_nghi=True, box_smooth_tau_ms=60.0,
+            hud_scale=1.5, window_scale=1.6, model_overrides=None,
+        )
+        path = run_live._write_run_info(args)
+        info = json.loads(open(path, encoding="utf-8").read())
+        assert info["hud_scale"] == 1.5, "run_info phải ghi cỡ chữ HUD hiệu lực"
+        assert info["window_scale"] == 1.6, "run_info phải ghi cỡ cửa sổ hiệu lực"

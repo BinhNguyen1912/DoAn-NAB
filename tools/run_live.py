@@ -15,7 +15,7 @@ Phím trong cửa sổ (--display):
   - q hoặc ESC : thoát đúng cách
   (chỉ định --bbox thì track ngay, không cần kéo; vẫn bấm r để chọn lại bằng chuột)
 
---record FILE : ghi video mp4 bản đã overlay (HUD mask + ô bao + quỹ đạo + FPS).
+--record FILE : ghi video HUD; nguồn LIVE tự ghi thêm FILE có hậu tố `_raw` trước đuôi.
 --config FILE : đọc cấu hình từ YAML (configs/default.yaml) — flag CLI đè file.
 Số FPS/latency in ra console là THỰC ĐO trên máy (ADR-0002 — trung thực).
 """
@@ -64,6 +64,14 @@ WINDOW_NAME = "Camera AI - SAMURAI (keo chuot chon doi tuong)"
 
 # Cờ cảnh báo ghi progress: chỉ in MỘT lần để không spam console mỗi frame
 _PROGRESS_WARNED = [False]
+
+
+def _safe_warning(message):
+    """Cảnh báo về sidecar không được chặn việc chốt số liệu/video HUD."""
+    try:
+        print(message)
+    except OSError:
+        return
 
 
 def _write_progress(path, frames, total=None):
@@ -414,12 +422,16 @@ def _la_nguon_live(source):
 
 
 def _make_visualizer(args, record_size=None, record_fps=30.0):
-    """Tạo Visualizer (HUD luôn bật); nếu --record chỉ định thì bật ghi mp4.
+    """Tạo Visualizer; nguồn LIVE ghi cả HUD và sidecar `_raw` chưa vẽ overlay.
 
     record_size=None → mở trì hoãn ở update() đầu tiên (display mode không biết trước
     kích thước frame — headless truyền thẳng từ peek).
     """
+    # 11-12: `--hud-scale` chỉ đổi CỠ CHỮ HUD (tầng hiển thị). Mặc định 1.0 ⇒ 16 px như cũ, nên
+    # artifact/số đo của mọi phiên cũ vẫn tái lập được (chữ không vào CSV).
+    _hud_scale = float(getattr(args, "hud_scale", 1.0) or 1.0)
     viz = Visualizer(max_trajectory=args.max_trajectory,
+                     font_size=max(8, int(round(16 * _hud_scale))),
                      # Fallback `False` (03-12): thiếu thuộc tính thì phải theo MẶC ĐỊNH MỚI, không
                      # theo mặc định cũ — nếu không, một caller quên set cờ sẽ lặng lẽ bật đường tím.
                      show_trajectory=getattr(args, "show_trajectory", False),
@@ -431,10 +443,21 @@ def _make_visualizer(args, record_size=None, record_fps=30.0):
         args._record_pace = _la_nguon_live(getattr(args, "source", None))
         if viz.open_recorder(args.record, fps=record_fps, frame_size=record_size,
                              pace_realtime=args._record_pace):
-            print(f"[pipeline] ghi video: {args.record} ({record_fps:.0f} fps)")
+            _safe_warning(f"[pipeline] ghi video: {args.record} ({record_fps:.0f} fps)")
+            if args._record_pace:
+                raw_path = _raw_record_path(args.record)
+                if viz.open_raw_recorder(raw_path, fps=record_fps, frame_size=record_size):
+                    args._raw_record_path = raw_path
+                    _safe_warning(f"[pipeline] sẽ ghi nguồn sạch (frame trước HUD): {raw_path}")
         else:
-            print(f"[LOI] không ghi được video tới {args.record} — chạy không ghi")
+            _safe_warning(f"[LOI] không ghi được video tới {args.record} — chạy không ghi")
     return viz
+
+
+def _raw_record_path(path):
+    """Tên file nguồn sạch cạnh video HUD, không ghi đè file gốc."""
+    source = Path(path)
+    return str(source.with_name(f"{source.stem}_raw{source.suffix or '.mp4'}"))
 
 
 def _web_record_path(path):
@@ -492,7 +515,19 @@ def _finish_recording(viz, args):
     if viz is None:
         return
     recorded = bool(getattr(viz, "recording", False))
+    if not hasattr(args, "_raw_recorded"):
+        args._raw_recorded = bool(getattr(viz, "raw_recording", False))
+        try:
+            viz.close_raw_recorder()
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 — sidecar không được chặn HUD.
+            args._raw_recorded = False
+            args._raw_record_path = None
+            _safe_warning(f"[cảnh báo] không đóng được video nguồn sạch: {exc}")
+    raw_recorded = bool(getattr(args, "_raw_recorded", False))
+    raw_path = getattr(args, "_raw_record_path", None)
     viz.close_recorder()
+    if raw_recorded:
+        _safe_warning(f"[pipeline] đã ghi video nguồn sạch: {raw_path}")
     if recorded:
         _export_web_record(args)
 
@@ -508,6 +543,19 @@ def _finish_outputs(viz, metrics, args, reid_session=None):
     # oan" là câu không kiểm được. Gắn vào `args` (đã có sẵn ở mọi nhánh finally).
     if reid_session is not None:
         args._reid_veto_n = int(getattr(reid_session, "veto_mat_n", 0) or 0)
+    if viz is not None:
+        raw_path = getattr(args, "_raw_record_path", None)
+        raw_recorded = bool(getattr(viz, "raw_recording", False))
+        try:
+            viz.close_raw_recorder()
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 — giữ được HUD dù sidecar lỗi.
+            raw_recorded = False
+            _safe_warning(f"[cảnh báo] không đóng được video nguồn sạch: {exc}")
+        args._raw_recorded = raw_recorded
+        if not raw_recorded:
+            args._raw_record_path = None
+            if raw_path:
+                _safe_warning(f"[cảnh báo] chưa có video nguồn sạch hợp lệ: {raw_path}")
     try:
         if metrics is not None:
             _finish_metrics(metrics, args, viz)
@@ -866,6 +914,8 @@ def _write_run_info(args, metrics=None):
         # Độ dài file video phụ thuộc 2 thứ này (ticket #44) — thiếu chúng thì artifact KHÔNG tự
         # giải thích được thời lượng (P3 review 23-11).
         record_fps=getattr(args, "_record_fps", None),
+        # Video nguồn sạch là frame trước HUD; `None` nếu nguồn file hoặc không ghi.
+        record_raw_path=getattr(args, "_raw_record_path", None),
         # Cửa sổ quỹ đạo: không ghi thì `./run demoip` (5 s) không phân biệt được với mặc định
         # 100 điểm ⇒ "quỹ đạo trong video dài 5 s" không tái lập được (P2 review 24-11).
         trajectory_seconds=getattr(args, "trajectory_seconds", None),
@@ -981,6 +1031,12 @@ def _write_run_info(args, metrics=None):
         box_smooth_tau_ms=(getattr(args, "box_smooth_tau_ms", None)
                           if (getattr(args, "_co_cong_nghi", True)
                               and getattr(args, "smooth", False)) else None),
+        # 11-12: CỠ CHỮ HUD + CỠ CỬA SỔ. Cùng lớp lỗi `box_smooth_tau_ms` (25-11): hai thứ này ĐỔI
+        # THỨ NGƯỜI XEM THẤY mà không đổi `result.bbox`/mask ⇒ thiếu trường thì hai phiên trông khác
+        # nhau nhưng `run_info` y hệt, và ảnh chụp màn hình trong báo cáo không tái lập được.
+        # Ghi giá trị HIỆU LỰC (đã áp mặc định), không ghi `None` khi người dùng không truyền.
+        hud_scale=float(getattr(args, "hud_scale", 1.0) or 1.0),
+        window_scale=float(getattr(args, "window_scale", 1.0) or 1.0),
         # 24-11: siêu tham số motion-memory ĐÃ ĐÈ (None = không đè). Thiếu trường này thì một phiên
         # thí nghiệm không phân biệt được với phiên mặc định ⇒ không tái lập được.
         model_overrides=_model_overrides(args) or None,
@@ -1053,6 +1109,12 @@ def _run_display(engine, args):
     try:
         cv2.namedWindow(WINDOW_NAME)
         cv2.setMouseCallback(WINDOW_NAME, selector.on_mouse)
+        # 11-12: `--window-scale 2` cho cửa sổ 1280×960 trên frame 640×480 (demo một màn hình, không
+        # projector). CHỈ đổi cỡ CỬA SỔ — ảnh gửi vào `imshow` vẫn là khung gốc, OpenCV tự phóng.
+        # Phải làm ở lần `imshow` ĐẦU vì đó là lúc duy nhất biết kích thước frame thật (`_run_display`
+        # không nhận frame trước khi chạy) — `resizeWindow` trước đó sẽ dùng cỡ đoán sai.
+        _wscale = float(getattr(args, "window_scale", 1.0) or 1.0)
+        _da_resize = {"xong": _wscale <= 0 or _wscale == 1.0}
 
         if armed_bbox:
             print(f"[pipeline] bbox chỉ định sẵn {armed_bbox} — track ngay (r để chọn lại bằng chuột)")
@@ -1062,6 +1124,10 @@ def _run_display(engine, args):
         seen_visible = {"ok": False}
 
         def on_display(img, mode):
+            if not _da_resize["xong"]:
+                _da_resize["xong"] = True
+                h, w = img.shape[0], img.shape[1]
+                cv2.resizeWindow(WINDOW_NAME, max(1, int(w * _wscale)), max(1, int(h * _wscale)))
             cv2.imshow(WINDOW_NAME, img)
             key = cv2.waitKey(1) & 0xFF
             if _window_closed(WINDOW_NAME, seen_visible):
@@ -1319,6 +1385,13 @@ def build_parser():
     ap.add_argument("--bbox-file", default=None, help="file txt chứa 'x,y,w,h' frame 0")
     ap.add_argument("--display", action="store_true",
                     help="mở cửa sổ OpenCV + kéo chuột chọn đối tượng (mặc định headless)")
+    # 11-12: demo trên MỘT màn hình (không projector). Chữ HUD 16 px trên khung 640×480 không đọc
+    # được khi ngồi xa, và cửa sổ 640×480 chỉ chiếm 1/4 màn 1280×720. Hai cờ CHỈ đổi tầng hiển thị:
+    # không đụng khung frame, không đụng mask/bbox/metrics (nên artifact vẫn tái lập được).
+    ap.add_argument("--hud-scale", type=float, default=1.0, metavar="S",
+                    help="phóng cỡ chữ HUD lên S lần (mặc định 1.0 = 16 px; 1.5 trên một màn hình)")
+    ap.add_argument("--window-scale", type=float, default=1.0, metavar="S",
+                    help="phóng cửa sổ lên S lần kích thước frame (vd 2 → 1280×960 từ 640×480)")
     ap.add_argument("--max-frames", type=int, default=None, help="giới hạn số frame xử lý")
     ap.add_argument("--record", default=None, help="ghi video mp4 HUD ra file này (đè config)")
     ap.add_argument("--record-fps", type=float, default=None,
