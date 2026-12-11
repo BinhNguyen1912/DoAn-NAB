@@ -17,6 +17,7 @@ Output : ảnh HUD cùng kích thước frame; ảnh ghi ra file mp4 nếu recor
 Lưu ý  : `reset()` xoá quỹ đạo + số liệu trượt khi người dùng chọn lại đối tượng
          (phím r — ticket 05); recorder giữ nguyên để ghi liền mạch cả 2 phiên.
 """
+import math
 import os
 import time
 from collections import deque
@@ -268,7 +269,11 @@ class Visualizer:
         # hàng chục FPS đúng lúc hệ ĐANG mất dấu — bẫy "0 ≠ đo được 0" (§6). Bỏ mẫu 0 ⇒ cửa sổ giữ
         # số của lần VOS gần nhất thay vì tự pha loãng.
         elapsed = float(getattr(result, "elapsed_ms", 0.0) or 0.0)
-        if elapsed > 0:
+        # `elapsed` phải HỮU HẠN, không chỉ `> 0`: `inf > 0` là True, và `inf / 1200 % 1.0 = nan` ⇒
+        # `_pha_nhip` thành NaN **VĨNH VIỄN** (`nan % 1` vẫn nan) ⇒ mọi frame sau đó đều ném ở
+        # `ve_nhip_bam` và phiên chết giữa buổi demo. Nguồn `elapsed` là đồng hồ đo engine nên
+        # một phép chia hỏng / giá trị sentinel lạ là chuyện có thật với nguồn live.
+        if elapsed > 0 and math.isfinite(elapsed):
             self._latencies.append(elapsed)
             # Nhịp chạy 1 vòng / ~1,2 s: đủ chậm để mắt thấy chuyển động, đủ nhanh để không ai
             # tưởng ảnh đứng. Đặt ở `consume` (mỗi bước VOS) chứ không ở `render` (mỗi frame hiển
@@ -430,7 +435,8 @@ class Visualizer:
             # 12-12 (yêu cầu người dùng): *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm vào
             # nhau"* ⇒ 4 góc chữ L, nét 3 px + đệm cùng tông. Đo trên frame sạch: tương phản GÓC
             # 44,8 (viền kín 2 lớp: 25,3) mà lượng mực **2 023 px** thay vì 10 240 ⇒ nhẹ mắt hơn
-            # 5× trong khi vẫn đọc rõ. Giữ `ve_o_vien_tron` cho ô nét đứt / đường web.
+            # 5× trong khi vẫn đọc rõ. Giữ `ve_o_vien_tron` cho ô nét đứt (và cho hộp < 14 px —
+            # `ve_o_bon_goc` tự rơi về đó).
             hud_style.ve_o_bon_goc(img, x1, y1, x2, y2, mau=_COLOR_BOX)
             # 11-12 tối: VẠCH NHỊP chạy trên nét ô — thay cho FPS/độ trễ đã bỏ. Nó nói "hệ đang
             # cập nhật" bằng hình, nên người xem phân biệt được *ống kính đứng* với *hệ treo*.

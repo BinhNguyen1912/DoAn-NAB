@@ -11,6 +11,8 @@ Lưu ý  : mọi hàm phải chịu được toạ độ ÂM / NGOÀI khung và 
     thể trả bbox rỗng hoặc toạ độ vượt khung; ném lỗi ở đây là giết cả phiên chỉ vì một ô hỏng.
     Màu ở đây là **BGR** (OpenCV), không phải RGB.
 """
+import math
+
 import cv2
 import numpy as np
 
@@ -136,6 +138,10 @@ def dai_goc_hop_le(x1, y1, x2, y2, dai=_DAI_GOC) -> int:
     `ve_o_bon_goc`), nếu không hai góc trên/dưới chồng nhau thành một viền kín nham nháp.
     """
     ngan = min(int(x2) - 1 - int(x1), int(y2) - 1 - int(y1))
+    # `dai <= 0` = "không muốn vẽ góc" (cùng hợp đồng với `ve_o_net_dut_tron`, nơi `dai = 0`
+    # nghĩa là không vẽ gì). Thiếu nhánh này thì `max(6, min(0, …)) = 6` nuốt mất ý định.
+    if int(dai) <= 0:
+        return 0
     # Sàn 6 px cho góc ĐỌC ĐƯỢC, nhưng sàn này phải chừa khe: 2×6 = 12 > cạnh ngắn của ô ≤13 px thì
     # bốn góc chạm nhau (đo: ô 4×4 → 6×6 → 10×10 đều "ĐẦY", từ 16×16 mới có khe). Dưới ngưỡng đó
     # thì trả 0 để nơi gọi dùng viền kín.
@@ -149,7 +155,8 @@ def dai_goc_hop_le(x1, y1, x2, y2, dai=_DAI_GOC) -> int:
 def hop_o_thuc(img, x1, y1, x2, y2):
     """Hộp SAU khi cắt theo khung + thụt khi chạm mép — dùng CHUNG cho mọi thứ vẽ theo ô.
 
-    Vì sao phải tách (12-12, bắt khi vẽ thử ô chạm mép): `ve_o_bon_goc` thụt vào tới 12 px để nét
+    Vì sao phải tách (12-12, bắt khi vẽ thử ô chạm mép): `ve_o_bon_goc` thụt vào (tới 12 px khi
+    toạ độ ÂM, tới 6 px khi toạ độ đã nằm trong khung) để nét
     không bị cắt nửa độ dày, nhưng `ve_nhip_bam` tính trên hộp GỐC ⇒ chấm nhịp chạy lệch ra ngoài
     nét đúng ở những ô sát mép khung — mà đó là ca thường gặp nhất khi vật đi ra rìa (kịch bản
     "vật rời khung rồi vào lại" của đề cương). Trả `None` khi hộp rỗng sau khi xử lý.
@@ -174,6 +181,12 @@ def ve_o_bon_goc(img, x1, y1, x2, y2, mau=MAU_BOX, do_day=_DO_DAY_NET,
     (c) ít đè lên mask hơn.
 
     Tự THỤT khi chạm mép khung (cùng lý do `_inset_khi_cham_mep`: nét ở `x1 = 0` bị cắt một nửa).
+
+    ⚠ Hộp quá nhỏ (cạnh ngắn < 14 px) thì **rơi về `ve_o_vien_tron`** — hàm đó vẽ lớp viền TỐI
+    `MAU_VIEN_NGOAI` phía ngoài, tức gờ đen trên vật nhỏ, đúng thứ người dùng nói "không thích
+    border đen". Đây là đánh đổi đã biết, không phải sơ suất: ở 10–13 px thì 4 góc chồng nhau
+    thành viền kín nham nháp, còn hơn gờ đen thì tệ hơn. Ca chạm được thật: vật rất nhỏ ở
+    `image_size 192` (bút bi ~4×18 px).
     """
     hop = hop_o_thuc(img, x1, y1, x2, y2)
     if hop is None:
@@ -297,8 +310,12 @@ def ve_nhip_bam(img, x1, y1, x2, y2, pha: float, mau=MAU_BOX, ban_kinh=None, bon
     ⚠ `bon_goc=True` (12-12) khớp với `ve_o_bon_goc`: ô chỉ có nét ở 4 GÓC, nên chấm phải chạy
     TRONG 4 đoạn góc đó — bản đầu vẫn cho chạy trên chu vi đầy đủ và đo được bằng ảnh: 3/8 pha
     (0,25 / 0,50 / 0,75) chấm nằm **lơ lửng giữa cạnh trống**, không dính nét nào. Truyền
-    `bon_goc=False` khi vẽ chấm trên ô viền kín (`ve_o_vien_tron`) — đường đó vẫn dùng cho ô nét
-    đứt, nhưng nét đứt thì không có chấm nhịp.
+    `bon_goc=False` khi vẽ chấm trên ô viền kín (`ve_o_vien_tron`).
+
+    ⚠ `pha` không hữu hạn (NaN/inf) bị đổi về **0** thay vì ném: `inf % 1.0 = nan` ⇒ `int(nan // d)`
+    ném `ValueError`. Module này có hợp đồng "primitive không được ném" (xem docstring đầu file):
+    ném ở đây là giết cả phiên live chỉ vì một số đo hỏng. Đã đo: bản TRƯỚC 12-12 cũng ném y hệt
+    ⇒ đây là lỗ hổng cũ, không phải hồi quy — nhưng sửa luôn vì nay có call site mới.
 
     Vì sao thêm thứ này (11-12 tối, sau khi bỏ hết số): người xem không còn cách nào phân biệt
     "hệ đang chạy và vừa cập nhật" với "hệ treo, ảnh đứng" — trước đây là nhờ FPS trên thanh. Chấm
@@ -313,6 +330,11 @@ def ve_nhip_bam(img, x1, y1, x2, y2, pha: float, mau=MAU_BOX, ban_kinh=None, bon
         return
     x1, y1, x2, y2 = hop
     xa, ya = x2 - 1, y2 - 1
+
+    # NaN/inf ⇒ 0.0. Kiểm Ở ĐÂY (chứ không chỉ ở nơi gọi) vì đây là primitive công khai và hợp
+    # đồng của module là "không ném"; nơi gọi có thể là đường mới chưa biết luật đó.
+    if not math.isfinite(pha):
+        pha = 0.0
 
     if bon_goc:
         # 4 góc chữ L: mỗi góc là 2 đoạn dài `d`. Chấm chạy hết một góc (2 đoạn) mới sang góc kế —

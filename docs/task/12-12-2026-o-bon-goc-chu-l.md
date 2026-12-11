@@ -142,3 +142,53 @@ lỗi backend (`SDK subagent timed out`), không phải lỗi code. Theo AGENTS 
 **Còn nợ:** review độc lập thật (một agent khác đọc lại diff) **chưa chạy được**. Trước khi mở PR
 cần chạy lại `task agent_type=reviewer`; nếu vẫn timeout thì nhờ người review trực tiếp file
 `git diff --cached src/hud_style.py`.
+
+---
+
+## ✅ Bổ sung (sau review độc lập vòng 1 — `7d144f7`)
+
+Reviewer trả về **3 P2 + 6 P3**. Đã sửa hết phần thật sự sai; một P3 của reviewer **sai**, ghi lại
+lý do bên dưới.
+
+### P2 đã sửa (cả 3)
+
+| # | Vấn đề | Sửa |
+|---|---|---|
+| P2-1 | `pha = NaN/inf` ⇒ `int(nan // d)` **ném** `ValueError`, phá hợp đồng "primitive không được ném" của module. Nặng hơn: `visualizer._pha_nhip` cộng dồn nên MỘT lần `elapsed = inf` làm pha thành NaN **VĨNH VIỄN** (`nan % 1` vẫn nan) ⇒ mọi frame sau ném, phiên chết giữa demo. `elapsed > 0` chặn NaN nhưng **không** chặn `inf` | Guard **hai tầng**: `visualizer` `if elapsed > 0 and math.isfinite(elapsed)`; `ve_nhip_bam` `if not math.isfinite(pha): pha = 0.0`. Test: `TestPhaNhipKhongHuuHan` + `test_pha_khong_huu_han_KHONG_nem` |
+| P2-2 | `test_cham_khop_o_vien_kin` chỉ kiểm HÀNG ⇒ đột biến "luôn dùng công thức 4 góc" **XANH** | Đổi sang kiểm ngữ nghĩa: có pha nào đặt chấm ở **giữa cạnh trên** không (viền kín: CÓ; 4 góc: KHÔNG). Đối chứng cả hai chiều |
+| P2-3 | `test_GIUA_CANH_khong_co_net` assert `net[my-6:my+7, mx-6:mx+7]` = một **hình vuông ở TÂM** (cả hai kiểu đều trống ⇒ vô nghĩa); cạnh TRÁI/PHẢI **không** được kiểm ⇒ đột biến "vẽ kín 2 cạnh dọc" XANH | Dải **ngang** `net[my-6:my+7, 40:360]` kiểm trái/phải; giữ dải dọc cho trên/dưới |
+
+### P3 đã sửa
+- `test_cham_di_theo_pha` pass **vacuously** (`if not khac.any(): continue`) ⇒ thêm `kiem` và
+  `assert kiem >= 36`.
+- `dai <= 0` bị nuốt (`max(6, min(0, …)) = 6`) ⇒ thêm `if int(dai) <= 0: return 0` (khớp hợp đồng
+  `ve_o_net_dut_tron`). Test `test_dai_am_or_0_thi_khong_ve_goc_nao`.
+- Thiếu test "nét 4 góc không bị cắt ở mép" ⇒ thêm `test_net_4_goc_KHONG_bi_cat_o_mep_khung`
+  (kiểm cột/hàng min ≥ 1 và ≤ `w-2`).
+- Comment `visualizer.py:438` ghi "giữ `ve_o_vien_tron` cho ô nét đứt / **đường web**" — **sai**:
+  đường web (`live_tracking:2366`) đã dùng `ve_o_bon_goc`. Đã sửa.
+- Docstring `ve_o_bon_goc` nay ghi rõ **đánh đổi** của nhánh fallback: `ve_o_vien_tron` vẽ lớp gờ
+  **ĐEN** (`MAU_VIEN_NGOAI`), đúng thứ người dùng nói "không thích border đen" — ca chạm được là vật
+  rất nhỏ (bút bi ~4×18 px ở `image_size 192`).
+
+### Một P3 của reviewer **SAI** — không sửa code
+Reviewer nói trần thụt **12 px không đạt được** vì `thua ≤ can = _DO_DAY_NEN + 1 = 6`. Đo lại:
+`x1 = 0` → **6 px**, `x1 = -5` → **11 px**, `x1 = -50` → **12 px**. Câu "`thua ≤ 6`" chỉ đúng khi
+toạ độ **đã được clamp**; toạ độ **âm** (nguồn live có thật: VOS co giãn theo mask) đạt trần 12.
+Nên code giữ nguyên, chỉ sửa câu docstring cho chính xác ("tới 12 px khi toạ độ âm, 6 px khi đã
+trong khung").
+
+### Diễn tập ĐỎ vòng 2 — 6/6
+| đột biến | kết quả |
+|---|---|
+| bỏ guard `pha` ở `hud_style` | **ĐỎ** |
+| bỏ guard `isfinite(elapsed)` ở `visualizer` | **ĐỎ** |
+| bỏ nhánh `dai <= 0` | **ĐỎ** |
+| vẽ kín 2 cạnh dọc (P2-3) | **ĐỎ** |
+| luôn dùng công thức 4 góc (P2-2) | **ĐỎ** |
+| chấm không vẽ gì (test vacuum) | **ĐỎ** |
+
+Checksum khôi phục trùng (`hs=ab764c9a…`, `vz=e77a5a46…`).
+
+**Gate:** `./run lint` sạch · `./run test` **2860 passed**, 7 deselected (395 s) ·
+chạy thật `clip_be2` 40 frame: mean **106 ms**, p95 **114 ms**, 9,41 FPS.

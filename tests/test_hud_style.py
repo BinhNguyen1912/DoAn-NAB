@@ -336,12 +336,14 @@ class TestNhipBam:
         net = np.abs(chi_net.astype(int) - self._nen().astype(int)).sum(axis=2) > 25
 
         lac = []
+        kiem = 0                                    # số pha THẬT SỰ có vẽ ra pixel nào
         for i in range(40):
             pha = i / 40.0
             img = self._nen()
             hud_style.ve_nhip_bam(img, x1, y1, x2, y2, pha)
+            dung_ve = np.abs(img.astype(int) - self._nen().astype(int)).sum(axis=2) > 25
             # Chấm nằm NGOÀI nét ⇒ điểm ảnh khác đi mà không có nét nào ở đó.
-            khac = (np.abs(img.astype(int) - self._nen().astype(int)).sum(axis=2) > 25) & ~net
+            khac = dung_ve & ~net
             if not khac.any():
                 continue
             ys, xs = np.nonzero(khac)
@@ -358,26 +360,57 @@ class TestNhipBam:
             ngoai = [(int(x), int(y)) for x, y in zip(xs, ys) if not gian[y, x]]
             if ngoai:
                 lac.append((round(pha, 3), ngoai[0]))
+            if dung_ve.any():
+                kiem += 1
         assert not lac, (
             f"chấm nhịp nằm NGOÀI nét ô ở {len(lac)}/40 pha (pha, điểm): {lac[:6]} — "
             "chấm phải chạy dọc nét 4 góc, không chạy trên chu vi tưởng tượng")
+        # ⚠ Review độc lập 12-12 (P3): `if not khac.any(): continue` làm test pass VACUOUSLY —
+        # một bản vẽ không ra gì (hoặc vẽ lọt hoàn toàn vào `net`) cho `lac` rỗng ⇒ XANH. Phải
+        # đếm số pha THẬT SỰ có vẽ chấm.
+        assert kiem >= 36, f"chỉ {kiem}/40 pha có vẽ chấm ⇒ test gần như không kiểm gì"
 
     def test_cham_khop_o_vien_kin(self):
-        """Đối chứng dương: `bon_goc=False` (ô viền kín) chấm vẫn chạy trên CẠNH GIỮA.
+        """Đối chứng dương: `bon_goc=False` (ô viền kín) chấm phải ĐI QUA GIỮA CẠNH.
 
         Nếu không có test này, một bản sửa sai (luôn dùng công thức 4 góc) vẫn xanh ở trên mà làm
         hỏng đường vẽ ô viền kín.
+
+        ⚠ Cách kiểm phải là "có pha nào đặt chấm ở GIỮA CẠNH không", không phải "toạ độ min của
+        pixel". Bản đầu tôi viết `sang[:,1].min() >= x1 + r/2` và nó ĐỎ OAN: 3 chấm ĐUÔI ở
+        `pha - 0,010/-0,020` **wrap** về cuối đường (góc trên-trái) nên luôn có pixel ở cột 38 <
+        `x1 + r/2` dù chấm chính đúng chỗ. Đó là hành vi wrap có từ trước, không phải lỗi.
         """
         import numpy as np
 
         from src import hud_style
 
-        img = self._nen()
-        hud_style.ve_nhip_bam(img, 40, 40, 280, 200, 0.0, bon_goc=False)
-        # pha 0 = góc trên-trái, đi theo chiều kim đồng hồ ⇒ phải có chấm ở NỬA TRÊN, giữa đoạn
-        sang = np.argwhere(img.sum(axis=2) > 100)
-        assert len(sang)
-        assert sang[:, 0].min() < 90, "pha 0 của ô viền kín phải ở cạnh TRÊN"
+        x1, y1, x2, y2 = 40, 40, 280, 200
+        mx = (x1 + x2) // 2
+        co_giua_canh = False
+        for i in range(40):
+            img = self._nen()
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, i / 40.0, bon_goc=False)
+            net = np.abs(img.astype(int) - self._nen().astype(int)).sum(axis=2) > 25
+            # dải ±4 px quanh TRUNG ĐIỂM cạnh trên: viền kín phải đi qua đây ở pha ~0,2-0,3
+            if net[y1 - 4:y1 + 5, mx - 4:mx + 5].any():
+                co_giua_canh = True
+                break
+        assert co_giua_canh, (
+            "ô viền kín không có pha nào đặt chấm ở GIỮA CẠNH TRÊN ⇒ chấm đang chạy theo "
+            "công thức 4 GÓC (sai đường)")
+
+        # Đối chứng NGƯỢC: ô 4 góc thì KHÔNG BAO GIỜ có chấm ở giữa cạnh — đó mới là điểm khác biệt
+        # người dùng yêu cầu ("2 cạnh chụm vào nhau", giữa cạnh trống).
+        co_giua_canh = False
+        for i in range(40):
+            img = self._nen()
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, i / 40.0, bon_goc=True)
+            net = np.abs(img.astype(int) - self._nen().astype(int)).sum(axis=2) > 25
+            if net[y1 - 4:y1 + 5, mx - 4:mx + 5].any():
+                co_giua_canh = True
+                break
+        assert not co_giua_canh, "ô 4 góc mà chấm vẫn đi qua giữa cạnh trên"
 
     def test_khong_ve_gi_khi_o_suy_bien(self):
         """Ô 1 px / bbox hỏng không được ném (nguồn live trả bbox hỏng là chuyện thường)."""
@@ -451,11 +484,15 @@ class TestOBonGoc:
         goc = self._nen()
         hud_style.ve_o_bon_goc(goc, 40, 40, 360, 260)
         net = self._net(goc, self._nen())
-        # giữa mỗi cạnh (dải ±6 px quanh trung điểm)
         mx, my = (40 + 359) // 2, (40 + 259) // 2
-        assert not net[my - 6:my + 7, mx - 6:mx + 7].any(), "giữa cạnh TRÁI..PHẢI vẫn có nét"
+        # ⚠ Review độc lập 12-12 bắt: bản trước kiểm `net[my-6:my+7, mx-6:mx+7]` = một HÌNH VUÔNG
+        # ở TÂM ô — cả hai kiểu vẽ đều trống ở đó nên assert vô nghĩa, và cạnh TRÁI/PHẢI **không**
+        # được kiểm. Đột biến "vẽ kín cạnh trái + phải, bỏ trên/dưới" từng XANH.
+        #
+        # Nay: dải NGANG ở giữa ô (kiểm cạnh trái + phải) và dải DỌC ở giữa ô (kiểm trên + dưới).
+        assert not net[my - 6:my + 7, 40:360].any(), "giữa cạnh TRÁI..PHẢI vẫn có nét"
         assert not net[40:260, mx - 6:mx + 7].any(), "giữa cạnh TRÊN..DƯỚI vẫn có nét"
-        # đối chứng dương: 4 góc PHẢI có nét, nếu không test trên vô nghĩa
+        # Đối chứng dương 2 chiều: 4 góc PHẢI có nét, nếu không test trên vô nghĩa.
         for gx, gy in ((40, 40), (359, 40), (40, 259), (359, 259)):
             assert net[gy - 2:gy + 3, gx - 2:gx + 3].any(), f"góc ({gx},{gy}) không có nét"
 
@@ -569,3 +606,60 @@ class TestOBonGoc:
         to = self._nen(200, 200)
         hud_style.ve_nhip_bam(to, 60, 60, 110, 110, 0.4)
         assert not np.array_equal(to, self._nen(200, 200)), "ô 50 px mà không vẽ chấm"
+
+    def test_net_4_goc_KHONG_bi_cat_o_mep_khung(self):
+        """Ô chạm mép: nét phải nằm TRONG khung (review 12-12 P3: trước đó chỉ `assert net.any()`).
+
+        `assert net.any()` xanh kể cả khi nét bị cắt mất một nửa — đúng lỗi `_inset_khi_cham_mep`
+        sinh ra để chống (đo 11-12: ô `x1 = 0` cho viền trái mảnh hơn viền phải một nửa, nhìn ra
+        ngay trên ảnh chụp, và tệ hơn vì đó là chỗ người xem dùng để phán "còn bám hay đã trôi").
+        """
+        from src import hud_style
+
+        for x1, y1, x2, y2 in ((0, 0, 200, 160), (0, 100, 180, 300), (200, 0, 380, 160)):
+            img = self._nen(400, 400)
+            hud_style.ve_o_bon_goc(img, x1, y1, x2, y2)
+            net = self._net(img, self._nen(400, 400))
+            cot = np.nonzero(net.any(axis=0))[0]
+            hang = np.nonzero(net.any(axis=1))[0]
+            assert cot[0] >= 1, f"nét dính cột 0 ⇒ bị cắt ở mép trái (ô {x1},{y1},{x2},{y2})"
+            assert cot[-1] <= img.shape[1] - 2, "nét dính cột cuối"
+            assert hang[0] >= 1, f"nét dính hàng 0 ⇒ bị cắt ở mép trên (ô {x1},{y1},{x2},{y2})"
+            assert hang[-1] <= img.shape[0] - 2, "nét dính hàng cuối"
+
+    def test_pha_khong_huu_han_KHONG_nem(self):
+        """`pha = NaN/inf` không được ném — hợp đồng của module là "primitive không ném".
+
+        Review độc lập 12-12 (P2-1) tìm ra: `inf % 1.0 = nan` ⇒ `int(nan // d)` ném `ValueError`.
+        Nặng hơn: nguồn `pha` là `visualizer._pha_nhip` (cộng dồn `elapsed/1200 % 1.0`), nên MỘT
+        lần `elapsed = inf` làm pha thành NaN **vĩnh viễn** (`nan % 1` vẫn nan) ⇒ mọi frame sau đều
+        ném, phiên chết giữa buổi demo. Test khoá cả hai đầu.
+        """
+        from src import hud_style
+
+        x1, y1, x2, y2 = 40, 40, 300, 220
+        for pha in (float("nan"), float("inf"), float("-inf")):
+            img = self._nen(300, 400)
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, pha)          # không được ném
+            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, pha, bon_goc=False)
+            assert self._net(img, self._nen(300, 400)).any(), f"pha={pha}: phải vẽ được chấm"
+        # pha thường vẫn đúng: âm và >1 quy về cùng vị trí như bản mod 1.0
+        a, b = self._nen(300, 400), self._nen(300, 400)
+        hud_style.ve_nhip_bam(a, x1, y1, x2, y2, 0.3)
+        hud_style.ve_nhip_bam(b, x1, y1, x2, y2, 0.3 - 1.0)
+        assert np.array_equal(a, b), "pha âm không quy về cùng vị trí như pha 0,3"
+
+    def test_dai_am_or_0_thi_khong_ve_goc_nao(self):
+        """`dai <= 0` = "không muốn vẽ góc" (cùng hợp đồng với `ve_o_net_dut_tron`, nơi `dai = 0`).
+
+        Review độc lập 12-12 (P3): thiếu nhánh này thì `max(6, min(0, …)) = 6` **nuốt mất ý định**
+        của caller — truyền `dai=0` mà vẫn ra góc 6 px, không có cách nào tắt.
+        """
+        from src import hud_style
+
+        assert hud_style.dai_goc_hop_le(10, 10, 300, 200, dai=0) == 0
+        assert hud_style.dai_goc_hop_le(10, 10, 300, 200, dai=-7) == 0
+        img = self._nen(240, 320)
+        hud_style.ve_o_bon_goc(img, 10, 10, 300, 200, dai=0)
+        # dai=0 ⇒ d=0 ⇒ rơi về viền kín (vẫn có nét, nhưng KHÔNG phải 4 góc ngắn 6 px)
+        assert self._net(img, self._nen(240, 320)).any(), "dai=0 phải vẫn vẽ ô (rơi về viền kín)"

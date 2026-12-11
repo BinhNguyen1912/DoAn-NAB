@@ -1681,3 +1681,31 @@ class TestChiPhiVeThanhVaCacheFont:
         co = _do(True)
         khong = _do(False)
         assert co > khong, f"bật thanh không tốn thêm gì ({co:.2f} vs {khong:.2f} ms) — đo lại"
+
+
+class TestPhaNhipKhongHuuHan:
+    """12-12 (review độc lập P2-1): một `elapsed_ms = inf` làm `_pha_nhip` thành NaN VĨNH VIỄN.
+
+    `inf > 0` là True ⇒ bản cũ nhận; `inf / 1200 % 1.0 = nan`, và `nan % 1` vẫn `nan` ⇒ mọi frame
+    sau đều ném ở `ve_nhip_bam`. Đo được: bản TRƯỚC thay đổi này cũng ném y hệt ở lớp vẽ, nên đây
+    là lỗ hổng cũ — nay vá ở CẢ hai tầng (gốc `_pha_nhip` + `ve_nhip_bam`).
+    """
+
+    def test_elapsed_inf_khong_lam_pha_thanh_nan(self):
+        import math
+
+        from src.tracker_engine import TrackingResult
+        from src.visualizer import Visualizer
+
+        viz = Visualizer()
+        r = TrackingResult(frame_idx=0, mask=np.zeros((40, 60), bool), bbox=(0, 0, 0, 0),
+                           score=1.0, elapsed_ms=float("inf"))
+        viz.consume(r)
+        assert math.isfinite(viz._pha_nhip), f"pha thành {viz._pha_nhip} ⇒ phiên sẽ chết"
+        assert not viz._latencies, "elapsed = inf không được vào cửa sổ độ trễ"
+
+        # và render() sau đó KHÔNG được ném
+        img = viz.render(np.zeros((240, 320, 3), np.uint8),
+                         TrackingResult(frame_idx=1, mask=np.zeros((240, 320), bool),
+                                        bbox=(40, 40, 200, 200), score=1.0, elapsed_ms=1.0))
+        assert img.shape == (240, 320, 3)
