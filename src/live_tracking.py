@@ -2370,8 +2370,15 @@ class LiveTrackingSession:
             x1, y1, x2, y2 = [int(v) for v in result.bbox]
             if x2 > x1 and y2 > y1:
                 hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_XAC_NHAN)
-                cv2.putText(img, "CHUA XAC MINH", (x1, max(18, y1 - 6)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, _COLOR_XAC_NHAN, 2)
+                # 11-12 (review độc lập P1-1): nhãn KHÔNG được đè lên thanh thông số. Đo trước khi
+                # sửa: `max(18, y1-6)` cho `y1 ≤ 24` ra baseline **18** trong khi chữ của thanh có
+                # baseline **23** và panel chiếm `y ∈ [4, 32]` ⇒ hai lớp chữ chồng nhau (đúng lỗi
+                # CLI đã sửa 25-11 bằng `co_cho_nhan`, nhưng đường web thêm thanh MUỘN hơn nên
+                # chưa áp). Mất nhãn không mất thông tin: chip ở ĐÁY vẫn nói "CHUA XAC MINH - bam
+                # XAC NHAN…" — nên ở đây chỉ dán nhãn khi thật sự có chỗ.
+                if y1 - 6 >= self._day_thanh_stats() + 4:
+                    cv2.putText(img, "CHUA XAC MINH", (x1, y1 - 6),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, _COLOR_XAC_NHAN, 2)
         elif dang_nghi and not bam_mat:
             # 28-11: cổng MẶT chặn cả nhánh này. Hai cổng có thể cùng bật (`IdentityWatch` latch +
             # mask còn nên `lost = 0`): thiếu `not bam_mat` là ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp
@@ -2419,6 +2426,21 @@ class LiveTrackingSession:
         return img
 
     @staticmethod
+    def _cao_thanh_stats(font_scale=0.5, le=8) -> int:
+        """Chiều cao panel thanh thông số đường web — dùng CHUNG cho vẽ và canh lề.
+
+        Một công thức duy nhất vì đã có lỗi thật khi hai bên tự tính: nhãn "CHUA XAC MINH" dùng
+        `max(18, y1-6)` nên chồng lên chữ thanh (review 11-12, P1-1). Cùng lớp lỗi với
+        `Visualizer._cao_thanh`.
+        """
+        return cv2.getTextSize("Ag", cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][1] + 14
+
+    @classmethod
+    def _day_thanh_stats(cls, font_scale=0.5, le=8) -> int:
+        """y ĐÁY của thanh thông số đường web: mọi chữ khác phải nằm DƯỚI mốc này."""
+        return le // 2 + cls._cao_thanh_stats(font_scale, le)
+
+    @staticmethod
     def _ve_thanh_stats(img, o, font_scale=0.5, le=8):
         """Thanh thông số (panel tối bo tròn) cho ĐƯỜNG WEB — dựng bằng cv2 thuần.
 
@@ -2431,7 +2453,7 @@ class LiveTrackingSession:
         chu = [f"{n} {g}" for n, g in o]
         rong_chu = [cv2.getTextSize(c, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][0] for c in chu]
         cao_chu = cv2.getTextSize("Ag", cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)[0][1]
-        cao = cao_chu + 14
+        cao = LiveTrackingSession._cao_thanh_stats(font_scale, le)
         # 11-12 (review P2-3): KHUNG HẸP phải cắt bớt ô, không được tràn. Đo: 4 ô cần 367 px
         # ⇒ khung 320 tràn 55 px, khung 160 tràn 215 px; OpenCV cắt im lặng nên chữ cụt giữa từ
         # và panel rộng hơn nội dung. Đây đúng luật `Visualizer._ve_thanh_tren` đã dùng cho CLI

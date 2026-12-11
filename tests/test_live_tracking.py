@@ -3909,3 +3909,101 @@ class TestHudWebKhongTranKhung:
             mep = self._mep_phai_co_noi_dung(img)
             # `-1` = KHÔNG vẽ gì (khung quá nhỏ để đọc ⇒ bỏ chip, xem `toi_da < 24`)
             assert mep == -1 or mep < w - 1, f"khung {w}: chip chạm cột {mep}"
+
+
+class TestNhanChuaXacMinhKhongDeLenThanh:
+    """11-12 (review độc lập P1-1): nhãn "CHUA XAC MINH" trên ô KHÔNG được đè lên thanh thông số.
+
+    Thanh thông số đường web được thêm cùng đợt 11-12 (`_ve_thanh_stats`): panel chiếm
+    `y ∈ [le//2, le//2 + cao]` = **[4, 32]** và chữ của nó có baseline **23**. Nhãn trên ô cũ dùng
+    `(x1, max(18, y1 - 6))` ⇒ với `y1 ≤ 24` baseline ra **18**, nằm GIỮA chữ thanh. Đo trước khi
+    sửa: `y1=18/20/24` đều cho baseline 18.
+
+    Luật giống CLI từ 25-11 (`visualizer.co_cho_nhan`): không có chỗ thì BỎ nhãn — không mất thông
+    tin vì chip ở ĐÁY vẫn nói "CHUA XAC MINH - bam XAC NHAN…".
+    """
+
+    @staticmethod
+    def _session():
+        from src.live_tracking import LiveTrackConfig, LiveTrackingSession
+
+        class _Noop:
+            def start(self, frame, bbox): ...
+            def process(self, frame): ...
+
+        return LiveTrackingSession(_Noop(), LiveTrackConfig(source="x", out_dir="/tmp/khong-dung",
+                                                            vos_every=2))
+
+    @staticmethod
+    def _mask():
+        m = np.zeros((240, 320), bool)
+        m[80:200, 60:260] = True
+        return m
+
+    def _nhan_tren_o(self, y1):
+        """Trả các baseline của nhãn NGẮN "CHUA XAC MINH" (khác chip dài ở đáy)."""
+        import src.live_tracking as lt
+        from src.live_tracking import _FrameResult
+
+        s = self._session()
+        st = s._stats
+        st.bam, st.measured_fps, st.vos_fps, st.vos_ms = "tracking", 29.8, 7.9, 108.0
+        st.lk_ms, st.lost_streak, st.chua_xac_minh = 12.0, 0, True
+        st.nghi_doi_tuong, st.bam_ly_do = False, None
+        s._bam_khong_bang_chung = 0
+        goi = []
+        goc = lt.cv2.putText
+        lt.cv2.putText = lambda img, t, org, *a, **k: (
+            goi.append((t, org)), goc(img, t, org, *a, **k))[1]
+        try:
+            s._annotate(np.full((240, 320, 3), 90, np.uint8),
+                        _FrameResult(1, (60, y1, 260, 200), self._mask(), 100.0))
+        finally:
+            lt.cv2.putText = goc
+        return [org for t, org in goi if t == "CHUA XAC MINH"]
+
+    def test_o_sat_thanh_thi_KHONG_dan_nhan(self):
+        from src.live_tracking import LiveTrackingSession as L
+
+        day_thanh = L._day_thanh_stats()
+        for y1 in (18, 20, 24, 30):
+            assert self._nhan_tren_o(y1) == [], (
+                f"y1={y1}: có nhãn trên ô trong khi đáy thanh là {day_thanh} ⇒ đè chữ thanh")
+
+    def test_o_du_cho_thi_VAN_dan_nhan(self):
+        """Đối chứng DƯƠNG — nếu không có test này thì xoá hẳn tính năng vẫn xanh."""
+        assert self._nhan_tren_o(90), "y1=90 phải dán nhãn (đủ chỗ dưới thanh)"
+
+    def test_day_thanh_khop_voi_panel_thuc_ve(self):
+        """`_day_thanh_stats` phải đúng là đáy panel THẬT, không phải hằng số chép tay."""
+        import numpy as np
+
+        from src.live_tracking import LiveTrackingSession as L
+
+        img = np.full((240, 320, 3), 90, np.uint8)
+        L._ve_thanh_stats(img, [("LIVE", "29.8"), ("VOS", "7.9/s")])
+        khac = np.abs(img.astype(int) - 90).max(axis=2) > 8
+        hang = np.where(khac[:60].any(axis=1))[0]
+        assert hang.max() == L._day_thanh_stats() - 1, (
+            f"panel vẽ tới hàng {hang.max()} nhưng `_day_thanh_stats` = {L._day_thanh_stats()}")
+
+    def test_chip_o_day_van_noi_chua_xac_minh(self):
+        """Bỏ nhãn trên ô KHÔNG được làm mất thông tin: chip đáy vẫn phải nói."""
+        import src.live_tracking as lt
+        from src.live_tracking import _FrameResult
+
+        s = self._session()
+        st = s._stats
+        st.bam, st.measured_fps, st.vos_fps, st.vos_ms = "tracking", 29.8, 7.9, 108.0
+        st.lk_ms, st.lost_streak, st.chua_xac_minh = 12.0, 0, True
+        st.nghi_doi_tuong, st.bam_ly_do = False, None
+        s._bam_khong_bang_chung = 0
+        goi = []
+        goc = lt.cv2.putText
+        lt.cv2.putText = lambda img, t, org, *a, **k: (goi.append(t), goc(img, t, org, *a, **k))[1]
+        try:
+            s._annotate(np.full((240, 320, 3), 90, np.uint8),
+                        _FrameResult(1, (60, 18, 260, 200), self._mask(), 100.0))
+        finally:
+            lt.cv2.putText = goc
+        assert any("CHUA XAC MINH" in t and len(t) > 20 for t in goi), goi

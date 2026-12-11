@@ -43,11 +43,10 @@ _COLOR_NGHI = hud_style.MAU_CANH_BAO
 _COLOR_XAC_NHAN = hud_style.MAU_XAC_NHAN   # hổ phách: cần người quyết (chưa xác minh)
 _MASK_ALPHA = hud_style.ALPHA_MASK
 _LINE_THICKNESS = 2
-# Dải HUD phía trên (thanh thông số + chip trạng thái) chiếm tới ~y=110 ở khung 480p. Nhãn dán trên
-# ĐỈNH ô (`y1 - 6`) rơi vào dải này khi vật ở nửa trên khung ⇒ **chữ đè chữ** (đo 25-11, phiên
-# `demoip_1125-100334` t≈37,8 s). Giữ hằng số cho caller cũ; layout mới canh theo
-# `_day_thanh_tren()` để tự đúng khi `--hud-scale` đổi cỡ chữ.
-_HUD_DAY = 130
+# Dải HUD phía trên chiếm tới ~y=110 ở khung 480p: nhãn dán trên ĐỈNH ô (`y1 - 6`) rơi vào dải này
+# khi vật ở nửa trên khung ⇒ **chữ đè chữ** (đo 25-11, phiên `demoip_1125-100334` t≈37,8 s).
+# 11-12: hằng số `_HUD_DAY = 130` đã XOÁ — layout mới canh bằng `_day_thanh_tren()` (tự đúng khi
+# `--hud-scale` đổi cỡ chữ) và không còn ai đọc hằng số đó (review độc lập P3-3).
 _LATENCY_WINDOW = 30             # cửa sổ trượt để tính FPS/độ trễ trên HUD
 # Lề của thanh HUD (px trong KHUNG GỐC — `--hud-scale` chỉ đổi cỡ chữ, không đổi lề).
 _LE_HUD = 10
@@ -91,6 +90,11 @@ def find_vietnamese_font():
 
 def ve_o_net_dut(img, x1, y1, x2, y2, color=_COLOR_NGHI, do_day=_LINE_THICKNESS, dai=8):
     """Vẽ ô bao NÉT ĐỨT — dấu hiệu "ô này là SUY DIỄN, chưa phải bằng chứng" (ticket #45).
+
+    ⚠ Từ 11-12 `render()`/`_annotate` KHÔNG dùng hàm này nữa mà dùng
+    `hud_style.ve_o_net_dut_tron` (bo góc, cùng bảng màu). Hàm này giữ lại vì (a) API đã có test
+    (`TestBienOVeONetDut`) và caller ngoài có thể gọi, (b) nó là bản GÓC có hợp đồng chịu bbox hỏng.
+    Đừng sửa một nửa: nếu cần đổi kiểu nét đứt thì sửa `hud_style` (đường đang vẽ) và ghi rõ ở đây.
 
     Vì sao cần kiểu vẽ riêng thay vì ẩn sạch: đo phiên `demoip_1123-144505`, cổng "nghi đổi đối
     tượng" bật ở f144 rồi KHÔNG tự xoá (không có re-ID để reset) ⇒ **50/194 frame = 25,8 % phiên
@@ -1088,12 +1092,14 @@ trí
                 f"Diem mo hinh: {score:.2f}"]
 
     def _put_text(self, img, text, org):
-        """TƯƠNG THÍCH: một dòng chữ cỡ/màu mặc định. Mọi đường mới dùng `_chu`."""
-        if self._font_path is not None:
-            self._chu(img, text, org, _COLOR_TEXT)
-        else:
-            cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                        _COLOR_TEXT, 2, cv2.LINE_AA)
+        """TƯƠNG THÍCH: một dòng chữ cỡ/màu mặc định. Mọi đường mới dùng `_chu`.
+
+        11-12 (review độc lập P3-2): bản cũ chỉ đi qua `_chu` khi CÓ font TTF, nhánh không-font
+        gọi thẳng `cv2.putText` ⇒ khẳng định "mọi chữ đi qua một cửa `_chu()`" sai, và spy `_chu`
+        **hụt** 2 dòng của `_draw_face_warning` (đúng lớp "spy bám sai cửa" repo đã ghi). Nay cả
+        hai nhánh đi qua `_chu` — nó đã tự chọn PIL/Hershey theo `_font_path`.
+        """
+        self._chu(img, text, org, _COLOR_TEXT)
 
 
 def _pil_put_text(img_bgr, text, org, font_path, size, color_bgr):

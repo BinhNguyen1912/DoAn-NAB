@@ -187,3 +187,39 @@ class TestThanhThongSoKhongCatGiua:
             return
         # cột cuối có nội dung: cho phép lệch ≤ 1 px do khử răng cưa
         assert xs.max() <= w - 1
+
+
+class TestSoChuaDo:
+    """11-12 (review độc lập P2-1): "0/None ≠ đã đo" phải được TEST KHOÁ, không chỉ comment.
+
+    Reviewer chỉ ra: đột biến "in `0.0` thay `—`" trong `thanh_tren` **sống sót toàn bộ test cũ**
+    (không test nào đọc giá trị của ô). Đây đúng bẫy repo đã ghi nhiều lần: comment nói "không in
+    0.0" nhưng không có gì canh.
+    """
+
+    @staticmethod
+    def _viz():
+        from src.visualizer import Visualizer
+
+        return Visualizer()
+
+    def test_fps_va_do_tre_chua_do_thi_la_gach(self):
+        o = {x[0]: x[1] for x in self._viz().thanh_tren(score=3.85, fps=0.0, ms=0.0)}
+        assert o["FPS"] == "—", f"FPS chưa đo phải là '—', đang là {o['FPS']!r}"
+        assert o["Độ trễ"] == "—", f"độ trễ chưa đo phải là '—', đang là {o['Độ trễ']!r}"
+
+    def test_do_duoc_thi_in_so_that(self):
+        """Đối chứng DƯƠNG: có số thì phải in số, không được luôn trả '—'."""
+        o = {x[0]: x[1] for x in self._viz().thanh_tren(score=3.85, fps=8.4, ms=118.0)}
+        assert o["FPS"] == "8.4", o["FPS"]
+        assert o["Độ trễ"] == "118 ms", o["Độ trễ"]
+
+    def test_score_am_van_in_dung_so(self):
+        """`score` là logits THÔ (âm được) — điểm âm là SỐ ĐO, không phải "chưa đo"."""
+        o = {x[0]: x[1] for x in self._viz().thanh_tren(score=-0.54, fps=8.4, ms=118.0)}
+        assert o["Điểm mô hình"] == "-0.54", o["Điểm mô hình"]
+
+    def test_o_phu_chua_do_thi_BO_O_khong_in_0(self):
+        o = [x[0] for x in self._viz().thanh_tren(score=1.0, fps=1.0, ms=1.0,
+                                                  cam_bay=0.0, ti_le_cham=0.0)]
+        assert "VOS" not in o and "LK" not in o, o
