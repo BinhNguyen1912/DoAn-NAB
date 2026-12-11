@@ -2413,26 +2413,44 @@ class LiveTrackingSession:
                 ("Model", _so(self._stats.vos_ms, "{:.0f} ms")),
                 ("LK", _so(self._stats.lk_ms, "{:.1f} ms")),
             ])
-        # Chip trạng thái ở đáy: chỉ khi CÓ việc để nói (giống `visualizer.render`).
-        if bam_mat:
-            # Nói ĐÚNG việc hệ đang thấy, không mời bấm phím: cổng không latch, vật/mặt ra khỏi vùng
-            # bám là bước sau vẽ lại.
-            self._chip_trang_thai(img, "KHONG PHAI VAT - VUNG BAM TRUNG KHUON MAT",
-                                  hud_style.MAU_CANH_BAO)
-        elif khong_bang_chung:
-            if self._stats.bam == "nghi_doi_tuong":
-                self._chip_trang_thai(img, "NGHI DOI TUONG - chon lai hoac XAC NHAN",
-                                      hud_style.MAU_CANH_BAO)
-            else:
-                self._chip_trang_thai(img, f"KHONG CO BANG CHUNG ({self._stats.bam_ly_do})",
-                                      hud_style.MAU_CANH_BAO)
-        elif chua_xac_minh:
-            self._chip_trang_thai(img, "CHUA XAC MINH - bam XAC NHAN neu dung vat",
-                                  hud_style.MAU_XAC_NHAN)
-        elif self._stats.lost_streak:
-            self._chip_trang_thai(img, f"MAT DAU - cho vat vao lai khung ({self._stats.lost_streak})",
-                                  hud_style.MAU_CANH_BAO)
+        # 12-12 (yêu cầu người dùng, áp cho CẢ hai đường): *"bỏ các banner như mất dấu ... Khi mất
+        # dấu, có chấm đỏ phía trên bên trái thôi"* ⇒ KHÔNG vẽ chip chữ nào ở đáy nữa. Trạng thái
+        # đọc bằng HÌNH: ô xanh 4 góc (bám) / ô nét đứt đỏ (nghi) / ô nét đứt hổ phách (chưa xác
+        # minh) / không ô + CHẤM ĐỎ góc trên-trái (mất dấu).
+        #
+        # ⚠ Chấm DÀNH RIÊNG cho "mất dấu" (không có gì để vẽ). "Nghi đổi đối tượng" và "chưa xác
+        # minh" đã có ô nét đứt làm dấu hiệu — vẽ thêm chấm thì chấm mất nghĩa, và yêu cầu của người
+        # dùng đúng là "KHI MẤT DẤU, có chấm đỏ". Cùng luật với `visualizer.render`.
+        # "Nghi" mà CÒN ô nét đứt / "chưa xác minh" mà còn ô nét đứt ⇒ đã có dấu hiệu, không chấm.
+        # Còn lại (mất dấu thật, kể cả nghi-đã-mất) ⇒ chấm đỏ.
+        # "Nghi" còn mask ⇒ đã có ô nét đứt; "chưa xác minh" ⇒ ô nét đứt hổ phách. Còn `no_evidence`
+        # (ô do LK suy diễn, KHÔNG có gì để vẽ) LÀ mất dấu ⇒ phải chấm, kể cả khi `lost_streak = 0`
+        # (mask rỗng ngay từ đầu). Điều kiện cũ chỉ nhìn `lost_streak` nên ca `no_evidence` ra ảnh
+        # trắng trơn — đúng loại "im lặng hoàn toàn" mà AGENTS §6 cấm.
+        # ⚠ `bam = no_evidence` KHÔNG vẽ ô (ô là SUY DIỄN của LK) dù mask còn pixel — nên nó không
+        # được tính là "đã có dấu hiệu". Chỉ `nghi_doi_tuong` (có ô nét đứt) và `chua_xac_minh` (có ô
+        # nét đứt hổ phách) mới thật sự vẽ thứ gì đó.
+        co_o_net_dut = bool(chua_xac_minh) or (
+            self._stats.bam == "nghi_doi_tuong" and mask is not None and bool(mask.any()))
+        mat_dau_that = (not bam_mat) and (not co_o_net_dut) and (
+            bool(self._stats.lost_streak) or self._stats.bam in ("no_evidence", "nghi_doi_tuong"))
+        if mat_dau_that:
+            self._ve_cham_mat_dau(img)
         return img
+
+    def _ve_cham_mat_dau(self, img):
+        """CHẤM ĐỎ góc trên-trái — dấu hiệu DUY NHẤT khi không bám đúng (12-12).
+
+        Cùng hình với `Visualizer._ve_cham_mat_dau` (đường CLI) để hai đường demo nhìn như một hệ.
+        Chấm có VIỀN TỐI phía ngoài: đỏ trần trên nền gỗ/da đỏ gần như vô hình.
+        """
+        from src import hud_style   # import cục bộ: file này chỉ import hud_style trong hàm
+
+        h, w = img.shape[:2]
+        r = 9 if min(h, w) >= 240 else 6
+        cx, cy = r + 10, r + 10
+        cv2.circle(img, (cx, cy), r, hud_style.MAU_VIEN_NGOAI, -1, cv2.LINE_AA)
+        cv2.circle(img, (cx, cy), max(2, r - 3), hud_style.MAU_CANH_BAO, -1, cv2.LINE_AA)
 
     @staticmethod
     def _cao_thanh_stats(font_scale=0.5, le=8) -> int:

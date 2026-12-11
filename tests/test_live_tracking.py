@@ -2654,7 +2654,12 @@ class TestBamCoBangChung:
         s._stats.bam = "no_evidence"
         s._stats.bam_ly_do = "mask_rong"
         khong_o = s._annotate(frame, res)
-        assert khong_o.sum() > 0, "phải còn chữ HUD (không phải ảnh đen)"
+        # 12-12: KHÔNG còn chữ HUD nào (banner/chip đã bỏ theo yêu cầu người dùng) ⇒ bất biến cũ
+        # "phải còn chữ HUD" không còn đúng. Bất biến MỚI: ảnh no_evidence phải có CHẤM ĐỎ ở góc
+        # trên-trái (nếu không thì màn hình trắng trơn, người xem tưởng hệ treo).
+        goc = khong_o[2:22, 2:22]
+        assert ((goc[:, :, 2] > 200) & (goc[:, :, 1] < 90) & (goc[:, :, 0] < 90)).sum() > 20, \
+            "no_evidence: không có chấm đỏ ⇒ ảnh trắng trơn, không có dấu hiệu gì"
         # 11-12: KHÔNG dùng "đếm tổng pixel vẽ" làm proxy nữa — chip trạng thái nay tự CẮT cho vừa
         # khung nên số pixel mực đổi theo bề rộng khung chứ không theo việc ô có bị ẩn hay không
         # (đo: khung 64 px cho 2 742 px mực khi no_evidence > 2 434 px khi tracking ⇒ test đỏ OAN).
@@ -3987,8 +3992,12 @@ class TestNhanChuaXacMinhKhongDeLenThanh:
         assert hang.max() == L._day_thanh_stats() - 1, (
             f"panel vẽ tới hàng {hang.max()} nhưng `_day_thanh_stats` = {L._day_thanh_stats()}")
 
-    def test_chip_o_day_van_noi_chua_xac_minh(self):
-        """Bỏ nhãn trên ô KHÔNG được làm mất thông tin: chip đáy vẫn phải nói."""
+    def test_chua_xac_minh_bao_bang_CHAM_DO_khong_chip(self):
+        """12-12: bỏ nhãn trên ô VÀ bỏ luôn chip đáy (yêu cầu người dùng: *"bỏ các banner"*).
+
+        Bất biến cũ ("bỏ nhãn trên ô không được làm mất thông tin") vẫn giữ, nhưng tín hiệu nay là
+        CHẤM ĐỎ góc trên-trái thay vì câu chữ. Đổi TÍN HIỆU, không đổi BẤT BIẾN.
+        """
         import src.live_tracking as lt
         from src.live_tracking import _FrameResult
 
@@ -4006,4 +4015,21 @@ class TestNhanChuaXacMinhKhongDeLenThanh:
                         _FrameResult(1, (60, 18, 260, 200), self._mask(), 100.0))
         finally:
             lt.cv2.putText = goc
-        assert any("CHUA XAC MINH" in t and len(t) > 20 for t in goi), goi
+        # 12-12: không còn chữ nào. Dấu hiệu của "chưa xác minh" là Ô NÉT ĐỨT HỔ PHÁCH (không chấm
+        # — chấm dành riêng cho mất dấu).
+        assert not any("CHUA XAC MINH" in t for t in goi), f"vẫn còn chip chữ: {goi}"
+        img = np.full((240, 320, 3), 90, np.uint8)
+        # mask phải CÙNG CỠ frame: `_annotate` bỏ qua mask lệch cỡ (luật 24-11) ⇒ chấm sẽ không
+        # vẽ vì nhánh `chua_xac_minh` cần `mask.any()`. Fixture `self._mask()` là 48×64.
+        mask_dung_co = np.zeros((240, 320), bool)
+        mask_dung_co[40:120, 60:260] = True
+        # `_annotate` TRẢ ảnh mới (`img = frame.copy()`) — bỏ giá trị trả về là kiểm ảnh gốc, đúng
+        # bẫy làm test này đỏ oan lần đầu.
+        ra = s._annotate(img, _FrameResult(1, (60, 18, 260, 200), mask_dung_co, 100.0))
+        goc = ra[2:22, 2:22]
+        do = ((goc[:, :, 2] > 200) & (goc[:, :, 1] < 90) & (goc[:, :, 0] < 90)).sum()
+        assert do == 0, f"chưa-xác-minh đã có ô nét đứt mà vẫn chấm (đếm {do} px)"
+        # ô nét đứt HỔ PHÁCH phải có ⇒ thay thế cho câu chữ vừa bỏ
+        vien = ra[18, 60:260]
+        assert ((vien[:, 2] > 180) & (vien[:, 1] > 120) & (vien[:, 1] < 210)).any(), \
+            "không thấy ô nét đứt hổ phách ⇒ mất hết dấu hiệu 'chưa xác minh'"

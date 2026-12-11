@@ -24,12 +24,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-import cv2
-
 from src.box_smoother import BoxSmoother
 from src.metrics_logger import now_ms
 from src.live_pipeline import (
-    InteractiveSummary, QUIT_KEYS, RESET_KEY, _record_from, _HINT_SELECT, _HINT_TRACK,
+    InteractiveSummary, QUIT_KEYS, RESET_KEY, _record_from,
     CONTINUE_KEY, IdentityWatch, _switch_warning, warn_if_bad_selection, chuan_hoa_phim,
 )
 from src.track_identity import NeoDanhTinh, cos_voi_neo
@@ -807,24 +805,12 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                             reid_vetoed=reid_vetoed)
                 else:                       # không có HUD: vẫn phải giữ chế độ track
                     img = frame.copy()
-                # 11-12: gợi ý phím đi qua `Visualizer.ve_goi_y` (chữ nhỏ, mờ, ngay dưới thanh
-                # thông số). `cv2.putText` ở y=50 là chỗ thanh thông số mới chiếm ⇒ chữ ASCII trắng
-                # đè lên chữ thanh (ảnh soi 11-12).
-                _goi_y = getattr(visualizer, "ve_goi_y", None)   # xem ghi chú ở live_pipeline
-                if _goi_y is not None:
-                    _goi_y(img, _HINT_TRACK)
-                else:
-                    cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 12-12: bỏ dòng gợi ý phím "[TRACK] ..." (yêu cầu người dùng: *"bỏ dòng text phía
+                # trên TRACK gì đó"*). Phím vẫn hoạt động như cũ.
             else:
                 mode = "select"
                 img = selector.draw(frame)
-                _goi_y = getattr(visualizer, "ve_goi_y", None)
-                if _goi_y is not None:
-                    _goi_y(img, _HINT_SELECT)
-                else:
-                    cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 12-12: bỏ dòng gợi ý phím "[chọn ô] ..." — cùng lý do.
 
             key = chuan_hoa_phim(display(img, mode))
             disp_count += 1

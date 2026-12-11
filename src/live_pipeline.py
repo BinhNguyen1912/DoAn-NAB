@@ -58,6 +58,9 @@ MASK_FRAME_WARN_RATIO = 0.6
 
 # Hint hiển thị trên khung: viết KHÔNG dấu vì font Hershey của cv2.putText
 # không render được chữ có dấu tiếng Việt
+# 12-12: hai câu gợi ý phím dưới đây KHÔNG còn được vẽ lên ảnh (yêu cầu người dùng: *"bỏ dòng
+# text phía trên TRACK gì đó"*). Giữ hằng số vì `tests/` và tài liệu cũ trích tên chúng; nội dung
+# vẫn đúng (phím y nguyên) nên nếu ai bật lại thì không phải viết lại câu.
 _HINT_SELECT = "[SELECT] keo chuot ve o chon doi tuong | r: chon lai | q/ESC: thoat"
 _HINT_TRACK = "[TRACK] r: chon lai | c: van dung | q/ESC: thoat"
 
@@ -480,15 +483,10 @@ def run_interactive(source, engine, selector, display, max_frames=None,
         while max_frames is None or summary.processed < max_frames or mode == "select":
             if mode == "select":
                 img = selector.draw(frame)
-                # 11-12: gợi ý phím đi qua `Visualizer.ve_goi_y` (chữ nhỏ, mờ, dưới thanh thông số).
-                # `getattr` chứ không gọi thẳng: test/host cắm visualizer tối giản (duck-type) — gọi
-                # thẳng sẽ AttributeError và giết vòng lặp, đúng lỗi làm test này đỏ lần đầu.
-                _goi_y = getattr(visualizer, "ve_goi_y", None)
-                if _goi_y is not None:
-                    _goi_y(img, _HINT_SELECT)
-                else:
-                    cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 12-12 (yêu cầu người dùng): *"bỏ dòng text phía trên TRACK gì đó"* ⇒ KHÔNG in gợi
+                # ý phím lên ảnh nữa (cả `[TRACK] ...` lẫn `[chọn ô] ...`). Phím vẫn dùng được;
+                # chỉ bỏ chữ. Người dùng đã biết phím sau lần đầu, còn video demo thì không nên
+                # mang dòng hướng dẫn kỹ thuật.
                 key = chuan_hoa_phim(display(img, "select"))
                 if key in QUIT_KEYS:
                     break
@@ -524,12 +522,8 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                                             reid_vetoed=reid_vetoed)
                 else:
                     img = draw_overlay_minimal(frame, last_result)
-                _goi_y = getattr(visualizer, "ve_goi_y", None)
-                if _goi_y is not None:
-                    _goi_y(img, _HINT_TRACK)
-                else:
-                    cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 12-12: bỏ dòng "[TRACK] r: chon lai | c: van dung | q/ESC: thoat" (yêu cầu
+                # người dùng). Phím vẫn hoạt động như cũ.
                 key = chuan_hoa_phim(display(img, "track"))
                 if key in QUIT_KEYS:
                     break

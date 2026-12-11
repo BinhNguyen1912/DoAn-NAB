@@ -178,7 +178,8 @@ class Visualizer:
     """Lớp vẽ HUD mỗi frame + quản lý quỹ đạo (deque) + ghi video mp4."""
 
     def __init__(self, max_trajectory=100, font_path=None, font_size=16,
-                 show_trajectory=False, trajectory_seconds=None, show_thanh=False):
+                 show_trajectory=False, trajectory_seconds=None, show_thanh=False,
+                 cham_mat_dau=True):
         """
         max_trajectory: số điểm quỹ đạo tối đa giữ trong deque (điểm cũ tự rơi ra). KHÔNG còn ảnh
             hưởng gì tới HUD — chỉ còn ý nghĩa cho ảnh quỹ đạo offline của báo cáo.
@@ -195,6 +196,9 @@ class Visualizer:
             riêng phần thanh = **6,14 ms/frame = 89 %** thời gian vẽ HUD (font 24) vì
             `_do_rong_chu` nạp font từ đĩa 40 lần/frame. Số vẫn vào CSV/`status.json` — chỉ HUD
             CLI không vẽ nữa. Bật lại bằng `show_thanh=True`.
+        cham_mat_dau : vẽ **chấm đỏ ở góc trên-trái** khi mất dấu (mặc định BẬT, 12-12). Thay cho
+            toàn bộ chip/banner chữ đã bị bỏ theo yêu cầu người dùng. Tắt bằng `cham_mat_dau=False`
+            nếu cần ảnh sạch tuyệt đối (dựng hình cho báo cáo).
         """
         self.max_trajectory = int(max_trajectory)
         self.trajectory_seconds = (float(trajectory_seconds)
@@ -215,6 +219,8 @@ class Visualizer:
         self.show_trajectory = bool(show_trajectory)
         # 11-12: THANH THÔNG SỐ mặc định TẮT (đo: 6,14/6,91 ms mỗi frame, 89 % chi phí vẽ HUD).
         self.show_thanh = bool(show_thanh)
+        # 12-12 (yêu cầu người dùng): mất dấu chỉ báo bằng MỘT CHẤM ĐỎ ở góc trên-trái, không chữ.
+        self.cham_mat_dau = bool(cham_mat_dau)
         # Ngưỡng nhận lại (do run_live set) — chỉ để HUD hiện "khop X / can Y" cho minh bach.
         self.reid_threshold = None
         self._writer = None      # cv2.VideoWriter của video HUD
@@ -420,17 +426,11 @@ class Visualizer:
         # 2) ô bao — CHỈ khi còn bằng chứng (xem mục 0); đang NGHI thì nét đứt để không ai đọc
         #    nhầm đây là kết quả đã kiểm.
         x1, y1, x2, y2 = [int(v) for v in result.bbox]
-        # Nhãn dán TRÊN đỉnh ô — CHỈ khi đỉnh ô nằm dưới dải HUD. Nếu không thì BỎ nhãn (25-11):
-        # dán xuống trong ô sẽ đè lên mask, còn dán ở `y1 - 6` sẽ chồng lên dải HUD (đo phiên
-        # `demoip_1125-100334` t≈37,8 s). Chip trạng thái ở ĐÁY vẫn nói trạng thái nên không mất tin.
-        # 11-12: mốc là ĐÁY THANH THÔNG SỐ THẬT (cao theo cỡ chữ), không phải hằng số 130 của
-        # layout 3 dòng cũ. Giữ nguyên LUẬT: không dán nhãn nếu nó sẽ chồng lên dải HUD trên.
-        co_cho_nhan = y1 >= self._day_thanh_tren() + self._cao_chip()
+        # 12-12 (yêu cầu người dùng): *"bỏ các banner"* ⇒ KHÔNG dán nhãn chữ nào lên ô nữa, kể cả
+        # "CHƯA XÁC MINH". Trạng thái vẫn đọc được bằng HÌNH: ô nét đứt hổ phách (chưa xác minh),
+        # ô nét đứt đỏ (nghi đổi đối tượng), không ô + chấm đỏ góc trên-trái (mất dấu).
         if not dang_an and not dang_nghi and dang_chua_xac_minh and x2 > x1 and y2 > y1:
             hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_XAC_NHAN)
-            if co_cho_nhan:
-                self._ve_chip_tren_o(img, x1, y1, self._co_dau("CHƯA XÁC MINH", "CHUA XAC MINH"),
-                                     _COLOR_XAC_NHAN, co_cho_nhan)
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             # 12-12 (yêu cầu người dùng): *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm vào
             # nhau"* ⇒ 4 góc chữ L, nét 3 px + đệm cùng tông. Đo trên frame sạch: tương phản GÓC
@@ -497,59 +497,40 @@ class Visualizer:
             self._ve_thanh_tren(img, result.score, fps,
                                 cam_bay=cam_bay,
                                 tuoi_mask_ms=overlay_age_ms)
-        chip = None
-        if dang_bam_mat:
-            # Nói ĐÚNG việc hệ đang thấy, không mời bấm gì: vật quay lại khung là ô tự hiện lại
-            # (cổng không latch). Chữ có dấu cần font; không có font thì hạ ASCII.
-            chip = (_BAM_MAT if self._font_path else _BAM_MAT_ASCII, _COLOR_LOST)
-        elif switch_warning and self.consecutive_lost >= _BAM_NO_EVIDENCE_FRAMES:
-            # 11-12 (review P1-2, ĐÃ ĐO BẰNG MÁY): ca DUY NHẤT mà bản trước im lặng HOÀN TOÀN.
-            # `dang_mat_dau` = (`lost >= 2`) or `switch_warning`; `dang_nghi` đòi `lost < 2`;
-            # `dang_chua_xac_minh` đòi `not dang_mat_dau` ⇒ khi latch "nghi" bật RỒI vật vắng ≥2
-            # bước, cả ba đều False: không mask, không ô, không chip, không banner — chỉ còn thanh
-            # thông số. Đo: `render(lost=3, switch_warning=True)` cho `[]` chữ trạng thái. Đây là
-            # chuỗi BÌNH THƯỜNG của `--no-reid` (latch bật → vật đi khỏi khung) mà latch chỉ tắt
-            # bằng `r`/`c` ⇒ người xem thấy màn hình trống và không biết phải bấm gì.
-            #
-            # Ở ca `lost < 2` thì KHÔNG đổi gì: ô nét đứt đã là dấu hiệu, và việc bỏ chữ "NGHI"
-            # là quyết định 27-11 có test khoá (`test_khong_con_chu_NGHI_tren_hud`) — câu trần
-            # "NGHI" không nói người xem làm được gì. Ở đây khác: KHÔNG còn gì để nhìn, và câu
-            # nêu đúng hai phím thoát thật (`c` = vẫn đúng, `r` = chọn lại).
-            chip = (self._co_dau("NGHI ĐỔI ĐỐI TƯỢNG  ·  c: vẫn đúng   r: chọn lại",
-                                 "NGHI DOI TUONG - c: van dung | r: chon lai"), _COLOR_LOST)
-        elif self.consecutive_lost > 0 and not switch_warning:
-            # 24-11: khi đang NGHI thì KHÔNG in chồng banner "MẤT DẤU" (phiên `demoip_1124-125109`
-            # t≈47 s có 2 banner cùng lúc, hai câu nói hai chuyện). Giữ `not switch_warning` — ca
-            # `nghi + lost < 2` đã có ô nét đứt làm dấu hiệu, và ca `nghi + lost >= 2` do nhánh
-            # ngay trên lo (thêm 11-12, trước đó là khoảng TRỐNG im lặng).
-            self._draw_lost_banner(img, self.reid_enabled)
-        elif dang_chua_xac_minh:
-            chip = (self._co_dau("CHƯA XÁC MINH  ·  c: vẫn đúng   r: chọn lại",
-                                 "CHUA XAC MINH - c: van dung | r: chon lai"), _COLOR_XAC_NHAN)
-        if reid_state == "reacquiring":
-            # Hiện cả ngưỡng để người xem (thầy) hiểu đây là quyết định có ngưỡng, không phải bám bừa:
-            # "khop 0.59 / can >= 0.70" = có ứng viên nhưng chưa đủ tin → vẫn đang tìm.
-            thr = getattr(self, "reid_threshold", None)
-            if reid_vetoed:
-                # P1 review 21-11: ứng viên VƯỢT ngưỡng nhưng bị BỎ vì trùng khuôn mặt/đầu.
-                # Không nói rõ thì HUD in "khop 0.90 / can 0.75" ⇒ người xem hiểu NGƯỢC
-                # ("đủ điểm mà không nhận" = hệ hỏng), trong khi lý do thật là veto.
-                detail = " (BO: ung vien trung KHUON MAT)"
-            elif reid_score is None or reid_score < 0:
-                # "không có ứng viên" thường vì CHƯA CÓ MẪU ĐẶC TRƯNG (ô chọn chạm mép khung —
-                # xem src/reid.py HINT_CHAM_MEP); nói thẳng để người xem/demo không đoán mò.
-                detail = " (chua co ung vien — kiem tra vat chon co cham mep khung)"
-            elif thr:
-                detail = f" (khop {reid_score:.2f} / can {float(thr):.2f})"
-            else:
-                detail = f" (khop {reid_score:.2f})"
-            chip = (self._co_dau(f"ĐANG TÌM LẠI...{detail}", f"DANG TIM LAI...{detail}"),
-                    _COLOR_XAC_NHAN)
-        if chip is not None:
-            self._ve_chip_trang_thai(img, chip[0], chip[1])
-
-        # 4b) cảnh báo "ô chọn phủ khuôn mặt" (tự hết hạn) — vẽ ĐÈ lên mọi thứ
-        self._draw_face_warning(img)
+        # 12-12 (yêu cầu người dùng nguyên văn): *"bỏ các banner như mất dấu ... Khi mất dấu, có
+        # chấm đỏ phía trên bên trái thôi"* ⇒ BỎ HẲN mọi chip/banner chữ khỏi HUD (chip trạng thái
+        # ở đáy, banner "MẤT DẤU", chip "NGHI ĐỔI ĐỐI TƯỢNG", chip "CHƯA XÁC MINH", chip "ĐANG TÌM
+        # LẠI", chip "vùng bám là KHUÔN MẶT"). Thay bằng MỘT dấu hiệu duy nhất, không chữ:
+        # **chấm đỏ ở góc trên-trái** khi mất dấu.
+        #
+        # Vì sao chấm chứ không phải im lặng: mask rỗng mà màn hình không có dấu hiệu nào là phản
+        # hồi gây hiểu nhầm (người xem tưởng hệ hỏng). Chấm nhỏ ở góc không che vật và không chạy
+        # theo ô, nên nó không bao giờ đè lên thứ đang được bám.
+        #
+        # Bốn trạng thái phân biệt được bằng HÌNH, không cần chữ:
+        #   - đang bám           : ô xanh 4 góc + mask (không chấm)
+        #   - mất dấu            : **CHẤM ĐỎ góc trên-trái** ← dấu hiệu DUY NHẤT của "mất dấu"
+        #   - nghi đổi đối tượng : ô nét đứt ĐỎ (không chấm) — còn ô nghĩa là còn thứ để nghi
+        #   - chưa xác minh      : ô nét đứt HỔ PHÁCH (không chấm)
+        #   - vùng bám là MẶT    : không mask, không ô (chấm cũng không — chấm dành riêng cho mất dấu)
+        #
+        # ⚠ Chấm phải DÀNH RIÊNG cho "mất dấu". Bản nháp đầu vẽ chấm cho cả 4 trạng thái không-bám,
+        # đo bằng ảnh 4 trạng thái: "nghi" và "chưa xác minh" cũng có chấm ⇒ chấm mất nghĩa (không
+        # còn phân biệt được "không thấy vật" với "thấy nhưng chưa chắc"), và bạn yêu cầu đúng câu
+        # "khi mất dấu, có chấm đỏ". Hai trạng thái kia đã có ô nét đứt làm dấu hiệu rồi.
+        #
+        # "Mất dấu" ở đây = KHÔNG có gì để vẽ (không bám đúng, không nghi, không chưa-xác-minh) mà
+        # cũng không có mask. Không cần `reid_state == "reacquiring"` riêng: lúc đang tìm lại thì
+        # `consecutive_lost > 0` đã đúng.
+        # Số liệu (FPS/độ trễ/tuổi mask/trạng thái re-ID) KHÔNG mất: vẫn vào CSV + `status.json` +
+        # panel web. Muốn xem lại trên CLI thì `show_thanh=True`.
+        # Ba trạng thái ĐÃ có dấu hiệu riêng thì không chấm: đang bám (ô xanh), "nghi" mà CÒN ô
+        # (nét đứt đỏ), "chưa xác minh" (nét đứt hổ phách). Còn lại — kể cả "nghi" nhưng đã mất
+        # dấu thật (`dang_nghi` đòi `lost < 2`) — thì chấm.
+        da_co_dau_hieu = (dang_bam_mat or dang_chua_xac_minh
+                          or (dang_nghi and self.consecutive_lost < _BAM_NO_EVIDENCE_FRAMES))
+        if self.cham_mat_dau and not da_co_dau_hieu and self.consecutive_lost > 0:
+            self._ve_cham_mat_dau(img)
 
         # 5) Ghi cả nguồn sạch (nếu bật) lẫn HUD. `frame` chưa bị sửa; `img` đã có overlay.
         self._write(img, raw_frame=frame)
@@ -1060,6 +1041,24 @@ trí
         if not da_cat:
             return cuoi, []
         return cuoi, self._ngat_dong(da_cat, cuoi, rong_toi_da)[:toi_da_dong]
+
+    def _ve_cham_mat_dau(self, img):
+        """CHẤM ĐỎ ở góc trên-trái khung — dấu hiệu DUY NHẤT khi mất dấu (12-12).
+
+        Yêu cầu người dùng nguyên văn: *"bỏ các banner như mất dấu ... Khi mất dấu, có chấm đỏ phía
+        trên bên trái thôi"*.
+
+        Vì sao đặt ở GÓC KHUNG chứ không theo ô: (a) ô có thể đang ở bất kỳ đâu, thậm chí biến mất
+        hẳn — lúc đó không còn chỗ nào để gắn dấu hiệu; (b) chấm ở góc không bao giờ đè lên vật đang
+        được bám; (c) vị trí cố định nên mắt tìm thấy ngay sau lần đầu, không phải quét màn hình.
+
+        Có VIỀN TỐI phía ngoài (cùng lý do ô 2 lớp): chấm đỏ trần trên nền gỗ/da đỏ gần như vô hình.
+        """
+        h, w = img.shape[:2]
+        r = 9 if min(h, w) >= 240 else 6
+        cx, cy = r + 10, r + 10
+        cv2.circle(img, (cx, cy), r, hud_style.MAU_VIEN_NGOAI, -1, cv2.LINE_AA)
+        cv2.circle(img, (cx, cy), max(2, r - 3), _COLOR_LOST, -1, cv2.LINE_AA)
 
     def _ve_chip_trang_thai(self, img, text, mau, mau_chu=None):
         """Chip trạng thái ở ĐÁY khung (chỗ thanh điều khiển của ảnh mẫu), căn giữa.
