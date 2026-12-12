@@ -6,6 +6,7 @@ không chạy subprocess, không cần video thật.
 
 import json
 
+import cv2
 import numpy as np
 import pytest
 
@@ -152,6 +153,43 @@ class TestPreview:
         assert info["frames"] == 7, f"phải đúng 7 frame, đang là {info['frames']}"
         assert info["width"] == 64 and info["height"] == 48
         assert info["fps"] > 0
+
+    def test_preview_resize_va_tra_co_GOC_trong_header(self, api_settings, fs_store,
+                                                      fake_runner, write_video, tmp_path):
+        """Ảnh preview bị resize (chống nổ RAM 4K) nhưng PHẢI trả cỡ GỐC trong header.
+
+        Vì sao khoá: ô chọn luôn tính bằng **pixel video gốc** (service kiểm bằng `probe_size`).
+        Nếu UI lấy `naturalWidth` (= cỡ ảnh đã co) làm hệ toạ độ thì trên video 4K ô lệch **4×**,
+        và lỗi đó **im lặng**: ảnh trông đúng, ô vẽ đúng chỗ người dùng thấy, chỉ bbox gửi lên sai.
+        """
+        from src.api.adapters import Cv2VideoProbe
+
+        real = _client_with(api_settings, fs_store, fake_runner, Cv2VideoProbe())
+        frames = np.full((3, 300, 1200, 3), 80, np.uint8)     # 1200×300 > 960 ⇒ phải resize
+        video = write_video(tmp_path / "v.mp4", frames, fps=10)
+        job_id = _upload(real, content=video.read_bytes()).json()["job_id"]
+
+        r = real.get(f"/api/jobs/{job_id}/preview")
+        assert r.status_code == 200
+        # cỡ GỐC phải có trong header
+        assert r.headers.get("X-Video-Width") == "1200", r.headers
+        assert r.headers.get("X-Video-Height") == "300", r.headers
+        # và ảnh thật sự đã bị hạ cỡ (cạnh dài ≤ 960)
+        anh = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
+        assert max(anh.shape[:2]) <= 960, f"ảnh chưa resize: {anh.shape}"
+
+    def test_preview_co_resize_tat_duoc(self, api_settings, fs_store, fake_runner,
+                                         write_video, tmp_path):
+        """Đối chứng: `max_side=0` phải TẮT resize (giữ đường cũ cho test/agent cần ảnh gốc)."""
+        from src.api.adapters import Cv2VideoProbe
+
+        real = _client_with(api_settings, fs_store, fake_runner, Cv2VideoProbe(max_side=0))
+        frames = np.full((2, 300, 1200, 3), 80, np.uint8)
+        video = write_video(tmp_path / "v.mp4", frames, fps=10)
+        job_id = _upload(real, content=video.read_bytes()).json()["job_id"]
+        r = real.get(f"/api/jobs/{job_id}/preview")
+        anh = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
+        assert anh.shape[1] == 1200, f"max_side=0 mà vẫn resize: {anh.shape}"
 
     def test_video_info_di_duoc_toi_HTTP_khi_co_du_lieu(self, api_settings, fs_store,
                                                         fake_runner, make_probe):

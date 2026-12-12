@@ -69,6 +69,9 @@ export function SelectionCanvas({
   const startRef = useRef<Point | null>(null)
   const [draft, setDraft] = useState<BBox | null>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
+  // 12-12: cỡ GỐC của video (header `X-Video-*`) — xem `useEffect` nạp ảnh.
+  const headersRef = useRef<Headers | null>(null)
+  const [loiTai, setLoiTai] = useState<string | null>(null)
 
   const paint = useCallback((box: BBox | null, diem: PromptPoint[]) => {
     const canvas = canvasRef.current
@@ -111,16 +114,47 @@ export function SelectionCanvas({
   // Nạp ảnh preview: canvas chỉ được render SAU khi biết kích thước thật của video.
   // Lý do (bug thật phát hiện bằng E2E 08-11): <canvas> chưa có width/height mặc định là
   // 300×150 → vừa nhấp nháy sai tỉ lệ, vừa làm boundingBox đổi giữa lúc kéo chuột ⇒ toạ độ lệch.
+  // 12-12: ảnh preview được RESIZE phía server (cạnh dài ≤ 960 để video 4K không nổ RAM), nhưng
+  // ô chọn luôn tính bằng **pixel VIDEO GỐC** (service kiểm bằng `probe_size`). Nếu lấy
+  // `img.naturalWidth` làm hệ toạ độ thì trên video 4K ô lệch **4×** — và lỗi đó im lặng: ảnh
+  // trông đúng, ô vẽ đúng chỗ người dùng thấy, chỉ có bbox gửi lên là sai.
+  // ⇒ Dùng cỡ GỐC từ header `X-Video-Width/Height`; thiếu header (server cũ) thì lùi về natural.
   useEffect(() => {
+    let huy = false
     setSize(null)
+    setLoiTai(null)
     imageRef.current = null
     const img = new Image()
     img.onload = () => {
+      if (huy) return
+      const wHeader = Number(headersRef.current?.get('X-Video-Width') ?? 0)
+      const hHeader = Number(headersRef.current?.get('X-Video-Height') ?? 0)
       imageRef.current = img
-      setSize({ w: img.naturalWidth, h: img.naturalHeight })
+      setSize(
+        wHeader > 0 && hHeader > 0
+          ? { w: wHeader, h: hHeader }
+          : { w: img.naturalWidth, h: img.naturalHeight },
+      )
     }
-    img.src = src
+    img.onerror = () => {
+      // 12-12: trước đây `onerror` KHÔNG có handler ⇒ `size` mãi null ⇒ hiện "Đang tải khung
+      // hình…" VĨNH VIỄN, người dùng tưởng app treo. Nay nói lỗi ra.
+      if (!huy) setLoiTai(`Không tải được khung hình (${src})`)
+    }
+    // HEAD để lấy cỡ gốc TRƯỚC khi gán src (song song được nhưng cần header trước `onload`;
+    // gán src sau khi HEAD xong để không phải chờ ảnh tải hai lần).
+    void fetch(src, { method: 'HEAD' })
+      .then((res) => {
+        headersRef.current = res.headers
+      })
+      .catch(() => {
+        headersRef.current = null          // server cũ / lỗi mạng ⇒ lùi về naturalWidth
+      })
+      .finally(() => {
+        if (!huy) img.src = src
+      })
     return () => {
+      huy = true
       img.onload = null
       img.onerror = null
     }
@@ -131,7 +165,7 @@ export function SelectionCanvas({
     if (size) paint(draft ?? value, points)
   }, [size, value, draft, points, paint])
 
-  const loading = size === null
+  const loading = size === null && !loiTai
 
   /** `rect` + `canvas` của lần tương tác này — cần để quy đổi ngưỡng click/kéo theo tỉ lệ hiển thị. */
   const geometryOf = (): { rect: DisplayRect; canvas: CanvasSize } | null => {
@@ -221,6 +255,7 @@ export function SelectionCanvas({
         />
       )}
       {loading && <p className="hint">Đang tải khung hình…</p>}
+      {loiTai && <p className="error" role="alert">{loiTai}</p>}
       <p className="hint" data-testid="bbox-hint">
         <strong>Kéo</strong> chuột vẽ ô quanh vật thể cần bám. Toạ độ đang chọn: {describeBox(value)}
       </p>

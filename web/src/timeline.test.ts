@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { canScrub, clampFrame, formatTimecode, frameLabel, maxFrameIndex } from './timeline'
+import { canScrub, clampFrame, formatTimecode, frameLabel, maxFrameIndex, taoBoGop } from './timeline'
 import type { VideoInfo } from './api'
 
 const INFO: VideoInfo = { frames: 444, fps: 30, width: 640, height: 480 }
@@ -96,5 +96,71 @@ describe('frameLabel', () => {
 
   it('info null ⇒ chuỗi rỗng (không in "frame 0 / -1")', () => {
     expect(frameLabel(0, null)).toBe('')
+  })
+})
+
+describe('taoBoGop — gộp nhiều lần kéo thành MỘT lần gọi', () => {
+  /** Đồng hồ giả: ghi lại hẹn giờ, cho test tự "chạy" chúng. */
+  function dongHoGia() {
+    let id = 0
+    const ds = new Map<number, () => void>()
+    return {
+      henGio: (fn: () => void) => {
+        const i = ++id
+        ds.set(i, fn)
+        return i
+      },
+      huyHen: (i: unknown) => {
+        ds.delete(i as number)
+      },
+      chayHet: () => {
+        const con = [...ds.entries()]
+        ds.clear()
+        for (const [, fn] of con) fn()
+      },
+      dem: () => ds.size,
+    }
+  }
+
+  it('4 lần đặt liên tiếp chỉ gọi MỘT lần, với giá trị CUỐI', () => {
+    const dh = dongHoGia()
+    const goi: number[] = []
+    const b = taoBoGop<number>((v) => goi.push(v), 120, dh.henGio, dh.huyHen)
+
+    b.dat(10); b.dat(20); b.dat(30); b.dat(40)
+    expect(goi).toEqual([])        // chưa hết thời gian chờ
+    expect(dh.dem()).toBe(1)       // chỉ còn MỘT hẹn giờ (3 cái trước đã bị huỷ)
+
+    dh.chayHet()
+    expect(goi).toEqual([40])
+  })
+
+  it('gọi lại sau khi đã chạy thì hẹn giờ MỚI (không nuốt lần sau)', () => {
+    const dh = dongHoGia()
+    const goi: number[] = []
+    const b = taoBoGop<number>((v) => goi.push(v), 120, dh.henGio, dh.huyHen)
+    b.dat(1); dh.chayHet()
+    b.dat(2); dh.chayHet()
+    expect(goi).toEqual([1, 2])
+  })
+
+  it('huy() chặn lần gọi đang chờ (bấm nút phải thắng cú kéo dở)', () => {
+    const dh = dongHoGia()
+    const goi: number[] = []
+    const b = taoBoGop<number>((v) => goi.push(v), 120, dh.henGio, dh.huyHen)
+    b.dat(80)
+    b.huy()
+    dh.chayHet()
+    expect(goi).toEqual([])
+    expect(dh.dem()).toBe(0)
+  })
+
+  it('đếm được số REQUEST: 30 lần kéo → 1 lần gọi (đo 4K: 30 × 153,8 ms = 4,6 s → 154 ms)', () => {
+    const dh = dongHoGia()
+    let soRequest = 0
+    const b = taoBoGop<number>(() => { soRequest += 1 }, 120, dh.henGio, dh.huyHen)
+    for (let i = 0; i < 30; i += 1) b.dat(i)
+    dh.chayHet()
+    expect(soRequest).toBe(1)
   })
 })

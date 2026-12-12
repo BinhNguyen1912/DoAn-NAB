@@ -169,6 +169,11 @@ class JobService:
                 out.append({"index": int(idx), "jpeg": data})
         return out
 
+    def video_size(self, job_id: str) -> tuple[int, int] | None:
+        """(rộng, cao) của video GỐC — hệ toạ độ mà ô chọn dùng (khác cỡ ảnh preview)."""
+        self._require(job_id)
+        return self._probe.probe_size(self._store.path(job_id))
+
     def video_info(self, job_id: str) -> dict | None:
         """Thông tin video gốc để UI dựng thanh tua (None = không đọc được, UI phải ẩn slider)."""
         self._require(job_id)

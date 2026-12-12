@@ -71,3 +71,41 @@ export function frameLabel(frame: number, info: VideoInfo | null): string {
   const f = clampFrame(frame, info)
   return `frame ${f} / ${info.frames - 1} · ${formatTimecode(f, info.fps)}`
 }
+
+
+/**
+ * Bộ hẹn giờ để GỘP nhiều lần kéo thành MỘT lần gọi — hàm thuần (không React, không DOM).
+ *
+ * Vì sao tách khỏi component: repo **không có** `@testing-library/react`/jsdom (kiểm:
+ * `web/package.json` devDependencies), nên logic nằm trong component thì **không test được** —
+ * đúng loại code sống lâu mà không ai canh. Đây là lý do `CODING_STANDARDS.md` bắt đưa logic
+ * xuống hàm thuần.
+ *
+ * Vì sao phải gộp (đo 12-12): `input type=range` phát `onChange` theo TỪNG pixel kéo ⇒ kéo 1 giây
+ * ≈ 30 lần. Mỗi lần = một request `/preview` = mở `VideoCapture` mới:
+ *   640×480: 11,3 ms ⇒ 339 ms (chịu được) · **4K: 153,8 ms + 32 MB RAM** ⇒ 4,6 s và ramp RAM
+ * ⇒ threadpool (40 token) nghẽn, `GET /api/jobs` poll 1 s chậm theo, UI đứng.
+ */
+export function taoBoGop<T>(
+  goi: (gia: T) => void,
+  treMs: number,
+  henGio: (fn: () => void, ms: number) => unknown = (fn, ms) => setTimeout(fn, ms),
+  huyHen: (id: unknown) => void = (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+): { dat: (gia: T) => void; huy: () => void } {
+  let hen: unknown = null
+  return {
+    dat(gia: T): void {
+      if (hen !== null) huyHen(hen)
+      hen = henGio(() => {
+        hen = null
+        goi(gia)
+      }, treMs)
+    },
+    huy(): void {
+      if (hen !== null) {
+        huyHen(hen)
+        hen = null
+      }
+    },
+  }
+}

@@ -119,11 +119,22 @@ def build_router(service: JobService, live, sources=None) -> APIRouter:
 
     @router.get("/api/jobs/{job_id}/preview")
     def preview(job_id: str, index: int = Query(default=0, ge=0)) -> Response:
-        """Ảnh JPEG một frame của video gốc — frontend vẽ lên canvas để chọn đối tượng."""
+        """Ảnh JPEG một frame của video gốc — frontend vẽ lên canvas để chọn đối tượng.
+
+        ⚠ Từ 12-12 ảnh được RESIZE (cạnh dài ≤ 960) để không nổ RAM với video 4K. Nhưng ô chọn mà
+        người dùng vẽ được tính bằng **pixel VIDEO GỐC** (service kiểm bằng `probe_size`) ⇒ phải
+        gửi kèm cỡ ảnh gốc trong header, nếu không `SelectionCanvas` lấy `naturalWidth` (= cỡ ảnh
+        đã co) làm hệ toạ độ ⇒ ô lệch **4×** trên video 4K.
+        """
         data = service.preview(job_id, index)
         if data is None:
             raise HTTPException(status_code=404, detail="Không đọc được frame này của video")
-        return Response(content=data, media_type="image/jpeg")
+        headers = {}
+        goc = service.video_size(job_id)
+        if goc:
+            # Giữ tên riêng (không dùng Content-Disposition…) để UI đọc bằng `res.headers.get`.
+            headers["X-Video-Width"], headers["X-Video-Height"] = str(goc[0]), str(goc[1])
+        return Response(content=data, media_type="image/jpeg", headers=headers)
 
     @router.get("/api/jobs/{job_id}/thumbnails")
     def thumbnails(job_id: str, count: int = Query(default=16, ge=4, le=48)) -> dict:
