@@ -37,6 +37,8 @@ import {
 
 interface Props {
   src: string
+  originalSize?: { width: number; height: number } | null
+  disabled?: boolean
   value: BBox | null
   onChange: (box: BBox | null) => void
   /**
@@ -60,6 +62,8 @@ export function SelectionCanvas({
   src,
   value,
   onChange,
+  originalSize,
+  disabled = false,
   points = [],
   onPointsChange,
   onBoxCommitted,
@@ -70,7 +74,8 @@ export function SelectionCanvas({
   const [draft, setDraft] = useState<BBox | null>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   // 12-12: cỡ GỐC của video (header `X-Video-*`) — xem `useEffect` nạp ảnh.
-  const headersRef = useRef<Headers | null>(null)
+  const originalWidth = originalSize?.width
+  const originalHeight = originalSize?.height
   const [loiTai, setLoiTai] = useState<string | null>(null)
 
   const paint = useCallback((box: BBox | null, diem: PromptPoint[]) => {
@@ -82,9 +87,9 @@ export function SelectionCanvas({
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
     if (box) {
       ctx.lineWidth = Math.max(2, canvas.width / 320)
-      ctx.strokeStyle = '#ffd400'
+      ctx.strokeStyle = onPointsChange ? '#ffd400' : '#f5231e'
       ctx.strokeRect(box.x, box.y, box.w, box.h)
-      ctx.fillStyle = 'rgba(255, 212, 0, 0.15)'
+      ctx.fillStyle = onPointsChange ? 'rgba(255, 212, 0, 0.15)' : 'rgba(245, 35, 30, 0.10)'
       ctx.fillRect(box.x, box.y, box.w, box.h)
     }
     // Điểm prompt: xanh = dương (vật), đỏ = âm (vùng KHÔNG phải vật).
@@ -109,7 +114,7 @@ export function SelectionCanvas({
       }
       ctx.stroke()
     }
-  }, [])
+  }, [onPointsChange])
 
   // Nạp ảnh preview: canvas chỉ được render SAU khi biết kích thước thật của video.
   // Lý do (bug thật phát hiện bằng E2E 08-11): <canvas> chưa có width/height mặc định là
@@ -121,17 +126,21 @@ export function SelectionCanvas({
   // ⇒ Dùng cỡ GỐC từ header `X-Video-Width/Height`; thiếu header (server cũ) thì lùi về natural.
   useEffect(() => {
     let huy = false
+    let headers: Headers | null = null
+    startRef.current = null
+    setDraft(null)
     setSize(null)
     setLoiTai(null)
     imageRef.current = null
     const img = new Image()
     img.onload = () => {
       if (huy) return
-      const wHeader = Number(headersRef.current?.get('X-Video-Width') ?? 0)
-      const hHeader = Number(headersRef.current?.get('X-Video-Height') ?? 0)
+      const wHeader = Number(headers?.get('X-Video-Width') ?? 0)
+      const hHeader = Number(headers?.get('X-Video-Height') ?? 0)
       imageRef.current = img
-      setSize(
-        wHeader > 0 && hHeader > 0
+      setSize(originalWidth && originalHeight
+        ? { w: originalWidth, h: originalHeight }
+        : wHeader > 0 && hHeader > 0
           ? { w: wHeader, h: hHeader }
           : { w: img.naturalWidth, h: img.naturalHeight },
       )
@@ -143,12 +152,13 @@ export function SelectionCanvas({
     }
     // HEAD để lấy cỡ gốc TRƯỚC khi gán src (song song được nhưng cần header trước `onload`;
     // gán src sau khi HEAD xong để không phải chờ ảnh tải hai lần).
-    void fetch(src, { method: 'HEAD' })
+    if (originalWidth && originalHeight) img.src = src
+    else void fetch(src, { method: 'HEAD' })
       .then((res) => {
-        headersRef.current = res.headers
+        headers = res.headers
       })
       .catch(() => {
-        headersRef.current = null          // server cũ / lỗi mạng ⇒ lùi về naturalWidth
+        headers = null          // server cũ / lỗi mạng ⇒ lùi về naturalWidth
       })
       .finally(() => {
         if (!huy) img.src = src
@@ -158,7 +168,7 @@ export function SelectionCanvas({
       img.onload = null
       img.onerror = null
     }
-  }, [src])
+  }, [src, originalWidth, originalHeight])
 
   // Vẽ lại khi ảnh sẵn sàng hoặc khi hộp chọn thay đổi (canvas đã mount ở lần render này)
   useEffect(() => {
@@ -175,25 +185,26 @@ export function SelectionCanvas({
     return { rect: r, canvas: { width: canvas.width, height: canvas.height } }
   }
 
-  const pointOf = (event: React.MouseEvent<HTMLCanvasElement>): Point => {
+  const pointOf = (event: React.PointerEvent<HTMLCanvasElement>): Point => {
     const g = geometryOf()
     if (!g) return { x: 0, y: 0 }
     return toImagePoint(event.clientX, event.clientY, g.rect, g.canvas)
   }
 
-  const onMouseDown = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (loading) return
+  const onMouseDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (loading || disabled) return
     // Chỉ chuột TRÁI: chuột phải/giữa là thao tác "huỷ/ngữ cảnh" theo thói quen — nếu nhận thì một cú
     // right-click vô tình lại đặt ĐIỂM DƯƠNG (review độc lập 22-11, P1).
-    if (event.button !== 0) return
+    if (!event.isPrimary || event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
     event.preventDefault()
     const point = pointOf(event)
     startRef.current = point
     setDraft({ x: point.x, y: point.y, w: 0, h: 0 })
   }
 
-  const onMouseMove = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!startRef.current) return
+  const onMouseMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!event.isPrimary || !startRef.current) return
     // Mất sự kiện mouseup (chuột ra ngoài cửa sổ, chuyển app) ⇒ `startRef` treo và lần di chuột sau
     // sẽ vẽ ô từ một điểm cũ. Không còn nút nào đang nhấn ⇒ bỏ trạng thái kéo.
     if (event.buttons === 0) {
@@ -204,9 +215,9 @@ export function SelectionCanvas({
     setDraft(boxFromPoints(startRef.current, pointOf(event)))
   }
 
-  const finish = (event: React.MouseEvent<HTMLCanvasElement>) => {
+  const finish = (event: React.PointerEvent<HTMLCanvasElement>) => {
     // Chỉ chuột TRÁI: nhả chuột phải/giữa giữa lúc đang kéo không được "chốt" ô hay điểm.
-    if (event.button !== 0) return
+    if (!event.isPrimary || event.button !== 0) return
     const start = startRef.current
     if (!start) return
     const end = pointOf(event)
@@ -232,7 +243,7 @@ export function SelectionCanvas({
     // mà `MIN_BOX_SIDE` là px ảnh trong khi ngưỡng click là CSS px ⇒ trên khung nhỏ hiển thị rộng có
     // một khoảng kéo (≈6,6–26,5 CSS px) làm MẤT ô (review vòng 2, P3). Muốn bỏ chọn thì đã có nút "Huỷ".
     const box = boxFromPoints(start, end)
-    if (isUsableBox(box)) {
+    if (!disabled && isUsableBox(box)) {
       onChange(box)
       onBoxCommitted?.(box)
     }
@@ -243,14 +254,18 @@ export function SelectionCanvas({
       {size && (
         <canvas
           ref={canvasRef}
+          data-preview={src}
           width={size.w}
           height={size.h}
-          onMouseDown={onMouseDown}
-          onMouseMove={onMouseMove}
-          onMouseUp={finish}
+          onPointerDown={onMouseDown}
+          onPointerMove={onMouseMove}
+          onPointerUp={finish}
           onContextMenu={(event) => event.preventDefault()}
-          onMouseLeave={(event) => {
-            if (startRef.current) finish(event)
+          onLostPointerCapture={() => {
+            if (startRef.current) {
+              startRef.current = null
+              setDraft(null)
+            }
           }}
         />
       )}

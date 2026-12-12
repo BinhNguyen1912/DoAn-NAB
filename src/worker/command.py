@@ -75,6 +75,7 @@ def build_command(job_dir, *, params: dict, bbox, device: str | None = None,
         "--source", str(job / SOURCE_NAME),
         "--bbox", f"{x},{y},{w},{h}",
         "--record", str(job / OUT_NAME),
+        "--guard-upload",
         "--metrics-csv", str(job / METRICS_NAME),
         "--metrics-summary", str(job / SUMMARY_NAME),
         # Backend đọc file này để vẽ thanh tiến trình (flag thêm cho web, mặc định tắt)

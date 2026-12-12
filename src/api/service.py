@@ -84,8 +84,9 @@ class JobService:
         self._store.save_bbox(job_id, bbox)
         # 12-12: frame bắt đầu đọc = frame người dùng đã tua tới. Ghi vào `job.params` để
         # `build_command` chuyển thành `--start-frame` (allowlist `_ALLOWED_INT_PARAMS`).
+        params = dict(job.params)
         if start_frame:
-            job.params = {**job.params, "start_frame": int(start_frame)}
+            params["start_frame"] = int(start_frame)
 
         # Ghi RUNNING TRƯỚC khi start: nếu pipeline xong rất nhanh, callback on_exit sẽ ghi
         # DONE sau đó — không bị dòng RUNNING ghi đè ngược lại (race thật gặp ở bản MVP).
@@ -94,7 +95,7 @@ class JobService:
             self._runner.start(
                 job.job_id,
                 self._store.path(job_id),
-                params=job.params,
+                params=params,
                 bbox=bbox,
                 on_exit=lambda code: self._on_exit(job_id, code),
             )

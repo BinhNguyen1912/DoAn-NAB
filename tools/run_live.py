@@ -1334,6 +1334,9 @@ def _run_headless(engine, args):
         record_fps = args.record_fps or (peek_fps if peek_fps > 0 else 30.0)
         viz = _make_visualizer(args, record_size=(first.shape[1], first.shape[0]),
                                record_fps=record_fps)
+        guard_upload = getattr(args, "guard_upload", False)
+        if guard_upload and viz is not None:
+            viz.selection_box = bbox
         print("[pipeline] bắt đầu tracking... (headless)")
         metrics = _make_metrics(args)
         args._metrics = metrics          # `_write_run_info` đọc `frame_shape` từ đây
@@ -1380,6 +1383,7 @@ def _run_headless(engine, args):
             reanchor_every=args.reanchor_every,
             reid_session=reid_session,
             start_frame=getattr(args, "start_frame", 0) or 0,
+            guard_upload=guard_upload,
             on_frame=on_frame,
         )
     except KeyboardInterrupt:
@@ -1602,6 +1606,8 @@ def build_parser():
                     help="ghi metrics từng frame ra CSV (đè config)")
     ap.add_argument("--metrics-summary", default=None,
                     help="ghi summary JSON (mean/p95/tỷ lệ mất dấu) — cần --metrics-csv")
+    ap.add_argument("--guard-upload", action="store_true",
+                    help="Kiểm tra vật đã chọn trước khi vẽ kết quả upload")
     ap.add_argument("--progress-json", default=None,
                     help="ghi tiến trình từng frame ra JSON ({\"frames\",\"total\"}) — backend "
                          "web đọc để hiện progress bar; không truyền = hành vi cũ")

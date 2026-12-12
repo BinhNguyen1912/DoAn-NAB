@@ -11,7 +11,7 @@ Output : SessionSummary (tổng frame, latencies, mean/p95 ms, FPS hiệu dụng
 Lưu ý  : số FPS/latency là THỰC ĐO trên phần cứng chạy (ADR-0002: báo cáo trung thực,
          không claim real-time). Chức năng vẽ HUD đầy đủ/quỹ đạo là ticket 06.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional, Tuple
 
 import time
@@ -234,9 +234,75 @@ def _maybe_reanchor(engine, frame, last_bbox, frame_idx, every):
     return engine.start(frame, last_bbox)
 
 
+class UploadIdentityGuard:
+    """Giữ mẫu đầu cố định để vật thay thế không tự trở thành mẫu mới."""
+
+    def __init__(self, frame, mask, selection):
+        from src.appearance import object_signature
+
+        x1, y1, x2, y2 = selection
+        # Nếu mask khởi tạo bỏ qua hầu hết tâm ô, có thể đã chọn viền nền.
+        # Dùng phần giữa ô người dùng ở đúng khung đầu, không học từ vật mới.
+        dx, dy = (x2 - x1) // 4, (y2 - y1) // 4
+        center = np.s_[y1 + dy:y2 - dy, x1 + dx:x2 - dx]
+        if mask is None or np.count_nonzero(mask) < 2 or mask[center].mean() < 0.15:
+            mask = np.zeros(frame.shape[:2], dtype=bool)
+            mask[center] = True
+        self.reference = object_signature(frame, mask)
+        self.brightness = self._brightness(frame, mask)
+        self.previous = selection
+        self.missing = False
+        self.pending = None
+
+    @staticmethod
+    def _brightness(frame, mask):
+        # Histogram HSV của object_signature chỉ có H,S. Vật trắng và đen có thể rất giống nhau.
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        return cv2.mean(gray, mask.astype(np.uint8))[0]
+
+    def filter(self, frame, result):
+        from src.appearance import object_signature
+        from src.identity_guard import is_suspect_switch
+
+        similarity = None
+        reason = None
+        if (not np.isfinite(result.score) or result.score <= 0
+                or np.count_nonzero(result.mask) < 2):
+            reason = "no_target"
+        else:
+            signature = object_signature(frame, result.mask)
+            if signature is not None and self.reference is not None:
+                similarity = float(np.dot(self.reference, signature))
+            jumped = is_suspect_switch(self.previous, result.bbox, frame.shape[:2])
+            if jumped:
+                self.missing = True
+            # Ngưỡng thử trên dữ liệu phase3 @192. Sau mất dấu cần bằng chứng mạnh hơn.
+            threshold = 0.70 if self.missing else 0.55
+            brightness_delta = abs(self._brightness(frame, result.mask) - self.brightness)
+            if (similarity is None or not np.isfinite(similarity)
+                    or similarity < threshold or brightness_delta > 100):
+                reason = "identity_mismatch"
+            elif self.missing:
+                if result.score <= 1:
+                    reason = "weak_return"
+                elif self.pending is None or is_suspect_switch(self.pending, result.bbox, frame.shape[:2]):
+                    reason = "confirm_return"
+
+        if reason:
+            self.missing = True
+            self.pending = result.bbox if reason == "confirm_return" else None
+            hidden = replace(result, bbox=(0, 0, 0, 0), mask=np.zeros_like(result.mask))
+            return hidden, similarity, reason
+
+        self.missing = False
+        self.pending = None
+        self.previous = result.bbox
+        return result, similarity, None
+
+
 def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                  visualizer=None, metrics=None, reanchor_every=None,
-                 reid_session=None, start_frame=0) -> SessionSummary:
+                 reid_session=None, start_frame=0, guard_upload=False) -> SessionSummary:
     """Chạy vòng lặp: đọc frame → track → overlay → gọi on_frame (trả False = dừng).
 
     visualizer    : Visualizer (ticket 06) — HUD đầy đủ + ghi video nếu đã open_recorder.
@@ -273,6 +339,7 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
         state = reid_session.state if reid_session is not None else None
         last_bbox = result.bbox if result.mask.any() else tuple(bbox)
         warn_if_bad_selection(result)
+        guard = UploadIdentityGuard(frame, result.mask, bbox) if guard_upload else None
         if metrics is not None:
             metrics.log(_record_from(result, state, ts_ms=t_buoc))
         verify_cos = cos_truoc = cand_n = None     # frame đầu chưa qua `step()`
@@ -316,6 +383,11 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                 verify_cos = cos_truoc = cand_n = None
                 cand_sinh = cand_ncc_loai = None
                 ly_do = None
+            if guard is not None:
+                result, track_cos, rejection = guard.filter(frame, result)
+                if rejection:
+                    ly_do = rejection
+                    reacquired = False
             if result.mask.any():
                 last_bbox = result.bbox
             if metrics is not None:

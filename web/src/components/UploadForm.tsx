@@ -40,17 +40,12 @@ export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
   const [file, setFile] = useState<File | null>(null)
   const [opts, setOpts] = useState<UploadOptions>(DEFAULT_OPTIONS)
 
-  return (
-    <section className="card">
-      <div className="card-head">
-        <span className="step">1</span>
-        <h2>Chọn video</h2>
-      </div>
-      <p className="hint" style={{ marginTop: 0 }}>
-        Xử lý offline: tải video lên → chọn vật → xuất video HUD + CSV/JSON số liệu (dùng cho báo cáo).
-      </p>
-      <label className="file-label">
-        Chọn video từ máy (mp4/avi/mov/mkv)
+  const form = (
+    <>
+      <label className="upload-well">
+        <span className="upload-icon" aria-hidden="true">↑</span>
+        <strong>{file?.name || 'Chọn hoặc thả video vào đây'}</strong>
+        <span>MP4 · MOV · AVI · MKV</span>
         <input
           className="file-input"
           type="file"
@@ -59,48 +54,50 @@ export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
         />
       </label>
 
-      <div className="grid-opts">
-        <label>
-          Độ phân giải model
-          <select
-            value={opts.image_size ?? 256}
-            onChange={(event) => setOpts({ ...opts, image_size: Number(event.target.value) })}
-          >
-            {IMAGE_SIZE_OPTIONS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+      <details className="settings">
+        <summary>Tuỳ chọn bám vật</summary>
+        <div className="grid-opts">
+          <label>
+            Độ phân giải model
+            <select
+              value={opts.image_size ?? 256}
+              onChange={(event) => setOpts({ ...opts, image_size: Number(event.target.value) })}
+            >
+              {IMAGE_SIZE_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="inline">
-          <input
-            type="checkbox"
-            checked={opts.reid ?? false}
-            onChange={(event) => setOpts({ ...opts, reid: event.target.checked })}
-          />
-          Bật tái nhận diện khi mất dấu
-          <span className="hint" style={{ display: 'block', marginTop: 2 }}>
-            Mặc định TẮT. Đo trên clip có GT: bật làm mIoU giảm (0,78 → 0,42) và có thể nhận SAI
-            vùng khác sau khi mất dấu. Chỉ bật cho kịch bản &quot;vật rời khung rồi vào lại&quot;.
-          </span>
-        </label>
+          <label className="inline">
+            <input
+              type="checkbox"
+              checked={opts.reid ?? false}
+              onChange={(event) => setOpts({ ...opts, reid: event.target.checked })}
+            />
+            Bật tái nhận diện khi mất dấu
+            <span className="hint" style={{ display: 'block', marginTop: 2 }}>
+              Dùng khi vật rời khung hình rồi xuất hiện lại.
+            </span>
+          </label>
 
-        <label>
-          Giới hạn frame
-          <input
-            type="number"
-            style={{ width: '100%' }}
-            min={1}
-            placeholder="tất cả"
-            onChange={(event) => {
-              const raw = event.target.value
-              setOpts({ ...opts, max_frames: raw === '' ? undefined : Number(raw) })
-            }}
-          />
-        </label>
-      </div>
+          <label>
+            Giới hạn frame
+            <input
+              type="number"
+              style={{ width: '100%' }}
+              min={1}
+              placeholder="tất cả"
+              onChange={(event) => {
+                const raw = event.target.value
+                setOpts({ ...opts, max_frames: raw === '' ? undefined : Number(raw) })
+              }}
+            />
+          </label>
+        </div>
+      </details>
 
       <button
         type="button"
@@ -109,10 +106,25 @@ export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
         }}
         disabled={!file || uploading}
       >
-        {uploading ? 'Đang tải lên…' : 'Tải lên và tạo job'}
+        {uploading ? 'Đang tải lên…' : 'Tải video lên'}
       </button>
+    </>
+  )
 
-      {jobId && <p className="hint">Mã job: <span className="kbd">{jobId}</span></p>}
+  return (
+    <section className="card upload-card">
+      {jobId ? (
+        <details className="change-video">
+          <summary>Chọn video khác</summary>
+          {form}
+        </details>
+      ) : (
+        <>
+          <div className="card-head"><h2>Chọn video</h2></div>
+          {form}
+        </>
+      )}
+      {jobId && <p className="hint">Mã phiên: <span className="kbd">{jobId}</span></p>}
     </section>
   )
 }

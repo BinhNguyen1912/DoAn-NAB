@@ -7,7 +7,7 @@
  *   3. upload video thật → tạo job
  *   4. canvas có đúng kích thước video gốc (không phải khung mặc định 300×150)
  *   5. KÉO CHUỘT chọn bbox → toạ độ quy đổi ĐÚNG tỉ lệ (so với kỳ vọng tính tay)
- *   6. bấm "Bắt đầu bám" → job chạy → done
+ *   6. thả chuột → job chạy → done
  *   7. có player video kết quả + bảng 7 dòng số liệu
  *   8. tải được metrics.csv, artifact ngoài whitelist bị 404
  *   9. không có lỗi JS trên trang
@@ -60,7 +60,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
   await page.waitForFunction(
     (states) => {
       const p = document.querySelector('[data-testid="job-status"]')
-      return p && states.some((state) => p.textContent.includes(state))
+      return p && states.some((state) => p.dataset.state === state)
     },
     wanted,
     { timeout, polling: 500 },
@@ -75,13 +75,14 @@ async function waitJobState(page, wanted, timeout = 240000) {
 
   // 1. tải trang
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-  await page.getByText('Backend sẵn sàng').waitFor({ timeout: 20000 })
+  await page.getByText('Đã kết nối').waitFor({ timeout: 20000 })
   check('trang tải được + frontend kết nối backend', true)
   check('tiêu đề đúng', (await page.locator('h1').innerText()).includes('Camera AI'))
 
+  await page.getByRole('tab', { name: 'Tải video' }).click()
   // 2. nhánh lỗi: upload file sai định dạng
   await page.setInputFiles('input[type=file]', BAD_FILE)
-  await page.getByRole('button', { name: 'Tải lên và tạo job' }).click()
+  await page.getByRole('button', { name: 'Tải video lên' }).click()
   await page.locator('p.error').waitFor({ timeout: 20000 })
   const errText = await page.locator('p.error').innerText()
   check('upload sai định dạng bị chặn + báo lỗi tiếng Việt', errText.includes('định dạng'),
@@ -89,10 +90,11 @@ async function waitJobState(page, wanted, timeout = 240000) {
 
   // 3. upload video thật
   await page.setInputFiles('input[type=file]', VIDEO)
+  await page.getByText('Tuỳ chọn bám vật', { exact: true }).click()
   await page.getByLabel('Giới hạn frame').fill('5')
-  await page.getByRole('button', { name: 'Tải lên và tạo job' }).click()
-  await page.getByText(/Mã job:/).waitFor({ timeout: 60000 })
-  const jobId = (await page.getByText(/Mã job:/).innerText()).split(':')[1].trim()
+  await page.getByRole('button', { name: 'Tải video lên' }).click()
+  await page.getByText(/Mã phiên:/).waitFor({ timeout: 60000 })
+  const jobId = (await page.getByText(/Mã phiên:/).innerText()).split(':')[1].trim()
   check('upload video + tạo job', /^\d{8}-\d{6}-[0-9a-f]{6}$/.test(jobId), jobId)
 
   // 4. canvas phải có kích thước video gốc và đã load xong ảnh
@@ -175,7 +177,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
     const nhan0 = await page.getByTestId('frame-label').innerText()
     check('nhãn thanh tua nói rõ frame hiện tại / tổng', /^frame \d+ \/ \d+/.test(nhan0), nhan0)
 
-    const anhTruoc = await page.locator('canvas').screenshot()
+    const anhTruoc = await page.locator('canvas[data-preview$="index=0"]').screenshot()
     await page.locator('#frame-range').fill('5')
     await page.waitForFunction(
       () => document.querySelector('[data-testid="frame-label"]')?.textContent?.startsWith('frame 5 '),
@@ -190,7 +192,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
       null,
       { timeout: 15000 },
     )
-    const anhSau = await page.locator('canvas').screenshot()
+    const anhSau = await page.locator('canvas[data-preview$="index=5"]').screenshot()
     check('kéo thanh tua ĐỔI ẢNH thật (không chỉ đổi số)', !anhTruoc.equals(anhSau))
 
     const size2 = await page.evaluate(() => {
@@ -200,16 +202,12 @@ async function waitJobState(page, wanted, timeout = 240000) {
     check('canvas vẫn đúng cỡ video sau khi tua (không remount lệch)', size2.w === 160 && size2.h === 120,
       JSON.stringify(size2))
 
-    // trả về frame 0 để bước kéo chuột dưới đây chạy trên ảnh như trước khi thêm tính năng
-    await page.locator('#frame-range').fill('0')
-    await page.waitForFunction(
-      () => !document.body.innerText.includes('Đang tải khung hình'),
-      null,
-      { timeout: 15000 },
-    )
+    await page.locator('canvas[data-preview$="index=5"]').waitFor()
   }
 
   // 5. kéo chuột chọn bbox
+  await page.locator('canvas').scrollIntoViewIfNeeded()
+  const selectionRequest = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/select'))
   const rect = await page.locator('canvas').boundingBox()
   const at = (fx, fy) => ({ x: rect.x + rect.width * fx, y: rect.y + rect.height * fy })
   const start = at(0.1, 0.3)
@@ -220,6 +218,8 @@ async function waitJobState(page, wanted, timeout = 240000) {
   await page.mouse.move(end.x, end.y, { steps: 5 })
   await page.mouse.up()
 
+  const sent = (await selectionRequest).postDataJSON()
+  check('thả chuột gửi đúng frame đang xem', sent.start_frame === 5)
   const hint = await page.getByTestId('bbox-hint').innerText()
   const nums = hint.match(/(\d+),\s*(\d+),\s*(\d+)×(\d+)/)
   check('kéo chuột sinh ra bbox hợp lệ', Boolean(nums), nums ? nums.slice(1).join(',') : hint)
@@ -234,9 +234,9 @@ async function waitJobState(page, wanted, timeout = 240000) {
   }
 
   // 6. bắt đầu bám → chờ done
-  await page.getByRole('button', { name: 'Bắt đầu bám' }).click()
+
   await waitJobState(page, ['running', 'done'])
-  check('bấm "Bắt đầu bám" → job chạy', true)
+  check('thả chuột → job chạy', true)
 
   const startedAt = Date.now()
   await waitJobState(page, ['done'], 240000)
@@ -265,6 +265,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
   check('trình duyệt GIẢI MÃ được video kết quả (H.264)', decode.w > 0 && decode.h > 0,
     JSON.stringify(decode))
 
+  await page.getByText('Số liệu và tệp tải về', { exact: true }).click()
   const rows = await page.locator('table.summary tr').allInnerTexts()
   check('bảng số liệu có 7 dòng', rows.length === 7, `${rows.length} dòng`)
   const meanRow = rows.find((row) => row.includes('Độ trễ trung bình')) || ''
@@ -287,15 +288,22 @@ async function waitJobState(page, wanted, timeout = 240000) {
   check('tải được metrics.csv', csv.ok() && csvText.split('\n')[0].includes('frame_idx'),
     `${csv.status()} · ${csvText.trim().split('\n').length - 1} dòng dữ liệu`)
 
+  const trackedRows = csvText.trim().split('\n').slice(1)
+  const columns = csvText.split('\n')[0].split(',')
+  const lostIndex = columns.indexOf('lost')
+  check('vật mẫu tiếp tục được bám sau khung chọn',
+    trackedRows.slice(1).some(row => row.split(',')[lostIndex] === '0'))
+
   const blocked = await page.request.get(`${BASE}/api/jobs/${jobId}/artifacts/job.json`)
   check('artifact ngoài whitelist bị chặn 404', blocked.status() === 404, String(blocked.status()))
 
+  await page.getByRole('tab', { name: 'Camera trực tiếp' }).click()
   // 8b. TỰ ĐIỀN NGUỒN: backend dò nguồn (webcam/relay/video) và UI phải điền sẵn.
   //     Chấp nhận mọi kết quả dò (máy CI không có webcam/relay) — chỉ đòi: có gợi ý thì ô nguồn
   //     phải bằng đúng gợi ý đó; không có gợi ý thì ô giữ nguyên.
   const goiY = await page.request.get(`${BASE}/api/live/sources`)
   const duLieuGoiY = await goiY.json().catch(() => ({ suggested: '' }))
-  const nguonTrongO = await page.getByLabel('Nguồn frame').inputValue()
+  const nguonTrongO = await page.getByLabel('Địa chỉ nguồn').inputValue()
   check(
     'nguồn frame tự điền theo kết quả dò của backend',
     duLieuGoiY.suggested ? nguonTrongO === duLieuGoiY.suggested : true,
@@ -304,7 +312,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
   )
 
   // 9. live: dùng chính video file làm nguồn (backend lặp lại) — không cần webcam thật
-  await page.getByLabel('Nguồn frame').fill(LIVE_SOURCE)
+  await page.getByLabel('Địa chỉ nguồn').fill(LIVE_SOURCE)
   await page.getByRole('button', { name: 'Bật phát' }).click()
   try {
     await page.getByTestId('live-status').waitFor({ timeout: 20000 })
@@ -779,7 +787,7 @@ async function waitJobState(page, wanted, timeout = 240000) {
   //     "Không mở được video file: '0'" — người dùng chọn webcam mà bị báo lỗi file.
   //     Máy chạy E2E có thể KHÔNG có webcam ⇒ chấp nhận "không có camera" hoặc chạy được;
   //     điều bị cấm là báo lỗi "video file".
-  await liveCard.getByLabel('Nguồn frame').fill('0')
+  await liveCard.getByLabel('Địa chỉ nguồn').fill('0')
   await liveCard.getByRole('button', { name: 'Bật phát' }).click()
   const zeroMsg = await page.waitForFunction(
     () => {

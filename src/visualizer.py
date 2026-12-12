@@ -217,6 +217,7 @@ class Visualizer:
         # TƯƠNG THÍCH: giữ thuộc tính để caller/test cũ không vỡ, nhưng KHÔNG nhánh vẽ nào đọc nó
         # nữa (03-12 đã bỏ hẳn đường quỹ đạo khỏi HUD).
         self.show_trajectory = bool(show_trajectory)
+        self.selection_box = None
         # 11-12: THANH THÔNG SỐ mặc định TẮT (đo: 6,14/6,91 ms mỗi frame, 89 % chi phí vẽ HUD).
         self.show_thanh = bool(show_thanh)
         # 12-12 (yêu cầu người dùng): mất dấu chỉ báo bằng MỘT CHẤM ĐỎ ở góc trên-trái, không chữ.
@@ -533,6 +534,13 @@ class Visualizer:
             self._ve_cham_mat_dau(img)
 
         # 5) Ghi cả nguồn sạch (nếu bật) lẫn HUD. `frame` chưa bị sửa; `img` đã có overlay.
+        # Khung đầu của video upload hiển thị đúng ô người dùng kéo, giữ nguyên số frame.
+        if self.selection_box is not None:
+            x1, y1, x2, y2 = self.selection_box
+            img = frame.copy()
+            cv2.rectangle(img, (x1, y1), (x2 - 1, y2 - 1), (30, 35, 245),
+                          max(2, round(min(img.shape[:2]) / 180)))
+            self.selection_box = None
         self._write(img, raw_frame=frame)
         return img
 

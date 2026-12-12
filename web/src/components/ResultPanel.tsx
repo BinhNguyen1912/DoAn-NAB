@@ -9,6 +9,7 @@
  */
 
 import { artifactUrl, type JobStatus } from '../api'
+import { ResultVideo } from './ResultVideo'
 import { SummaryTable } from './SummaryTable'
 
 export function ResultPanel({ jobId, job }: { jobId: string; job: JobStatus }): JSX.Element {
@@ -21,43 +22,45 @@ export function ResultPanel({ jobId, job }: { jobId: string; job: JobStatus }): 
   return (
     <section className="card">
       <div className="card-head">
-        <span className="step">3</span>
-        <h2>Kết quả</h2>
+        <h2>{done ? 'Video đã bám' : 'Tiến trình'}</h2>
       </div>
-      <p data-testid="job-status">
-        Trạng thái: <strong>{job.state}</strong> — {job.message}
+      <p hidden={done} data-state={job.state} data-testid="job-status">
+        {job.message}
       </p>
 
-      <div className="progress">
+      <div className="progress" hidden={done}>
         <div className="bar" style={{ width: `${job.progress}%` }} />
       </div>
-      <p className="hint">{job.progress}%</p>
+      <p className="hint" hidden={done}>{job.progress}%</p>
 
       {hasVideo && (
         <>
-          <video controls preload="metadata" src={artifactUrl(jobId, webVideo ? 'out_web.mp4' : 'out.mp4')} />
+          <ResultVideo key={jobId} src={artifactUrl(jobId, webVideo ? 'out_web.mp4' : 'out.mp4')} />
           {!webVideo && (
             <p className="hint">
               Chưa có bản H.264 (máy thiếu ffmpeg) — trình duyệt có thể không phát được video.
               Vẫn tải được bản gốc bên dưới để xem bằng VLC.
             </p>
           )}
-          {job.summary && <SummaryTable summary={job.summary} />}
-          <p className="row">
-            <a className="button" href={artifactUrl(jobId, 'metrics.csv')}>
-              Tải số liệu từng frame (CSV)
-            </a>
-            {job.artifacts['summary.json'] && (
-              <a className="button ghost" href={artifactUrl(jobId, 'summary.json')}>
-                Tải summary (JSON)
+          <details className="settings">
+            <summary>Số liệu và tệp tải về</summary>
+            {job.summary && <SummaryTable summary={job.summary} />}
+            <p className="row">
+              <a className="button" href={artifactUrl(jobId, 'metrics.csv')}>
+                Tải số liệu từng frame (CSV)
               </a>
-            )}
-            {job.artifacts['out.mp4'] && (
-              <a className="button ghost" href={artifactUrl(jobId, 'out.mp4')}>
-                Tải video gốc (mp4v)
-              </a>
-            )}
-          </p>
+              {job.artifacts['summary.json'] && (
+                <a className="button ghost" href={artifactUrl(jobId, 'summary.json')}>
+                  Tải summary (JSON)
+                </a>
+              )}
+              {job.artifacts['out.mp4'] && (
+                <a className="button ghost" href={artifactUrl(jobId, 'out.mp4')}>
+                  Tải video gốc (mp4v)
+                </a>
+              )}
+            </p>
+          </details>
         </>
       )}
     </section>

@@ -266,12 +266,12 @@ export function LivePanel(): JSX.Element {
   return (
     <section className="card">
       <div className="card-head">
-        <span className="step live-step">▶</span>
+
         <h2>Phát trực tiếp</h2>
         {(running || loadingNow) && (isSampleSource ? (
-          <span className="pill warn-pill">ĐANG PHÁT VIDEO MẪU (không phải camera)</span>
+          <span className="pill warn-pill">Nguồn video mẫu</span>
         ) : (
-          <span className="pill ok">CAMERA THẬT</span>
+          <span className="pill ok">Nguồn camera</span>
         ))}
         {/* P3 review độc lập 28-11: cổng MẶT ẩn sạch mask mà `bam` vẫn 'tracking' ⇒ pill "đang bám"
             sẽ nói ngược hẳn với ảnh trống. `mode` là state UI, không phải bằng chứng. */}
@@ -280,95 +280,182 @@ export function LivePanel(): JSX.Element {
         {status?.state === 'error' && <span className="pill bad">lỗi</span>}
       </div>
 
-      <p className="hint">
-        Nguồn: <span className="kbd">0</span> webcam · <span className="kbd">rtsp://…</span> camera IP ·
-        <span className="kbd"> http://…/snapshot.jpg</span> relay · đường dẫn video (backend tự lặp lại)
-      </p>
+      <div className="live-desk">
+        <div className="monitor">
+          {picking && frozenFrame && (
+            <>
+              <SelectionCanvas
+                src={frozenFrame}
+                value={box}
+                points={points}
+                onChange={setBox}
+                onPointsChange={setPoints}
+                // Kéo xong = bám NGAY (27-11). Không còn nút "Bám đối tượng": người dùng chỉ cần một
+                // thao tác. Muốn đặt điểm dương/âm thì click TRƯỚC khi kéo (click không cần ô).
+                onBoxCommitted={(committed) => void onTrack(committed)}
+              />
+              <div className="row">
+                <p className="hint" data-testid="auto-track-hint">
+                  Thả tay để bắt đầu bám. Nếu cần đánh dấu điểm, hãy đặt điểm trước khi kéo.
+                </p>
+                {points.length > 0 && (
+                  <button
+                    type="button"
+                    className="button ghost"
+                    data-testid="undo-point"
+                    onClick={() => setPoints((cu) => removeLastPoint(cu))}
+                  >
+                    Xoá điểm cuối ({points.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button ghost"
+                  onClick={() => {
+                    setPicking(false)
+                    setFrozenFrame(null)
+                    setBox(null)
+                    setPoints([])
+                  }}
+                >
+                  Huỷ
+                </button>
+              </div>
+            </>
+          )}
 
-      {usable.length > 0 && (
-        <div className="row">
-          <label className="grow">
-            Nguồn gợi ý (backend tự dò)
-            <select
-              value={usable.some((c) => c.source === source) ? source : ''}
-              disabled={running || loadingNow || picking}
-              onChange={(event) => {
-                if (!event.target.value) return
-                touchedRef.current = true
-                setSource(event.target.value)
-              }}
-            >
-              <option value="">— chọn nguồn đã dò được —</option>
-              {usable.map((candidate) => (
-                <option key={candidate.source} value={candidate.source}>
-                  [{KIND_LABEL[candidate.kind] ?? candidate.kind}] {candidate.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="button ghost" onClick={detectSources}
-                  disabled={running || loadingNow}>
-            Dò lại
-          </button>
+          {loadingNow && (
+            <div className="stage empty">
+              <div className="empty-inner">
+                <div className="empty-icon" aria-hidden="true" />
+                <p style={{ fontSize: '1.05rem', fontWeight: 600 }}>
+                  Đang nạp model… {loadingSeconds.toFixed(0)} s
+                </p>
+                <p className="hint">
+                  CPU nạp SAM 2 mất ~20–60 s (máy chậm tới 240 s). Trong lúc chờ, hình từ camera sẽ hiện
+                  lại ngay khi worker sẵn sàng — bấm “Dừng” để huỷ bất cứ lúc nào.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {!running && !loadingNow && !picking && (
+            <div className="stage empty">
+              <div className="empty-inner">
+                <div className="empty-icon" aria-hidden="true" />
+                <p>Camera đang tắt</p>
+                <p className="hint">Chọn nguồn rồi bấm Bật phát.</p>
+              </div>
+            </div>
+          )}
+
+          {running && !picking && (
+            <div className="stage">
+              <span className="badge">
+                <span className="dot" />
+                Trực tiếp
+              </span>
+              <img
+                key={sessionKey}
+                className="live-frame"
+                src={`${LIVE_STREAM_URL}?session=${sessionKey}`}
+                alt="Luồng camera trực tiếp"
+              />
+            </div>
+          )}
         </div>
-      )}
+        <div className="source-controls">
+          {usable.length > 0 && (
+            <div className="row">
+              <label className="grow">
+                Nguồn tìm thấy
+                <select
+                  value={usable.some((c) => c.source === source) ? source : ''}
+                  disabled={running || loadingNow || picking}
+                  onChange={(event) => {
+                    if (!event.target.value) return
+                    touchedRef.current = true
+                    setSource(event.target.value)
+                  }}
+                >
+                  <option value="">Chọn nguồn</option>
+                  {usable.map((candidate) => (
+                    <option key={candidate.source} value={candidate.source}>
+                      [{KIND_LABEL[candidate.kind] ?? candidate.kind}] {candidate.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="button ghost" onClick={detectSources}
+                      disabled={running || loadingNow}>
+                Dò lại
+              </button>
+            </div>
+          )}
 
-      <div className="row">
-        <label className="grow">
-          Nguồn frame
-          <input
-            type="text"
-            value={source}
-            onChange={(event) => {
-              touchedRef.current = true
-              setSource(event.target.value)
-            }}
-            disabled={running || loadingNow || picking}
-            style={{ minWidth: '260px' }}
-          />
-        </label>
-        <button type="button" onClick={() => void onStart()}
-                disabled={running || loadingNow || picking || !source.trim()}>
-          Bật phát
-        </button>
-        <button
-          type="button"
-          className="button ghost"
-          onClick={onPickObject}
-          disabled={!running || picking || mode === 'track'}
-        >
-          Chọn đối tượng để bám
-        </button>
-        <button type="button" className="button ghost danger" onClick={() => void onStop()}
-                disabled={!running && !picking && !loadingNow}>
-          Dừng
-        </button>
+          <div className="row">
+            <label className="grow">
+              Địa chỉ nguồn
+              <input
+                type="text"
+                value={source}
+                onChange={(event) => {
+                  touchedRef.current = true
+                  setSource(event.target.value)
+                }}
+                disabled={running || loadingNow || picking}
+              />
+            </label>
+            <button type="button" onClick={() => void onStart()}
+                    disabled={running || loadingNow || picking || !source.trim()}>
+              Bật phát
+            </button>
+            <button
+              type="button"
+              className="button ghost"
+              onClick={onPickObject}
+              disabled={!running || picking || mode === 'track'}
+            >
+              Chọn đối tượng để bám
+            </button>
+            <button type="button" className="button ghost danger" onClick={() => void onStop()}
+                    disabled={!running && !picking && !loadingNow}>
+              Dừng
+            </button>
+          </div>
+
+          {!running && !loadingNow && (suggestedLabel || (missing.length > 0 && usable.length > 0)) && (
+            <details className="source-info">
+              <summary>Thông tin nguồn</summary>
+          {!running && !loadingNow && missing.length > 0 && usable.length > 0 && (
+            // Chẩn đoán thay vì để người dùng mò: liệt kê nguồn không dùng được + việc cần làm.
+            <p className="hint">
+              Không dùng được: {missing.map((c) => `${c.label} ✗`).join(' · ')}
+              {' — '}
+              {missing.some((c) => c.kind === 'relay')
+                ? 'bật relay trên Windows: ./run relay (rồi bấm "Dò lại")'
+                : 'cắm webcam hoặc bật relay (./run relay) rồi bấm "Dò lại"'}
+            </p>
+          )}
+
+          {suggestedLabel && !running && !loadingNow && (
+            // "available" chỉ là "thử được lúc dò" — in mốc thời gian + bằng chứng + độ trễ, KHÔNG in
+            // chữ "đã kiểm" trống rỗng (nó không chứng minh ảnh còn mới).
+            <p className="hint">
+              Nguồn đang chọn: <strong>{suggestedLabel}</strong>
+              <span className="tag ok">
+                {sourceCheckLine(
+                  sources?.candidates.find((c) => c.source === source),
+                  sources?.checked_at,
+                )}
+              </span>
+            </p>
+          )}
+
+            </details>
+          )}
+        </div>
       </div>
-
-      {!running && !loadingNow && missing.length > 0 && usable.length > 0 && (
-        // Chẩn đoán thay vì để người dùng mò: liệt kê nguồn không dùng được + việc cần làm.
-        <p className="hint">
-          Không dùng được: {missing.map((c) => `${c.label} ✗`).join(' · ')}
-          {' — '}
-          {missing.some((c) => c.kind === 'relay')
-            ? 'bật relay trên Windows: ./run relay (rồi bấm "Dò lại")'
-            : 'cắm webcam hoặc bật relay (./run relay) rồi bấm "Dò lại"'}
-        </p>
-      )}
-
-      {suggestedLabel && !running && !loadingNow && (
-        // "available" chỉ là "thử được lúc dò" — in mốc thời gian + bằng chứng + độ trễ, KHÔNG in
-        // chữ "đã kiểm" trống rỗng (nó không chứng minh ảnh còn mới).
-        <p className="hint">
-          Nguồn đang chọn: <strong>{suggestedLabel}</strong>
-          <span className="tag ok">
-            {sourceCheckLine(
-              sources?.candidates.find((c) => c.source === source),
-              sources?.checked_at,
-            )}
-          </span>
-        </p>
-      )}
 
       {stallLine(status, stalledSeconds) && (
         // Cảnh báo VÀNG (không phải banner đỏ): cảnh tĩnh cũng làm frame đứng — chỉ được nói
@@ -378,7 +465,7 @@ export function LivePanel(): JSX.Element {
 
       {error && <p className="error">Lỗi: {error}</p>}
 
-      {status && (
+      {running && status && (
         <div className="stats">
           <div className="stat">
             <div className="k">Trạng thái</div>
@@ -421,7 +508,7 @@ export function LivePanel(): JSX.Element {
       {status && (
         // `error`: worker chết/treo giữa phiên (watchdog ở backend) — dòng chữ này là thứ DUY NHẤT
         // nói cho người vận hành biết ảnh đang đứng vì lỗi, không phải vì camera chậm.
-        <p className={status.state === 'error' ? 'error' : 'hint'} data-testid="live-status"
+        <p hidden={status.state === 'stopped'} className={status.state === 'error' ? 'error' : 'hint'} data-testid="live-status"
            aria-live="polite" role={status.state === 'error' ? 'alert' : undefined}>
           Trạng thái: <strong>{status.state === 'loading' ? 'đang mở…' : status.state}</strong> ·{' '}
           {status.message} · frame: {status.frames} · FPS đo được: {displayFps}
@@ -523,89 +610,6 @@ export function LivePanel(): JSX.Element {
         </p>
       )}
 
-      {picking && frozenFrame && (
-        <>
-          <SelectionCanvas
-            src={frozenFrame}
-            value={box}
-            points={points}
-            onChange={setBox}
-            onPointsChange={setPoints}
-            // Kéo xong = bám NGAY (27-11). Không còn nút "Bám đối tượng": người dùng chỉ cần một
-            // thao tác. Muốn đặt điểm dương/âm thì click TRƯỚC khi kéo (click không cần ô).
-            onBoxCommitted={(committed) => void onTrack(committed)}
-          />
-          <div className="row">
-            <p className="hint" data-testid="auto-track-hint">
-              Kéo xong ô là bám ngay — không cần bấm nút nào nữa. (Điểm dương/âm: click đặt TRƯỚC
-              khi kéo.)
-            </p>
-            {points.length > 0 && (
-              <button
-                type="button"
-                className="button ghost"
-                data-testid="undo-point"
-                onClick={() => setPoints((cu) => removeLastPoint(cu))}
-              >
-                Xoá điểm cuối ({points.length})
-              </button>
-            )}
-            <button
-              type="button"
-              className="button ghost"
-              onClick={() => {
-                setPicking(false)
-                setFrozenFrame(null)
-                setBox(null)
-                setPoints([])
-              }}
-            >
-              Huỷ
-            </button>
-          </div>
-        </>
-      )}
-
-      {loadingNow && (
-        <div className="stage empty">
-          <div className="empty-inner">
-            <div className="empty-icon">◔</div>
-            <p style={{ fontSize: '1.05rem', fontWeight: 600 }}>
-              Đang nạp model… {loadingSeconds.toFixed(0)} s
-            </p>
-            <p className="hint">
-              CPU nạp SAM 2 mất ~20–60 s (máy chậm tới 240 s). Trong lúc chờ, hình từ camera sẽ hiện
-              lại ngay khi worker sẵn sàng — bấm “Dừng” để huỷ bất cứ lúc nào.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {!running && !loadingNow && !picking && (
-        <div className="stage empty">
-          <div className="empty-inner">
-            <div className="empty-icon">◉</div>
-            <p>Chưa phát. Nguồn đang chọn:</p>
-            <p className="kbd" style={{ wordBreak: 'break-all' }}>{source || '(trống)'}</p>
-            <p className="hint">Bấm “Bật phát” để xem luồng — sau đó có thể chọn đối tượng để bám.</p>
-          </div>
-        </div>
-      )}
-
-      {running && !picking && (
-        <div className="stage">
-          <span className="badge">
-            <span className="dot" />
-            live
-          </span>
-          <img
-            key={sessionKey}
-            className="live-frame"
-            src={`${LIVE_STREAM_URL}?session=${sessionKey}`}
-            alt="Luồng camera trực tiếp"
-          />
-        </div>
-      )}
     </section>
   )
 }
