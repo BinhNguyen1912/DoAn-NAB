@@ -178,3 +178,45 @@ này — thiếu nó thì `./run miou score` ghép mask với GT **tuyệt đố
 
 **Gate sau khi sửa:** lint sạch · `webtest` 125 passed · `npm run build` OK · e2e **PASS** ·
 pytest nhóm liên quan xanh. Commit `ae2e818`.
+
+---
+
+## ✅ Kiểm chứng P0 bằng SAM 2 thật (vòng review 2)
+
+Review độc lập thứ hai đo đúng chỗ tôi chỉ suy luận. Chạy lại để có số của chính phiên này
+(`data/clip_be2.mp4` + GT `docs/gt/be2_lan2`, `@192`, **n=1/cấu hình**):
+
+| ca | ô chọn | mask_area | **mIoU** |
+|---|---|---|---|
+| A | ô suy từ **GT f0** áp lên f0 | 23 225 px | **0,8742** |
+| B | ô suy từ **GT f344** áp lên **f0** (ca người dùng tua, KHÔNG `start_frame`) | 70 664 px | **0,2951** |
+| C | ô f344 + **`start_frame=344`**, chấm vs GT f344 | 90 529 px | **0,8516** |
+
+⇒ Vá của tôi đưa **0,2951 → 0,8516 (+0,5564)**, gấp **4,5×** ngưỡng nhiễu GT của chính clip
+(`1 − IoU(GT,GT) = 0,1228`) ⇒ **khác THẬT**, không phải nhiễu. Đây là bằng chứng định lượng rằng
+`--start-frame` không phải "thêm cho đủ" mà là thứ quyết định tính năng có nghĩa hay không.
+
+**Giới hạn phải nói kèm:** `n = 1` mỗi cấu hình, và GT `be2_lan2` chỉ có **2 frame** (0 và 344)
+⇒ chỉ so sánh **trong cùng phiên**; cấm phát biểu "chất lượng tuyệt đối 85 %".
+
+### Vá thêm: một test của tôi pass **vì lý do sai**
+`tests/conftest.py::FakeProbe` **không có** `probe_info` ⇒ `service.video_info` ném
+`AttributeError` ⇒ route nuốt thành `video=None` ⇒ `assert body["video"] is None` **xanh** dù
+adapter giả thiếu method. Tức test đó chứng minh **không gì cả**.
+Đo: `isinstance(FakeProbe(), VideoProbe)` trả **False** trước khi vá.
+
+Đã vá + thêm 2 **đối chứng dương**:
+- `test_video_info_di_duoc_toi_HTTP_khi_co_du_lieu` — probe trả dict ⇒ HTTP trả dict y nguyên.
+- `test_preview_index_di_duoc_toi_probe_qua_HTTP` — `?index=7` phải tới được probe (trước chỉ có
+  test tầng service; thiếu tầng HTTP thì bản sửa sai bỏ `index` vẫn xanh, và thanh tua sẽ **luôn
+  hiện frame 0** dù người dùng kéo đi đâu).
+
+Diễn tập ĐỎ **2/2**, checksum khôi phục trùng.
+
+### Đính chính một câu SAI của tôi
+Tôi từng nói *"`vos_every` trong schema là cờ chết của đường upload"*. Kiểm lại:
+`TrackParams` (upload) **không có** field đó; `vos_every` là của `LiveStartRequest` (**live**) và
+nó **chạy thật** qua `build_live_worker_command --vos-every`. Cái có thật là:
+`tools/run_live.py` không có cờ `--vos-every`, và dòng 1353 đọc
+`getattr(args, "vos_every", None) or 1` trên thuộc tính **không tồn tại** ⇒ luôn ghi 1 (provenance
+tình cờ đúng, không phải do quyết định).
