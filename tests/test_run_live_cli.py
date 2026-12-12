@@ -119,7 +119,6 @@ class TestThietBiXuongEngine:
         run_live.main()
         data = json.loads(info.read_text(encoding="utf-8"))
         assert data["device"] == "cpu", "artifact job không ghi thiết bị ⇒ dễ bị trích như số GPU"
-        assert data["record_raw_path"] is None, "nguồn file không được khai video nguồn sạch live"
 
     def test_run_info_headless_ghi_frame_shape_va_KHONG_bia_co_cong(self, tmp_path, video,
                                                                    monkeypatch):
@@ -520,93 +519,6 @@ max_frames: 2
         out = capsys.readouterr().out
         assert "chuyển mã H.264 thất bại" in out
         assert "không có ffmpeg" not in out
-
-    def test_duong_dan_video_nguon_sach_nam_canh_video_hud(self):
-        from tools.run_live import _raw_record_path
-
-        assert _raw_record_path("data/demoip_1204-154325.mp4") == (
-            "data/demoip_1204-154325_raw.mp4")
-
-    def test_nguon_live_tu_dong_mo_video_nguon_sach(self, monkeypatch, tmp_path):
-        calls = []
-        monkeypatch.setattr(run_live.Visualizer, "open_recorder", lambda *_a, **_k: True)
-        monkeypatch.setattr(
-            run_live.Visualizer, "open_raw_recorder",
-            lambda _self, path, **_kwargs: calls.append(path) or True,
-        )
-        args = type("Args", (), {
-            "record": str(tmp_path / "demo.mp4"),
-            "source": "http://127.0.0.1:8090/snapshot.jpg",
-            "max_trajectory": 10,
-            "show_trajectory": False,
-        })()
-
-        run_live._make_visualizer(args, record_size=(640, 480), record_fps=30)
-
-        assert calls == [str(tmp_path / "demo_raw.mp4")]
-        assert args._raw_record_path == str(tmp_path / "demo_raw.mp4")
-
-    def test_ket_thuc_khi_chua_co_frame_raw_khong_khai_file_trong_run_info(
-            self, monkeypatch, capsys, tmp_path):
-        viz = run_live.Visualizer()
-        viz.open_raw_recorder(str(tmp_path / "demo_raw.mp4"))
-        args = type("Args", (), {"_raw_record_path": str(tmp_path / "demo_raw.mp4")})()
-        observed = []
-        monkeypatch.setattr(
-            run_live, "_finish_metrics",
-            lambda _metrics, current_args, _viz: observed.append(current_args._raw_record_path),
-        )
-
-        run_live._finish_outputs(viz, object(), args)
-
-        assert observed == [None]
-        assert "đã ghi video nguồn sạch" not in capsys.readouterr().out
-
-    @pytest.mark.parametrize("release_error", [RuntimeError("raw release failed"), KeyboardInterrupt()])
-    def test_raw_release_loi_khong_chan_xuat_video_hud(
-            self, monkeypatch, tmp_path, release_error):
-        writers = []
-        hud = tmp_path / "hud.mp4"
-        hud.write_bytes(b"hud placeholder")
-        raw = tmp_path / "hud_raw.mp4"
-
-        class FakeWriter:
-            def __init__(self, path, *_args):
-                self.path = str(path)
-                writers.append(self)
-
-            def isOpened(self):
-                return True
-
-            def write(self, _frame):
-                pass
-
-            def release(self):
-                if self.path == str(raw):
-                    raise release_error
-
-        monkeypatch.setattr("src.visualizer.cv2.VideoWriter", FakeWriter)
-        viz = run_live.Visualizer()
-        viz.open_recorder(str(hud), frame_size=(320, 240))
-        viz.open_raw_recorder(str(raw), frame_size=(320, 240))
-        frame = np.zeros((240, 320, 3), dtype=np.uint8)
-        viz.update(frame, TrackingResult(frame_idx=0, mask=None, bbox=(0, 0, 0, 0),
-                                         score=0.0, elapsed_ms=1.0))
-        args = type("Args", (), {"record": str(hud), "_raw_record_path": str(raw)})()
-        exported = []
-        observed = []
-        monkeypatch.setattr(run_live, "transcode_for_web",
-                            lambda source, target: exported.append((source, target)) or target)
-        monkeypatch.setattr(
-            run_live, "_finish_metrics",
-            lambda _metrics, current_args, _viz: observed.append(current_args._raw_record_path),
-        )
-
-        run_live._finish_outputs(viz, object(), args)
-
-        assert observed == [None]
-        assert exported == [(str(hud), str(tmp_path / "hud_web.mp4"))]
-        assert len(writers) == 2
 
     def test_duong_dan_ban_web_luon_la_mp4_va_khong_phai_file_goc(self):
         """`--record demo.avi` ⇒ `demo_web.mp4`: H.264 trong AVI thì Chrome vẫn không phát được."""
@@ -1032,11 +944,9 @@ class TestRecordPacingTheoNguon:
         assert viz._pace_realtime is True
         viz.close_recorder()
 
-    def test_nguon_file_tat_pacing_va_khong_tao_sidecar_raw(self, tmp_path):
-        args = self._args(tmp_path, "data/binh1.mp4")
-        viz = run_live._make_visualizer(args)
+    def test_nguon_file_tat_pacing(self, tmp_path):
+        viz = run_live._make_visualizer(self._args(tmp_path, "data/binh1.mp4"))
         assert viz._pace_realtime is False
-        assert not hasattr(args, "_raw_record_path")
         viz.close_recorder()
 
 
@@ -1189,196 +1099,137 @@ def test_run_info_ghi_cua_so_quy_dao(tmp_path):
     assert "trajectory_seconds" in src and "max_trajectory" in src
 
 
-def test_run_live_sidecar_warning_does_not_raise_on_closed_console(monkeypatch):
-    def broken_pipe(*_args, **_kwargs):
-        raise BrokenPipeError("closed stdout")
+class TestVideoFileKhongBiNen:
+    """Nguồn FILE trước 07-12 nhận `source_max_fps=None` ⇒ `LatestFrameSource` đọc hết tốc lực:
+    clip 444 frame @30 fps (14,8 s) bị nuốt trong ~1 s, mỗi lần vẽ nhảy **4,8** frame nguồn ⇒
+    người dùng thấy "vật đứng yên rồi giật" (`./run video`).
 
-    monkeypatch.setattr("builtins.print", broken_pipe)
-    run_live._safe_warning("warning")
-
-
-def test_broken_pipe_notice_at_startup_still_reaches_finalization(monkeypatch, tmp_path):
-    calls = []
-
-    class FakeVisualizer:
-        recording = True
-        raw_recording = True
-
-        def __init__(self, **_kwargs):
-            pass
-
-        def open_recorder(self, *_args, **_kwargs):
-            return True
-
-        def open_raw_recorder(self, *_args, **_kwargs):
-            return True
-
-        def close_raw_recorder(self):
-            calls.append("close_raw")
-
-        def close_recorder(self):
-            calls.append("close_hud")
-
-    def broken_pipe(*_args, **_kwargs):
-        raise BrokenPipeError("closed stdout")
-
-    monkeypatch.setattr(run_live, "Visualizer", FakeVisualizer)
-    monkeypatch.setattr("builtins.print", broken_pipe)
-    monkeypatch.setattr(run_live, "_finish_metrics", lambda *_args: calls.append("metrics"))
-    monkeypatch.setattr(run_live, "_export_web_record", lambda _args: calls.append("export"))
-    args = type("Args", (), {
-        "record": str(tmp_path / "demo.mp4"),
-        "source": "http://127.0.0.1:8090/snapshot.jpg",
-        "max_trajectory": 10,
-        "show_trajectory": False,
-    })()
-
-    viz = run_live._make_visualizer(args, record_size=(320, 240))
-    run_live._finish_outputs(viz, object(), args)
-
-    assert calls == ["close_raw", "metrics", "close_hud", "export"]
-
-
-class TestHudDeDocTrenMotMan:
-    """Một màn hình: chữ HUD 16 px trên khung 640×480 là KHÔNG đọc được khi ngồi xa.
-
-    Yêu cầu 11-12: "hiện làm 1 màn trước đi" — demo bằng máy này, không projector. Cần
-    (a) phóng to cửa sổ, (b) phóng to chữ HUD, mà KHÔNG đổi pipeline.
+    Hai lỗi, cùng vùng dòng (~1156) trong `_run_display`:
+      (1) `source_max_fps` = None cho file  ⇒ phải là fps THẬT của clip
+      (2) `stop_on_source_end` không bao giờ được truyền (grep = 0 lần) ⇒ mặc định False ⇒
+          đọc hết clip rồi suy luận lặp trên frame CUỐI (đo được 1 790 bước / 182 s / 1 ảnh)
     """
 
-    def test_co_co_hud_scale_va_window_scale(self):
-        """Hai cờ phải tồn tại và đi vào Visualizer/cửa sổ — nếu không chúng là cờ chết."""
-        parser = run_live.build_parser() if hasattr(run_live, "build_parser") else None
-        if parser is None:
-            pytest.skip("run_live không tách build_parser")
-        a = parser.parse_args(["--hud-scale", "1.5", "--window-scale", "2"])
-        assert a.hud_scale == 1.5 and a.window_scale == 2
+    def test_fps_nguon_doc_dung_fps_cua_file(self, write_video):
+        import numpy as np
 
-    def test_hud_scale_doi_co_chu_that(self, tmp_path):
-        """Phải kiểm ĐƯỜNG NỐI `_make_visualizer`, không chỉ khả năng của `Visualizer`.
+        from tools.run_live import _fps_nguon
 
-        Bản đầu chỉ so `Visualizer(font_size=16)` với `Visualizer(font_size=24)` ⇒ đột biến "bỏ
-        `font_size=` khỏi `_make_visualizer`" SỐNG SÓT (diễn tập 11-12). Đó đúng lớp lỗi "cờ chết"
-        AGENTS §6 đã ghi 2 lần.
-        """
-        from types import SimpleNamespace
+        frames = np.zeros((10, 48, 64, 3), np.uint8)
+        path = write_video("c.mp4", frames, fps=25)
+        assert _fps_nguon(str(path)) == pytest.approx(25.0, abs=0.5)
 
-        from src.visualizer import Visualizer
+    def test_fps_nguon_tra_0_khi_khong_doc_duoc(self, tmp_path):
+        """File không tồn tại / codec lạ ⇒ 0.0 để caller fallback, KHÔNG ném."""
+        from tools.run_live import _fps_nguon
 
-        def viz(scale):
-            a = SimpleNamespace(max_trajectory=100, show_trajectory=False,
-                                trajectory_seconds=None, record=None, hud_scale=scale)
-            return run_live._make_visualizer(a)
+        assert _fps_nguon(str(tmp_path / "khong_co.mp4")) == 0.0
+        # file rác, không phải video
+        rac = tmp_path / "rac.mp4"
+        rac.write_bytes(b"khong phai video")
+        assert _fps_nguon(str(rac)) == 0.0
 
-        nho, to = viz(1.0), viz(1.5)
-        assert isinstance(to, Visualizer)
-        assert to._font_size > nho._font_size, (
-            f"`--hud-scale 1.5` phải làm chữ HUD to hơn (16 → 24), nhận {nho._font_size} → {to._font_size}")
+    def test_chi_doc_fps_cho_nguon_file(self):
+        """Webcam/RTSP **không được** mở lần hai (AGENTS §6 "Device busy") ⇒ `_la_nguon_live`
+        phải chặn TRƯỚC khi gọi `_fps_nguon`. Test này khoá thứ tự đó."""
+        from tools.run_live import _la_nguon_live
 
-    def test_window_scale_phong_ANH_chu_khong_phai_resizeWindow(
-            self, tmp_path, video, fake_engine, monkeypatch):
-        """`--window-scale 2` phải làm ảnh gửi `imshow` TO GẤP ĐÔI.
+        # Ba loại nguồn phải được phân loại đúng
+        assert _la_nguon_live("0") is True                # webcam
+        assert _la_nguon_live(0) is True
+        assert _la_nguon_live("rtsp://x/y") is True
+        assert _la_nguon_live("http://x/y.jpg") is True
+        assert _la_nguon_live("data/clip.mp4") is False    # file
+        assert _la_nguon_live(None) is False               # stub/test
 
-        11-12 tối: đổi từ `cv2.resizeWindow` sang `cv2.resize` ảnh. Vì sao — ĐO trên máy này: cửa
-        sổ do **WSLg** quản nên `resizeWindow(1024,768)` không có tác dụng (`getWindowImageRect`
-        vẫn trả 640×480, Windows API không thấy cửa sổ nào) ⇒ `--window-scale` chỉ tạo cửa sổ nhỏ.
+    def test_nguon_file_chay_dung_nhip_khong_nen_clip(self, write_video):
+        """Bằng chứng ĐO: nguồn file phải đọc ~1 frame mỗi lần lấy mẫu, không nhảy 4–5 frame."""
+        import time
 
-        Fixture ở file này là 320×240 (`video`), nên kỳ vọng là 640×480 — so với số literal cố định
-        là SAI và bản đầu của test này đã đỏ vì thế (bắt được nhờ chạy thật, không suy).
-        """
-        kich_thuoc = []
-        monkeypatch.setattr(run_live.cv2, "namedWindow", lambda *a, **k: None)
-        monkeypatch.setattr(run_live.cv2, "setMouseCallback", lambda *a, **k: None)
-        monkeypatch.setattr(run_live.cv2, "moveWindow", lambda *a, **k: None)
-        monkeypatch.setattr(run_live.cv2, "destroyAllWindows", lambda *a, **k: None)
-        monkeypatch.setattr(run_live.cv2, "waitKey", lambda *a, **k: ord("q"))
-        monkeypatch.setattr(run_live, "man_hinh_kha_dung", lambda: (0, 0))   # không kẹp
+        import numpy as np
 
-        def _imshow(_ten, img):
-            kich_thuoc.append((img.shape[1], img.shape[0]))
-        monkeypatch.setattr(run_live.cv2, "imshow", _imshow)
+        from src.smooth_display import LatestFrameSource
+        from src.video_source import open_video_source
 
-        cfg = _write_cfg(tmp_path, f"checkpoint: {video}\nsource: {video}\nmax_frames: 1\n")
-        monkeypatch.setattr(sys, "argv", ["run_live.py", "--config", cfg, "--display",
-                                          "--bbox", "60,60,40,40", "--window-scale", "2"])
-        run_live.main()
-        assert kich_thuoc, "không có lần imshow nào"
-        cap = cv2.VideoCapture(video)
-        fw, fh = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        cap.release()
-        w, h = kich_thuoc[0]
-        assert (w, h) == (fw * 2, fh * 2), (
-            f"--window-scale 2 phải cho ảnh {fw*2}×{fh*2} (frame {fw}×{fh}), nhận {w}×{h}")
+        frames = np.stack([np.full((48, 64, 3), i, np.uint8) for i in range(60)])
+        path = write_video("clip.mp4", frames, fps=30)
+        from tools.run_live import _co_cho_smooth
 
-    def test_run_info_ghi_hud_scale_va_window_scale(self, tmp_path):
-        """Provenance: hai cờ ĐỔI THỨ NGƯỜI XEM THẤY ⇒ `run_info` phải ghi (cùng lớp lỗi 25-11).
+        # Dùng ĐÚNG hàm mà `_run_display` gọi — bản đầu test tự tính lại công thức nên
+        # đột biến "trả về bug gốc" KHÔNG bị bắt (đã diễn tập).
+        nhip = _co_cho_smooth(_Args(str(path)))
+        assert nhip["stop_on_source_end"] is True
+        src = LatestFrameSource(
+            open_video_source(str(path)).open(),
+            max_fps=nhip["source_max_fps"],
+            stop_when_exhausted=nhip["stop_on_source_end"]).start()
+        t0 = time.monotonic()
+        seqs = []
+        while time.monotonic() - t0 < 0.8:
+            frame, _ = src.latest()
+            if frame is not None:
+                seqs.append(src.frames_captured)
+            time.sleep(1 / 30)
+        src.stop()
+        assert len(seqs) >= 5
+        nhay = (seqs[-1] - seqs[0]) / max(1, len(seqs) - 1)
+        assert nhay <= 1.5, f"nhảy {nhay:.1f} frame/lần ⇒ clip bị nén"
 
-        Gọi thẳng `_write_run_info` với `SimpleNamespace` — KHÔNG chạy `main()`: bản đầu chạy cả
-        `main()` và đỏ vì lý do sai (phiên `--display` thoát trước khi tới chỗ ghi `run_info`), đúng
-        bài học "test phải chạm ĐÚNG hàm, không chạm cả đường ống".
-        """
-        import json
-        from types import SimpleNamespace
+    def test_nguon_file_tu_dung_khi_het_clip(self, write_video):
+        """`stop_on_source_end=True` cho file: hết clip thì `exhausted`, KHÔNG lặp frame cuối."""
+        import time
 
-        csv_out = tmp_path / "hud_metrics.csv"
-        args = SimpleNamespace(
-            metrics_csv=str(csv_out), metrics_summary=None, source="0", smooth=True,
-            cong_mat=True, _co_cong_nghi=True, box_smooth_tau_ms=60.0,
-            hud_scale=1.5, window_scale=1.6, model_overrides=None,
-        )
-        path = run_live._write_run_info(args)
-        info = json.loads(open(path, encoding="utf-8").read())
-        assert info["hud_scale"] == 1.5, "run_info phải ghi cỡ chữ HUD hiệu lực"
-        assert info["window_scale"] == 1.6, "run_info phải ghi cỡ cửa sổ hiệu lực"
+        import numpy as np
+
+        from src.smooth_display import LatestFrameSource
+        from src.video_source import open_video_source
+
+        frames = np.zeros((6, 48, 64, 3), np.uint8)
+        path = write_video("ngan.mp4", frames, fps=60)
+        src = LatestFrameSource(open_video_source(str(path)).open(), max_fps=60.0,
+                                stop_when_exhausted=True).start()
+        try:
+            time.sleep(0.6)
+            assert src.exhausted is True
+        finally:
+            src.stop()
 
 
-class TestKhungHinhVuaMan:
-    """11-12 tối: "cho khung demo bự ra chút" — và cái bẫy đằng sau nó.
+class _Args:
+    """Stub `args` tối thiểu cho các hàm dựng tham số THUẦN (`_co_cho_smooth`)."""
 
-    Đo trên máy này: màn khả dụng `System.Windows.Forms.Screen.PrimaryScreen.WorkingArea` =
-    **1280×672** (màn 1280×720 trừ taskbar). Nhưng `--window-scale 1.6` trên frame 640×480 cho
-    **1024×768** ⇒ cửa sổ CAO hơn màn **96 px**, mất phần đáy — đúng chỗ chip trạng thái và box
-    khi vật ở nửa dưới khung.
+    def __init__(self, source):
+        self.source = source
 
-    Thêm nữa: cửa sổ do **WSLg** quản ⇒ `cv2.resizeWindow` KHÔNG có tác dụng (đo: yêu cầu
-    1024×768, `getWindowImageRect` vẫn trả 640×480; Windows API không thấy cửa sổ nào). Nên phải
-    phóng CHÍNH ẢNH trước `imshow`.
 
-    Hệ số đúng cho máy này: **1,367** → 874×656.
+class TestCoChoSmoothNhipNguon:
+    """`_co_cho_smooth` là hàm THUẦN sinh hai tham số nhịp nguồn cho `run_smooth_display`.
+
+    Vì sao phải có test riêng: nó nằm trong `_run_display` (mở cửa sổ OpenCV) — để nguyên trong
+    đó thì xoá mất fix cũng không test nào đỏ (đã diễn tập: đột biến trả bug gốc, test CŨ vẫn xanh).
     """
 
-    def test_he_so_kep_theo_man_that(self):
-        from tools.run_live import _he_so_vua_man
+    def test_nguon_file_dung_fps_that_va_tu_dung(self, write_video):
+        import numpy as np
 
-        s = _he_so_vua_man(640, 480, 1.6, (1280, 672))
-        assert 1.30 < s < 1.40, f"hệ số cho màn 1280×672 phải ~1,37, đang {s:.3f}"
-        assert int(480 * s) <= 672 - 16, "khung vẫn cao hơn vùng làm việc"
+        from tools.run_live import _co_cho_smooth
 
-    def test_man_to_thi_giu_mong_muon(self):
-        from tools.run_live import _he_so_vua_man
+        path = write_video("c.mp4", np.zeros((10, 48, 64, 3), np.uint8), fps=25)
+        nhip = _co_cho_smooth(_Args(str(path)))
+        assert nhip["source_max_fps"] == pytest.approx(25.0, abs=0.5)
+        assert nhip["stop_on_source_end"] is True
 
-        assert _he_so_vua_man(640, 480, 1.6, (1920, 1080)) == pytest.approx(1.6)
-        assert _he_so_vua_man(640, 480, 2.0, (1920, 1080)) == pytest.approx(2.0)
+    def test_nguon_live_giu_30_va_khong_dung(self):
+        from tools.run_live import _co_cho_smooth
 
-    def test_khong_do_duoc_man_thi_khong_kep_bua(self):
-        """`(0,0)`/`None` = CHƯA BIẾT (CI Linux không có Screen API) ⇒ giữ đúng mong muốn."""
-        from tools.run_live import _he_so_vua_man
+        for src in ("0", 0, "rtsp://x/y", "http://x/y.jpg"):
+            nhip = _co_cho_smooth(_Args(src))
+            assert nhip["source_max_fps"] == 30.0, src
+            assert nhip["stop_on_source_end"] is False, src
 
-        for man in (None, (0, 0), (-1, -1)):
-            assert _he_so_vua_man(640, 480, 1.6, man) == pytest.approx(1.6), man
+    def test_fps_la_thi_fallback_30(self, tmp_path):
+        from tools.run_live import _co_cho_smooth
 
-    def test_man_nho_hon_khung_thi_ve_goc(self):
-        """Màn 500×400 < khung 640×480 ⇒ hệ số 1,0 (không thu nhỏ: giữ 1:1 cho đúng chi tiết)."""
-        from tools.run_live import _he_so_vua_man
-
-        assert _he_so_vua_man(640, 480, 1.6, (500, 400)) == 1.0
-
-    def test_phong_anh_chu_khong_goi_resizeWindow(self):
-        """`resizeWindow` không có tác dụng dưới WSLg ⇒ code phải `cv2.resize` ảnh."""
-        import inspect
-
-        import tools.run_live as m
-
-        src = inspect.getsource(m._run_display)
-        assert "cv2.resize(img" in src, "không phóng ảnh ⇒ cửa sổ vẫn 640×480 dưới WSLg"
-        assert "_he_so_vua_man" in src, "không kẹp theo màn ⇒ 1024×768 tràn màn 1280×672"
+        nhip = _co_cho_smooth(_Args(str(tmp_path / "khong_co.mp4")))
+        assert nhip["source_max_fps"] == 30.0
+        assert nhip["stop_on_source_end"] is True

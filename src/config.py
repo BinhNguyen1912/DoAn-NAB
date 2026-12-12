@@ -29,6 +29,8 @@ DEFAULTS = {
     "record_fps": None,            # None → lấy từ nguồn (headless) / 30 (display)
     "metrics_csv": None,
     "metrics_summary": None,
+    # 05-12: JSONL trace ghép ảnh→kết quả→lần vẽ (chỉ đường `--smooth`). None = tắt.
+    "box_trace": None,
     "max_frames": None,
     # Tối ưu tốc độ (tuỳ chọn): reset + chọn lại bbox mỗi N frame.
     # None = tắt. Đo thật: N=3 → 2.2x nhanh hơn, IoU sau che 0.969 vs 0.981.

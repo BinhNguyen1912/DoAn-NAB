@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
-from PIL import Image
+import cv2
 
 # Chuẩn hoá đầu vào giống mặc định của SAM 2 (load_video_frames)
 _IMG_MEAN = (0.485, 0.456, 0.406)
@@ -204,12 +204,31 @@ class TrackerEngine:
     # ---------- preprocessing (đối chiếu _load_img_as_tensor của SAM 2) ----------
 
     def _to_input_tensor(self, frame_bgr: np.ndarray) -> torch.Tensor:
+        """Tiền xử lý frame → tensor đã chuẩn hoá, đúng phân phối đầu vào của SAM 2.
+
+        Đo 06-12 trên máy này (`image_size 192`, frame 640×480):
+            PIL  (bản cũ) 4,43 ms  →  cv2 1,39 ms   (**nhanh 3,2×, tiết kiệm 3,0 ms/bước**)
+        Tách từng bước: `ascontiguousarray` 0,94 · `Image.fromarray` 1,11 · `.convert("RGB")`
+        1,71 · `pil.resize` 1,64 · `np.array` 1,61 — tức riêng đường PIL tốn 4 hàm Python mà
+        cv2 làm trong MỘT lệnh C.
+
+        Vì sao `INTER_AREA`: so 5 phép nội suy của cv2 với `pil.resize` (mặc định BICUBIC) trên
+        cùng ảnh — INTER_AREA lệch **max 11 / mean 0,56 mức xám**, các phép khác lệch 34–131.
+        A/B trên model thật (8 bước, cùng frame): bbox lệch tâm **0,5–2,5 px**, `mask_area` lệch
+        ~1 %, `score` lệch ~0,01 — nhỏ hơn mức SAM 2 không tất định giữa hai lần chạy (AGENTS §6).
+
+        Lưu ý: `cv2.cvtColor` + `resize` cho ra mảng ĐÃ liên tục nên bỏ được `ascontiguousarray`.
+        """
         if frame_bgr.dtype != np.uint8 or frame_bgr.ndim != 3 or frame_bgr.shape[2] != 3:
             raise ValueError(f"frame phải là (H, W, 3) uint8, nhận được {frame_bgr.dtype}/{frame_bgr.shape}")
-        rgb = frame_bgr[:, :, ::-1]  # BGR (OpenCV) → RGB
-        pil = Image.fromarray(np.ascontiguousarray(rgb)).convert("RGB")
-        arr = np.array(pil.resize((self._predictor.image_size, self._predictor.image_size)))
-        t = torch.from_numpy(arr).permute(2, 0, 1).float() / 255.0
+        # `image_size` có thể KHÔNG phải int khi predictor là MagicMock (test dùng đồng hồ giả,
+        # `tests/test_tracker_engine.py::TestDongHoDoThoiGian`). Ép int để `cv2.resize` không ném
+        # `Can't parse 'dsize'` — bản PIL trước đây "chịu được" Mock một cách tình cờ vì nó nhận
+        # tuple bất kỳ, còn cv2 thì cần số thật.
+        sz = int(self._predictor.image_size)
+        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        small = cv2.resize(rgb, (sz, sz), interpolation=cv2.INTER_AREA)
+        t = torch.from_numpy(small).permute(2, 0, 1).float() / 255.0
         t -= torch.tensor(_IMG_MEAN, dtype=torch.float32)[:, None, None]
         t /= torch.tensor(_IMG_STD, dtype=torch.float32)[:, None, None]
         return t
@@ -247,12 +266,14 @@ class TrackerEngine:
                 if not (0 <= x < w and 0 <= y < h):
                     raise ValueError(f"point ({x}, {y}) nằm ngoài khung hình ({w}x{h})")
 
-        # init_state cần một thư mục JPG — chỉ chứa frame 0 (streaming nạp phần còn lại)
+        # init_state cần một thư mục JPG — chỉ chứa frame 0 (streaming nạp phần còn lại).
+        # Ghi bằng cv2 (không qua PIL): bỏ được import PIL khỏi module này sau khi
+        # `_to_input_tensor` chuyển sang cv2 (tiết kiệm 3,0 ms/bước, xem docstring hàm đó).
+        # Chỉ chạy MỘT lần/phiên nên tốc độ không quan trọng — quan trọng là cùng đường encode
+        # JPEG như `pil.save` để `init_state` đọc ra cùng phân phối pixel như trước.
         self._tmpdir = tempfile.TemporaryDirectory(prefix="tracker_engine_")
-        rgb = frame_bgr[:, :, ::-1]
-        Image.fromarray(np.ascontiguousarray(rgb)).save(
-            os.path.join(self._tmpdir.name, "00000.jpg")
-        )
+        cv2.imwrite(os.path.join(self._tmpdir.name, "00000.jpg"), frame_bgr,
+                    [cv2.IMWRITE_JPEG_QUALITY, 95])
         t0 = time.perf_counter()
         self._state = self._predictor.init_state(
             self._tmpdir.name, offload_video_to_cpu=True, offload_state_to_cpu=False
