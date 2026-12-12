@@ -186,3 +186,49 @@ class TestChonCameraIndex:
     def test_target_demoip_dat_cam_index(self):
         run_sh = (ROOT / "run").read_text(encoding="utf-8")
         assert "CAM_INDEX" in run_sh, "`run` không hỗ trợ CAM_INDEX ⇒ phải sửa tay mỗi lần"
+
+
+class TestCameraIndexNamTrongNhanhDemoip:
+    """`CAM_INDEX` phải nằm trong nhánh `demoip)`, KHÔNG phải `demoip-reid)`.
+
+    Vì sao có test này: bản đầu tôi chèn nhầm vào `demoip-reid)` ⇒ `./run demoip` chạy bình
+    thường (không lỗi) nhưng **không hề đọc camera đã lưu**, im lặng dùng index 0. Triệu chứng
+    đúng như cũ: đen. Test này khoá ĐÚNG NHÁNH, không chỉ khoá "chuỗi có xuất hiện trong file".
+    """
+
+    @staticmethod
+    def _nhanh(ten: str) -> str:
+        """Nội dung một nhánh `case` của `run` (từ `  <ten>)` tới `    ;;`)."""
+        s = (ROOT / "run").read_text(encoding="utf-8")
+        dau = f"  {ten})\n"
+        assert dau in s, f"không thấy nhánh {ten}) trong run"
+        return s.split(dau, 1)[1].split("    ;;", 1)[0]
+
+    def test_demoip_doc_camera_da_luu(self):
+        khoi = self._nhanh("demoip")
+        assert "camera_index" in khoi, "nhánh demoip) không đọc data/.camera_index"
+        assert "camera index=" in khoi, "nhánh demoip) không in camera đang dùng"
+
+    def test_demoip_co_canh_bao_anh_toi(self):
+        """Phải kiểm **nội dung** cảnh báo, không chỉ tên biến.
+
+        Bản đầu tôi khoá `"_sang" in khoi` ⇒ đột biến "đổi tên biến" vẫn XANH (đã đo: Đ2 xanh),
+        tức test không chứng minh được là cảnh báo còn chạy. Khoá câu chữ người dùng SẼ ĐỌC.
+        """
+        khoi = self._nhanh("demoip")
+        assert "ẢNH RẤT TỐI" in khoi, "nhánh demoip) không cảnh báo ảnh tối ⇒ lại đen mà không biết vì sao"
+        assert "Nắp trượt" in khoi, "cảnh báo thiếu bước kiểm nắp che camera"
+        assert "./run cam" in khoi, "cảnh báo không chỉ đường dò camera"
+
+    def test_demoip_reid_cung_doc_camera(self):
+        """`demoip-reid` cũng phải dùng camera đã lưu (nhất quán), nhưng KHÔNG cần cảnh báo sáng."""
+        khoi = self._nhanh("demoip-reid")
+        assert "camera_index" in khoi, "demoip-reid) không đọc camera đã lưu"
+
+    def test_target_cam_ghi_file(self):
+        khoi = self._nhanh("cam")
+        assert ".camera_index" in khoi, "target cam không ghi file cấu hình"
+        assert "cam_relay.sh\" stop" in khoi or "cam_relay.sh stop" in khoi, (
+            "target cam phải DỪNG relay trước khi dò — không thì relay đang giữ cam ⇒ mọi index "
+            "khác trả 'KHONG MO DUOC' và kết quả dò sai"
+        )

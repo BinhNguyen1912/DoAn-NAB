@@ -302,11 +302,46 @@ EOF
     ;;
   demoip)
     activate_env
-    bash scripts/cam_relay.sh start
+    # 12-12: CAMERA INDEX, đọc từ `data/.camera_index` (do `./run cam N` ghi).
+    # Vì sao cần: người dùng có 2 camera. Đo trên Windows: camera laptop bị CHE trả mean **0,0**
+    # (đen tuyệt đối), camera RỜI trả **146**. Nếu relay luôn mở index 0 thì demo đen mà không ai
+    # biết vì sao. Thứ tự ưu tiên: env CAM_INDEX > file đã lưu > 0.
+    if [ -z "${CAM_INDEX:-}" ] && [ -f "$ROOT/data/.camera_index" ]; then
+      CAM_INDEX="$(tr -d ' \r\n' < "$ROOT/data/.camera_index" 2>/dev/null)"
+    fi
+    CAM_INDEX="${CAM_INDEX:-0}"
+    echo "[demoip] camera index=${CAM_INDEX}  (đổi: ./run cam N)"
+    CAM_INDEX="$CAM_INDEX" bash scripts/cam_relay.sh start
     # Dùng ẢNH JPEG RỜI thay vì luồng MJPEG: đo 05-11-2026 → MJPEG read() 30,2 ms/frame
     # vs snapshot 8,4 ms/frame (cùng relay, cùng 640x480).
     _url="$(bash scripts/cam_relay.sh snapurl)"
     echo "[demoip] nguồn: ${_url} (ảnh JPEG rời — rẻ hơn MJPEG ~22 ms/frame)"
+
+    # KIỂM CAMERA CÓ HÌNH THẬT, không chỉ "relay sống": đo được relay báo serving=true + w=640
+    # trong khi ảnh ĐEN TUYỆT ĐỐI (mean 0,0) vì bị che/app khác giữ. Cảnh báo, không chặn (phòng
+    # tối là ca hợp lệ) — nhưng phải nói RÕ phải kiểm gì, thay vì để người dùng ngồi nhìn cửa sổ đen.
+    _sang="$("$PYTHON" - "$_url" <<'PYEOF_SANG' 2>/dev/null
+import sys, urllib.request
+import numpy as np
+import cv2
+try:
+    d = urllib.request.urlopen(sys.argv[1], timeout=6).read()
+    a = cv2.imdecode(np.frombuffer(d, np.uint8), cv2.IMREAD_COLOR)
+    print("ok" if a is not None and a.mean() > 20 else "den")
+except Exception:
+    print("loi")
+PYEOF_SANG
+)"
+    if [ "$_sang" = "den" ]; then
+      echo
+      echo "[demoip] ⚠ ẢNH RẤT TỐI (mean ≤ 20) — cửa sổ sẽ gần như đen. Kiểm:"
+      echo "           1. Nắp trượt che camera (cạnh trên màn hình) đã MỞ?"
+      echo "           2. App khác giữ cam? (Teams/Zoom/Zalo/Discord/Chrome)"
+      echo "           3. Chọn SAI camera?  →  ./run cam   (dò camera CÓ HÌNH)"
+      echo "                                 ./run cam 1 (camera rời)"
+      echo "         Camera đang dùng: index ${CAM_INDEX}"
+      echo
+    fi
     if ! bash scripts/cam_relay.sh status >/dev/null 2>&1; then
       echo "[demoip] relay chưa sẵn sàng — xem hướng dẫn ở trên (./run relay start)."
       exit 1
@@ -519,12 +554,42 @@ EOF
     # ⚠ @320 + re-ID ĐÃ THỬ VÀ BỊ BÁC (11-12): mask BỊA 46 015 / 43 497 px ở f270/f300 nơi GT RỖNG.
     # Đừng "nâng 320 cho nét hơn" — nó chậm 2,6× (361 vs 138 ms) VÀ bịa mask.
     activate_env
-    # 12-12: CAMERA INDEX. Người dùng có **camera RỜI** cắm ngoài ⇒ camera laptop (index 0) bị che
-    # kín, trả ảnh ĐEN TUYỆT ĐỐI (đo: mean 0,0) trong khi camera rời là **index 1** (mean 146).
-    # Thiếu dòng này thì relay luôn mở index 0 và chạy lại bao nhiêu lần cũng đen — đúng ca mất
-    # thời gian 12-12. Đặt: CAM_INDEX=1 ./run demoip   (mặc định 0 = webcam laptop)
-    CAM_INDEX="${CAM_INDEX:-0}" bash scripts/cam_relay.sh start
+    CAM_INDEX="${CAM_INDEX:-$(cat "$ROOT/data/.camera_index" 2>/dev/null || echo 0)}" \
+      bash scripts/cam_relay.sh start
     _url="$(bash scripts/cam_relay.sh snapurl)"
+
+    # 12-12: KIỂM CAMERA CÓ HÌNH THẬT, không chỉ "relay sống". Đo được: relay báo `serving: true`
+    # và `w: 640` trong khi ảnh là ĐEN TUYỆT ĐỐI (mean 0,0) vì camera bị che/app khác giữ. Không
+    # kiểm thì người dùng ngồi chờ một cửa sổ đen và không biết vì sao. Cảnh báo (không chặn) vì
+    # vẫn có thể là phòng tối — người dùng tự quyết định.
+    _sang="$("$PYTHON" - "$_url" <<'PYEOF_SANG' 2>/dev/null
+import sys, urllib.request
+import numpy as np
+import cv2
+try:
+    d = urllib.request.urlopen(sys.argv[1], timeout=6).read()
+    a = cv2.imdecode(np.frombuffer(d, np.uint8), cv2.IMREAD_COLOR)
+    print("ok" if a is not None and a.mean() > 20 else "den")
+except Exception:
+    print("loi")
+PYEOF_SANG
+)"
+    case "$_sang" in
+      ok) : ;;
+      den)
+        echo
+        echo "[demoip] ⚠ ẢNH CAMERA RẤT TỐI (mean ≤ 20) — cửa sổ sẽ gần như đen."
+        echo "         Kiểm theo thứ tự:"
+        echo "           1. Nắp trượt che camera (cạnh trên màn hình) đã MỞ chưa?"
+        echo "           2. App khác đang giữ cam? (Teams/Zoom/Zalo/Discord/Chrome)"
+        echo "           3. Đang chọn SAI camera?  →  ./run cam        (dò camera có hình)"
+        echo "                                      ./run cam 1      (dùng camera rời)"
+        echo "         Camera đang chọn: index ${CAM_INDEX}"
+        echo
+        ;;
+      *) echo "[demoip] (không đọc được ảnh để kiểm độ sáng — bỏ qua bước kiểm)" ;;
+    esac
+
     if ! bash scripts/cam_relay.sh status >/dev/null 2>&1; then
       echo "[demoip-reid] relay chưa sẵn sàng — chạy ./run relay start"
       exit 1
@@ -554,6 +619,52 @@ EOF
       --metrics-summary "data/demoip_reid_${_stamp}_summary.json" \
       ${_con_lai[@]+"${_con_lai[@]}"}
     ;;
+  cam)
+    # 12-12: chọn CAMERA và GHI NHỚ, để `./run demoip` tự dùng mà không phải gõ prefix.
+    #
+    # Lý do có target này: người dùng có 2 camera (laptop index 0, rời index 1). Đo được camera
+    # laptop bị che trả mean **0,0** (đen tuyệt đối) còn camera rời trả **146** — nhưng `CAM_INDEX=1
+    # ./run demoip` phải gõ lại mỗi lần và rất dễ quên ⇒ lại đen, lại mất thời gian.
+    #
+    #   ./run cam            → liệt kê camera ĐANG có hình (dò index 0..4, bỏ frame warmup)
+    #   ./run cam 0          → chọn + lưu camera laptop
+    #   ./run cam 1          → chọn + lưu camera rời
+    activate_env
+    CFG="$ROOT/data/.camera_index"
+    if [ $# -eq 0 ]; then
+      # PHẢI dừng relay trước khi dò: relay đang GIỮ camera ⇒ mọi index khác trả "KHONG MO DUOC",
+      # riêng index nó giữ trả ảnh (có thể đen nếu nắp che) ⇒ kết quả dò SAI. Đây đúng ca đã gặp
+      # 12-12: dò ra "idx=0 đen, 1..4 không mở được" trong khi camera laptop vẫn tốt.
+      if bash "$ROOT/scripts/cam_relay.sh" status >/dev/null 2>&1; then
+        echo "[cam] tạm dừng relay để nhả camera…"
+        bash "$ROOT/scripts/cam_relay.sh" stop >/dev/null 2>&1
+        sleep 3
+      fi
+      echo "[cam] đang dò camera trên Windows (index 0..4, mỗi cái 15 frame)…"
+      if ! command -v cmd.exe >/dev/null 2>&1; then
+        echo "[cam] cần WSL + môi trường Windows của relay"; exit 1
+      fi
+      _winpy="$(wslpath -u "$(cmd.exe /c "echo %LOCALAPPDATA%" 2>/dev/null | tr -d '\r')")/wincam-venv/Scripts/python.exe"
+      if [ ! -x "$_winpy" ]; then
+        echo "[cam] thiếu venv Windows. Chạy 1 lần:"
+        echo "      powershell -ExecutionPolicy Bypass -File D:\\DOAN-NAB\\tools\\setup_cam_relay.ps1"
+        exit 1
+      fi
+      "$_winpy" "$(wslpath -w "$ROOT/.scratch/quet_cam.py")" 2>/dev/null | grep -v WARN
+      echo
+      echo "[cam] chọn:  ./run cam <index>     (vd ./run cam 0)"
+      exit 0
+    fi
+    idx="$1"
+    case "$idx" in
+      ''|*[!0-9]*) echo "[cam] index phải là số, vd: ./run cam 0"; exit 2 ;;
+    esac
+    mkdir -p "$ROOT/data"
+    printf '%s\n' "$idx" > "$CFG"
+    echo "[cam] đã lưu camera index=$idx vào $CFG"
+    echo "[cam] kiểm tra: ./run cam     · chạy demo: ./run demoip"
+    ;;
+
   play)
     # 12-12 (yêu cầu người dùng): *"chạy video, cho phép tua clip để chọn vật, khi vẽ xong là
     # chạy bám vật luôn"* + *"không đụng tới luồng realtime"*.
