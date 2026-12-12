@@ -260,3 +260,52 @@ từ vị trí). Có nhánh lỗi hiện **lý do** thay vì im lặng mất tí
 
 **Gate:** lint sạch · `webtest` 125 · `npm run build` OK · **e2e PASS 78/78** (trước 75) ·
 pytest API xanh. Commit `1c170ad`.
+
+---
+
+## Chốt: việc chọn tiếp theo (người dùng giao quyết)
+
+Trong 3 việc còn lại, tôi chọn **chặn kéo slider làm nghẽn server** — vì nó là việc **duy nhất có
+thể làm chết buổi demo**, hai việc kia chỉ chậm:
+
+| việc | đánh giá | quyết |
+|---|---|---|
+| Tăng tốc upload | `run_live` không có LK ⇒ mask cũ 2/3 frame, sai khi chấm mIoU | **KHÔNG làm** |
+| Cache ảnh preview | chỉ chậm; lưới ảnh vừa thêm đã giảm nhu cầu kéo | để sau |
+| **Kéo slider nghẽn server** | **4K: 153,8 ms + 32 MB RAM/request, 30 request/giây kéo ⇒ threadpool 40 token nghẽn ⇒ `GET /api/jobs` (poll 1 s) chậm ⇒ UI đứng** | **LÀM** |
+
+### Đo trước khi sửa
+| cấu hình | thời gian | JPEG | RAM/request |
+|---|---|---|---|
+| 4K, **không** resize | 149,5 ms | **5 276 KB** | **+32 MB** |
+| 4K, resize ≤ 960 | 147,2 ms | 175 KB | — |
+
+**Đọc đúng số này:** resize **KHÔNG làm nhanh** (chênh nằm trong nhiễu — nút thắt là mở file +
+decode 4K, không phải encode). Nó cứu **dung lượng 30×** và **RAM**. Muốn nhanh thì phải **cắt số
+request** ⇒ debounce. Comment trong code đã sửa để không hứa "nhanh hơn".
+
+### Bốn tầng đã sửa (thiếu một tầng là lỗi im lặng)
+1. `cv2_probe.PREVIEW_MAX_SIDE = 960`; `max_side=0` để **tắt** (giữ hành vi cũ).
+2. `route preview` trả header `X-Video-Width/Height` = cỡ **VIDEO GỐC**. **Bắt buộc**: ô chọn tính
+   bằng pixel gốc (service kiểm bằng `probe_size`); nếu UI lấy `naturalWidth` (= cỡ ảnh đã co) thì
+   trên video 4K ô lệch **4×** — và lỗi đó **im lặng**: ảnh trông đúng, ô vẽ đúng chỗ người dùng
+   thấy, chỉ bbox gửi lên là sai.
+3. `SelectionCanvas` đọc header đó (HEAD trước khi gán `src`, lùi về `naturalWidth` nếu server cũ).
+   Thêm `onerror` handler: trước đây preview lỗi ⇒ hiện "Đang tải khung hình…" **vĩnh viễn** ⇒
+   người dùng tưởng app treo.
+4. `FrameTimeline` debounce **120 ms**; nút ±1/±10 đi **ngay** (một cú bấm = một request).
+
+### Logic đặt ở đâu — và vì sao
+Debounce nằm ở `timeline.taoBoGop` (**hàm thuần**), không trong component: repo **không có**
+`@testing-library/react`/jsdom (kiểm `web/package.json`) ⇒ logic trong component là **logic không
+ai canh**. Test đầu tiên tôi viết bằng testing-library đã **đỏ** vì đúng lý do đó.
+
+### Kiểm chứng
+- **+4 test vitest** (129 tổng): "30 lần kéo → **1** request", "huỷ hẹn cũ", "`huy()` thắng cú kéo
+  dở", "gọi lại sau khi đã chạy thì hẹn mới".
+- **+2 test HTTP**: resize đúng (cạnh dài ≤ 960) **và** header cỡ gốc `1200×300`; `max_side=0` thì
+  **không** resize.
+- **Diễn tập ĐỎ 2/2**, checksum khôi phục trùng.
+
+**Gate:** lint sạch · `webtest` **129 passed** · `npm run build` OK · **e2e PASS** · pytest API xanh.
+Commit `08b4b3c`.
