@@ -675,3 +675,101 @@ video {
   border-radius: 6px;
   padding: 1px 6px;
 }
+
+/* ------------------------------------------------------------------ thanh tua (12-12)
+   Yêu cầu người dùng: *"khi video có các thanh tương tác với video như tua qua gì đó ... để tìm
+   frame có vật"*.
+
+   ⚠ Phải đặt CSS cho nút: mặc định của trình duyệt (`font-size: 13.3px`, padding 1px 6px) cộng
+   `min-width` tự động làm hàng nút RỘNG HƠN cột ⇒ cột giãn ⇒ `canvas { width: 100% }` đổi kích
+   thước GIỮA LÚC KÉO CHUỘT. E2E bắt được: ô chọn ra 24×24 thay vì 48×48 (đúng một nửa). Nên
+   `.timeline-controls` phải `flex-wrap` và nút phải nhỏ, cố định. */
+.timeline {
+  margin-bottom: 10px;
+}
+.timeline-label {
+  display: block;
+  font-size: 13px;
+  color: var(--muted, #8b93a1);
+  margin-bottom: 6px;
+}
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* Chặn tràn: không có dòng này thì hàng nút đẩy cột rộng ra (xem ghi chú trên). */
+  min-width: 0;
+}
+.timeline-controls input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: #ffd400;
+}
+.timeline-controls button {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 7px;
+  min-width: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line, #2a2f3a);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.timeline-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.timeline-pos {
+  margin: 6px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 12-12: thanh tua phải KHÔNG được nới rộng cột chứa canvas.
+   Đo bằng E2E: thêm thanh tua (chưa CSS) làm `canvas` (width:100%) đổi cỡ giữa lúc kéo chuột ⇒ ô
+   chọn ra 24×24 thay vì 48×48 (đúng một nửa). Nguyên nhân: `input[type=range]` có bề rộng MẶC ĐỊNH
+   ~129px cứng + 4 nút với padding mặc định ⇒ hàng nút rộng hơn cột ⇒ grid `minmax(340px,1fr)`
+   giãn ra. Ba khoá dưới đây giữ mọi thứ trong bề rộng cột có sẵn. */
+.timeline,
+.timeline-controls {
+  min-width: 0;
+  max-width: 100%;
+}
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.timeline-controls input[type='range'] {
+  flex: 1 1 0;
+  /* Bề rộng mặc định của range là 129px CỨNG — `flex-basis: 0` một mình không thắng được nó. */
+  width: 100%;
+  min-width: 0;
+}
+.timeline-controls button {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--line, #2a2f3a);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.timeline-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.timeline-label {
+  display: block;
+  font-size: 13px;
+  color: var(--muted, #8b93a1);
+  margin-bottom: 6px;
+}
+.timeline-pos {
+  margin: 6px 0 0;
+  font-variant-numeric: tabular-nums;
+}

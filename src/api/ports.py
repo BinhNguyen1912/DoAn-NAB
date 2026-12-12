@@ -83,6 +83,14 @@ class VideoProbe(Protocol):
     def frame_jpeg(self, path: Path, index: int = 0) -> bytes | None:
         """Ảnh JPEG của frame thứ `index`, None nếu không đọc được."""
 
+    def probe_info(self, path: Path) -> dict | None:
+        """Thông tin để dựng THANH TUA: dict gồm frames, fps, width, height; None nếu không đọc được.
+
+        Cần riêng khỏi `probe_size` vì UI cần BIẾT CÓ BAO NHIÊU FRAME mới vẽ được slider; thiếu số
+        đó thì chỉ còn cách đoán, mà đoán sai thì slider nhảy tới frame không tồn tại.
+        Trả None (KHÔNG trả 0) khi không đọc được — số 0 sẽ bị UI đọc thành "video rỗng".
+        """
+
 
 @runtime_checkable
 class FrameSource(Protocol):

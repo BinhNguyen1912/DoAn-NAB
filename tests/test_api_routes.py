@@ -71,12 +71,17 @@ class TestGetVaLietKe:
         job_id = _upload(client).json()["job_id"]
 
         body = client.get(f"/api/jobs/{job_id}").json()
+        # 12-12: `video` thêm vào hợp đồng để UI dựng THANH TUA (số frame thật). Khoá đúng shape
+        # để lần sau thêm field mà quên cập nhật test này thì đỏ ngay — đó là mục đích của nó.
         assert set(body) == {
             "job_id", "state", "progress", "message", "created_at",
-            "bbox", "artifacts", "summary",
+            "bbox", "artifacts", "summary", "video",
         }
         assert body["state"] == "uploaded"
         assert body["summary"] is None
+        # Fixture upload là video GIẢ (vài byte) ⇒ KHÔNG đọc được thông tin ⇒ phải là null,
+        # KHÔNG được là dict rỗng hay zeros (UI đọc 0 frame sẽ vẽ slider 1 nấc).
+        assert body["video"] is None
 
     @pytest.mark.parametrize("job_id", [
         "20260101-000000-abcdef",     # đúng định dạng nhưng không tồn tại
@@ -125,6 +130,41 @@ class TestPreview:
         r = real.get(f"/api/jobs/{job_id}/preview")
         assert r.status_code == 200
         assert r.content[:2] == b"\xff\xd8"
+
+    def test_video_info_dem_dung_so_frame(self, api_settings, fs_store, fake_runner,
+                                         write_video, tmp_path):
+        """`probe_info` phải trả SỐ FRAME THẬT — đây là số nấc của thanh tua.
+
+        Vì sao test hành vi chứ không chỉ shape: nếu `CAP_PROP_FRAME_COUNT` trả 0 (file hỏng) mà ta
+        vẫn trả dict `{"frames": 0}`, UI sẽ vẽ slider 1 nấc và người dùng tưởng video rỗng. Đo trên
+        `data/clip_be2.mp4`: `CAP_PROP_FRAME_COUNT` = 444 = đếm bằng cách đọc hết ⇒ tin được.
+        """
+        from src.api.adapters import Cv2VideoProbe
+
+        real = _client_with(api_settings, fs_store, fake_runner, Cv2VideoProbe())
+        frames = np.full((7, 48, 64, 3), 90, np.uint8)
+        video = write_video(tmp_path / "v.mp4", frames, fps=10)
+        job_id = _upload(real, content=video.read_bytes()).json()["job_id"]
+
+        body = real.get(f"/api/jobs/{job_id}").json()
+        info = body["video"]
+        assert info is not None, "video thật mà không đọc được thông tin ⇒ UI không có thanh tua"
+        assert info["frames"] == 7, f"phải đúng 7 frame, đang là {info['frames']}"
+        assert info["width"] == 64 and info["height"] == 48
+        assert info["fps"] > 0
+
+    def test_video_info_video_hong_tra_none_khong_tra_0(self, api_settings, fs_store,
+                                                        fake_runner):
+        """File rác: phải là `null` (UI ẩn slider), KHÔNG được là `frames: 0`.
+
+        Bẫy "0 ≠ chưa đo" của AGENTS §6: `0` frame bị UI đọc thành "video rỗng" và nó vẽ slider
+        1 nấc — người dùng thấy thanh tua nhưng không tua được, không biết vì sao.
+        """
+        from src.api.adapters import Cv2VideoProbe
+
+        real = _client_with(api_settings, fs_store, fake_runner, Cv2VideoProbe())
+        job_id = _upload(real, content=b"khong-phai-video").json()["job_id"]
+        assert real.get(f"/api/jobs/{job_id}").json()["video"] is None
 
     def test_preview_khong_doc_duoc_frame_tra_404(self, api_settings, fs_store, fake_runner,
                                                   make_probe):

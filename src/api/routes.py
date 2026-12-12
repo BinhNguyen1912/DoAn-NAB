@@ -35,7 +35,7 @@ APP_VERSION = "0.1.0"
 logger = logging.getLogger("doan.api.routes")
 
 
-def _to_status_response(view: JobView) -> JobStatusResponse:
+def _to_status_response(view: JobView, video: dict | None = None) -> JobStatusResponse:
     """Chuyển thực thể miền → DTO của hợp đồng API (một chiều, không phụ thuộc ngược)."""
     return JobStatusResponse(
         job_id=view.job.job_id,
@@ -46,6 +46,7 @@ def _to_status_response(view: JobView) -> JobStatusResponse:
         bbox=list(view.job.bbox) if view.job.bbox else None,
         artifacts=view.artifacts,
         summary=view.summary,
+        video=video,
     )
 
 
@@ -107,7 +108,14 @@ def build_router(service: JobService, live, sources=None) -> APIRouter:
     @router.get("/api/jobs/{job_id}", response_model=JobStatusResponse)
     def get_job(job_id: str) -> JobStatusResponse:
         """Trạng thái + tiến trình + URL artifact + summary của một job."""
-        return _to_status_response(service.status(job_id))
+        view = service.status(job_id)
+        # 12-12: thông tin cho THANH TUA. Đọc có bọc lỗi: video hỏng/đang ghi dở không được làm
+        # hỏng cả endpoint trạng thái (UI sẽ mất cả tiến trình lẫn nút bấm vì một slider).
+        try:
+            video = service.video_info(job_id)
+        except Exception:            # noqa: BLE001 — thà mất slider còn hơn mất cả trang
+            video = None
+        return _to_status_response(view, video=video)
 
     @router.get("/api/jobs/{job_id}/preview")
     def preview(job_id: str, index: int = Query(default=0, ge=0)) -> Response:

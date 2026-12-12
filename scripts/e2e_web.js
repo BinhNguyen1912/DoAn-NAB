@@ -112,6 +112,53 @@ async function waitJobState(page, wanted, timeout = 240000) {
   })
   check('canvas đúng kích thước video gốc', size.w === 160 && size.h === 120, JSON.stringify(size))
 
+  // 4b. THANH TUA (12-12, yêu cầu người dùng: "thanh tương tác như tua qua ... để tìm frame có vật")
+  // Phải kiểm 4 điều, mỗi điều là một cách tính năng chết trong im lặng:
+  //   (a) thanh tua CÓ hiện ⇒ backend trả `video.frames` (nếu null thì component tự ẩn, "không lỗi")
+  //   (b) nhãn nói "frame N / tổng" ⇒ người dùng biết mình đang ở đâu
+  //   (c) kéo slider ĐỔI ẢNH thật (so bytes ảnh trước/sau) — không đổi ảnh thì nút vô dụng
+  //   (d) canvas vẫn đúng cỡ sau khi tua ⇒ không remount làm lệch toạ độ chọn ô
+  const timelineVisible = await page.getByTestId('frame-timeline').isVisible().catch(() => false)
+  check('video thật ⇒ HIỆN thanh tua (backend trả được số frame)', timelineVisible)
+
+  if (timelineVisible) {
+    const nhan0 = await page.getByTestId('frame-label').innerText()
+    check('nhãn thanh tua nói rõ frame hiện tại / tổng', /^frame \d+ \/ \d+/.test(nhan0), nhan0)
+
+    const anhTruoc = await page.locator('canvas').screenshot()
+    await page.locator('#frame-range').fill('5')
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="frame-label"]')?.textContent?.startsWith('frame 5 '),
+      null,
+      { timeout: 5000 },
+    ).catch(() => {})
+    const nhanSau = await page.getByTestId('frame-label').innerText()
+    check('kéo thanh tua đổi số frame đang xem', nhanSau.startsWith('frame 5 '), `trước: ${nhan0} → sau: ${nhanSau}`)
+
+    await page.waitForFunction(
+      () => !document.body.innerText.includes('Đang tải khung hình'),
+      null,
+      { timeout: 15000 },
+    )
+    const anhSau = await page.locator('canvas').screenshot()
+    check('kéo thanh tua ĐỔI ẢNH thật (không chỉ đổi số)', !anhTruoc.equals(anhSau))
+
+    const size2 = await page.evaluate(() => {
+      const c = document.querySelector('canvas')
+      return { w: c.width, h: c.height }
+    })
+    check('canvas vẫn đúng cỡ video sau khi tua (không remount lệch)', size2.w === 160 && size2.h === 120,
+      JSON.stringify(size2))
+
+    // trả về frame 0 để bước kéo chuột dưới đây chạy trên ảnh như trước khi thêm tính năng
+    await page.locator('#frame-range').fill('0')
+    await page.waitForFunction(
+      () => !document.body.innerText.includes('Đang tải khung hình'),
+      null,
+      { timeout: 15000 },
+    )
+  }
+
   // 5. kéo chuột chọn bbox
   const rect = await page.locator('canvas').boundingBox()
   const at = (fx, fy) => ({ x: rect.x + rect.width * fx, y: rect.y + rect.height * fy })

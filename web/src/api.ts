@@ -48,6 +48,22 @@ export interface JobSummary {
   reacquired_count?: number
 }
 
+/**
+ * Thông tin video gốc — nền của THANH TUA (`FrameTimeline`).
+ *
+ * `null` = backend KHÔNG đọc được video (file hỏng/đang ghi). Phải phân biệt với `frames: 0`:
+ * số 0 mà đem vẽ slider thì ra thanh tua 1 nấc, người dùng kéo không có gì xảy ra mà không biết
+ * vì sao (bẫy "0 ≠ chưa đo", AGENTS §6).
+ */
+export interface VideoInfo {
+  /** Tổng số frame THẬT (`CAP_PROP_FRAME_COUNT`). Số nấc của slider là `frames - 1`. */
+  frames: number
+  /** fps DANH NGHĨA — video VFR có thể sai ⇒ nhãn giây chỉ là xấp xỉ, số frame mới chính xác. */
+  fps: number
+  width: number
+  height: number
+}
+
 export interface JobStatus {
   job_id: string
   state: JobState
@@ -57,6 +73,7 @@ export interface JobStatus {
   bbox: number[] | null
   artifacts: Record<string, string>
   summary: JobSummary | null
+  video: VideoInfo | null
 }
 
 export interface UploadOptions {

@@ -81,6 +81,20 @@ class SelectLiveRequest(BaseModel):
     )
 
 
+class VideoInfo(BaseModel):
+    """Thông tin video gốc để UI dựng THANH TUA (12-12, yêu cầu người dùng: "thanh tương tác như
+    tua qua ... để tìm frame có vật").
+
+    Vì sao để trong `JobStatusResponse` (poll mỗi giây) chứ không endpoint riêng: UI cần nó NGAY khi
+    job được tạo, và nó không đổi trong suốt vòng đời job ⇒ thêm 1 request nữa chỉ làm UI chậm.
+    """
+
+    frames: int = Field(gt=0, description="tổng số frame — số nấc thật của slider")
+    fps: float = Field(ge=0, description="fps danh nghĩa (VFR có thể sai; KHÔNG dùng để suy ra frames)")
+    width: int = Field(ge=0)
+    height: int = Field(ge=0)
+
+
 class JobStatusResponse(BaseModel):
     """Trạng thái đầy đủ của một job (frontend poll mỗi giây).
 
@@ -96,6 +110,11 @@ class JobStatusResponse(BaseModel):
     bbox: Optional[list[int]] = None
     artifacts: dict[str, str] = Field(default_factory=dict)
     summary: Optional[dict] = None
+    video: Optional[VideoInfo] = Field(
+        default=None,
+        description="thông tin video gốc cho thanh tua; null = KHÔNG đọc được (UI phải ẩn slider, "
+                    "không được coi là 'video 0 frame')",
+    )
 
 
 class JobListItem(BaseModel):

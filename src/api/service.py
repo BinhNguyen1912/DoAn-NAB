@@ -135,6 +135,11 @@ class JobService:
             )
         return views
 
+    def video_info(self, job_id: str) -> dict | None:
+        """Thông tin video gốc để UI dựng thanh tua (None = không đọc được, UI phải ẩn slider)."""
+        self._require(job_id)
+        return self._probe.probe_info(self._store.path(job_id))
+
     def preview(self, job_id: str, index: int = 0) -> bytes | None:
         """Ảnh JPEG một frame của video gốc; None nếu không đọc được."""
         self._require(job_id)

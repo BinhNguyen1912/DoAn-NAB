@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from 'react'
 import { createJob, health, previewUrl, selectObject, type BBox, type UploadOptions } from './api'
+import { FrameTimeline } from './components/FrameTimeline'
 import { LivePanel } from './components/LivePanel'
 import { ResultPanel } from './components/ResultPanel'
 import { SelectionCanvas } from './components/SelectionCanvas'
@@ -43,6 +44,8 @@ export default function App(): JSX.Element {
   const [jobId, setJobId] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [box, setBox] = useState<BBox | null>(null)
+  // 12-12: frame đang xem khi TUA để tìm vật. Reset về 0 mỗi lần upload.
+  const [frame, setFrame] = useState(0)
   const [error, setError] = useState<string | null>(null)
 
   const { job, error: pollError, refresh } = useJobPolling(jobId)
@@ -54,6 +57,7 @@ export default function App(): JSX.Element {
   const onUpload = async (file: File, opts: UploadOptions): Promise<void> => {
     setError(null)
     setBox(null)
+    setFrame(0)
     setJobId(null)
     setUploading(true)
     try {
@@ -119,7 +123,26 @@ export default function App(): JSX.Element {
                   <span className="step">2</span>
                   <h2>Chọn đối tượng</h2>
                 </div>
-                <SelectionCanvas src={previewUrl(jobId)} value={box} onChange={setBox} />
+                <SelectionCanvas src={previewUrl(jobId, frame)} value={box} onChange={setBox} />
+                {/* 12-12 (yêu cầu người dùng): *"khi video có các thanh tương tác với video như tua
+                    qua gì đó ... để tìm frame có vật"*.
+
+                    VỊ TRÍ: thanh tua đặt SAU canvas, không phải trước. Không phải thẩm mỹ — đây là
+                    bug E2E bắt được: đặt TRƯỚC làm ô chọn ra 24×24 thay vì 48×48 (đúng một nửa).
+                    Nguyên nhân: thêm một hàng nút phía trên đẩy canvas xuống đáy khung nhìn ⇒ trình
+                    duyệt hiện SCROLLBAR dọc ⇒ trang hẹp lại ~15px ⇒ `canvas { width: 100% }` co lại
+                    GIỮA LÚC ĐANG KÉO CHUỘT (rect đọc lúc mouseDown khác lúc mouseUp). Đặt sau canvas
+                    thì chiều cao khối không đổi trước khi canvas được vẽ ⇒ không có scrollbar mới.
+
+                    ⚠ Cũng KHÔNG đặt `key` trên `SelectionCanvas`: bản đầu tôi đặt `key` "để buộc
+                    dựng lại khi ảnh khác cỡ" — remount giữa lúc kéo làm mất mốc `mouseDown`, cũng ra
+                    24×24. Canvas tự nạp lại ảnh trong `useEffect` (theo dõi `src`). */}
+                <FrameTimeline
+                  info={job?.video ?? null}
+                  frame={frame}
+                  onFrame={setFrame}
+                  disabled={busy || done}
+                />
                 <button type="button" onClick={() => void onStart()} disabled={!box || busy || done}>
                   Bắt đầu bám
                 </button>
