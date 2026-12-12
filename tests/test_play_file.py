@@ -157,3 +157,32 @@ class TestTenCuaSoAscii:
 
         for d in _HUONG_DAN:
             assert d.isascii(), f"câu hướng dẫn có dấu (Hershey không render được): {d!r}"
+
+
+class TestChonCameraIndex:
+    """12-12: relay PHẢI nhận được camera index.
+
+    Người dùng có **camera RỜI** cắm ngoài. Đo bằng máy trên Windows (bỏ qua WSL/relay):
+        index 0 (laptop, bị che) : mean **0,0**  → đen tuyệt đối
+        index 1 (camera rời)     : mean **146,4** → có hình
+    Trước bản sửa, `cam_relay.sh` gọi `start_cam_relay.cmd ${PORT}` **không truyền camera** ⇒ relay
+    luôn mở index 0; bật lại bao nhiêu lần cũng đen, và triệu chứng đọc ra thành "camera hỏng".
+
+    Nếu ai bỏ tham số đó đi, test này ĐỎ ngay thay vì để mất cả buổi.
+    """
+
+    def test_cam_relay_truyen_camera_index(self):
+        run_sh = (ROOT / "scripts" / "cam_relay.sh").read_text(encoding="utf-8")
+        assert "_cam=" in run_sh, "cam_relay.sh không đọc CAM_INDEX ⇒ không chọn được camera"
+        dong = [d for d in run_sh.splitlines() if "start_cam_relay.cmd" in d and "Invoke-CimMethod" in d]
+        assert dong, "không thấy dòng khởi động relay"
+        assert "${_cam}" in dong[0], f"dòng khởi động relay KHÔNG truyền camera: {dong[0][:120]}"
+
+    def test_cmd_nhan_va_truyen_camera(self):
+        cmd = (ROOT / "tools" / "start_cam_relay.cmd").read_text(encoding="utf-8")
+        assert "set CAM=%~2" in cmd, "start_cam_relay.cmd không nhận tham số camera thứ 2"
+        assert "--camera %CAM%" in cmd, "start_cam_relay.cmd không truyền --camera xuống relay"
+
+    def test_target_demoip_dat_cam_index(self):
+        run_sh = (ROOT / "run").read_text(encoding="utf-8")
+        assert "CAM_INDEX" in run_sh, "`run` không hỗ trợ CAM_INDEX ⇒ phải sửa tay mỗi lần"

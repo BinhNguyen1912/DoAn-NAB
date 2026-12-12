@@ -519,7 +519,11 @@ EOF
     # ⚠ @320 + re-ID ĐÃ THỬ VÀ BỊ BÁC (11-12): mask BỊA 46 015 / 43 497 px ở f270/f300 nơi GT RỖNG.
     # Đừng "nâng 320 cho nét hơn" — nó chậm 2,6× (361 vs 138 ms) VÀ bịa mask.
     activate_env
-    bash scripts/cam_relay.sh start
+    # 12-12: CAMERA INDEX. Người dùng có **camera RỜI** cắm ngoài ⇒ camera laptop (index 0) bị che
+    # kín, trả ảnh ĐEN TUYỆT ĐỐI (đo: mean 0,0) trong khi camera rời là **index 1** (mean 146).
+    # Thiếu dòng này thì relay luôn mở index 0 và chạy lại bao nhiêu lần cũng đen — đúng ca mất
+    # thời gian 12-12. Đặt: CAM_INDEX=1 ./run demoip   (mặc định 0 = webcam laptop)
+    CAM_INDEX="${CAM_INDEX:-0}" bash scripts/cam_relay.sh start
     _url="$(bash scripts/cam_relay.sh snapurl)"
     if ! bash scripts/cam_relay.sh status >/dev/null 2>&1; then
       echo "[demoip-reid] relay chưa sẵn sàng — chạy ./run relay start"

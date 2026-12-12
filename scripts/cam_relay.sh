@@ -120,7 +120,11 @@ case "${1:-url}" in
     # Vì sao KHÔNG dùng Start-Process: `Start-Process -RedirectStandardOutput` giữ pipe của
     # powershell → lệnh trong WSL treo vô hạn (đo 04-11: `./run relay start | tail` treo >90 s).
     # Invoke-CimMethod (Win32_Process.Create) trả về ngay (1,3 s) và tiến trình con tách hẳn.
-    _ps "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='cmd.exe /c D:\\DOAN-NAB\\tools\\start_cam_relay.cmd ${PORT}'} | Out-Null" </dev/null >/dev/null 2>&1
+    # 12-12: truyền CAMERA INDEX. Người dùng có CAM RỜI ⇒ camera laptop (0) bị che kín cho ảnh
+    # đen tuyệt đối (mean 0,0) còn camera rời là index 1 (mean 146). Thiếu tham số này thì relay
+    # luôn mở index 0 và chạy lại bao nhiêu lần cũng đen — đúng ca đã mất thời gian 12-12.
+    _cam="${CAM_INDEX:-${CAMERA_INDEX:-0}}"
+    _ps "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='cmd.exe /c D:\\DOAN-NAB\\tools\\start_cam_relay.cmd ${PORT} ${_cam}'} | Out-Null" </dev/null >/dev/null 2>&1
     for _i in $(seq 1 20); do
       sleep 1
       if streaming; then
