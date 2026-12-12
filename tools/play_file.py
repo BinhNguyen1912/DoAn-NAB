@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -38,7 +39,12 @@ from src.metrics_logger import FrameRecord, MetricsLogger           # noqa: E402
 from src.tracker_engine import TrackerEngine                        # noqa: E402
 from src.visualizer import Visualizer                              # noqa: E402
 
-TEN_CUA_SO = "play_file — keo o quanh vat (tha chuot la bam)"
+# ⚠ TÊN CỬA SỔ PHẢI LÀ ASCII THUẦN. Đo 12-12: tên có dấu `—` (em dash) làm QT5 KHÔNG tạo được
+# window handle ⇒ `setMouseCallback` ném
+#   "cv2.error: (-27:Null pointer) NULL window handler in setMouseCallbackImpl"
+# trong khi tên ASCII cùng độ dài chạy bình thường. Đây là lỗi của backend QT với chuỗi non-ASCII,
+# không phải do display/Wayland — nên ĐỪNG "sửa" bằng cách bật X11 hay đổi WINDOW_* flag.
+TEN_CUA_SO = "play_file - keo o quanh vat (tha chuot la bam)"
 
 
 def _record(r) -> FrameRecord:
@@ -65,10 +71,13 @@ def _record(r) -> FrameRecord:
         mask_area=area,
     )
 
+# ⚠ PHẢI ASCII THUẦN: `cv2.putText` dùng font Hershey — KHÔNG có glyph dấu tiếng Việt, nên chữ
+# có dấu sẽ hiện thành `?` trên cửa sổ. Đây là cùng loại ràng buộc đã ghi trong `visualizer.py`
+# (chữ ASCII) và `live_tracking` (chữ HUD viết không dấu). Bản đầu tôi viết "·" và "→" ⇒ hiện lỗi.
 _HUONG_DAN = [
-    "TUA:  D / ->  tien 1s ·  A / <-  lui 1s ·  W/S  +-1 frame ·  G  nhay toi frame",
+    "TUA:  D / phai  tien 1s  |  A / trai  lui 1s  |  W/S  +-1 frame  |  G  nhay so frame",
     "BAM :  keo chuot ve o quanh vat  ->  THA CHUOT la bam NGAY tu frame do",
-    "KHAC:  R chon lai vat  ·  SPACE tam dung  ·  Q/ESC thoat",
+    "KHAC:  R chon lai vat  |  SPACE tam dung  |  Q/ESC thoat",
 ]
 
 
@@ -168,11 +177,37 @@ def main(argv=None) -> int:
     print(f"[play_file] {src_path.name}: {w}×{h} · model image_size={a.image_size} · "
           f"re-ID {'TẮT' if a.no_reid else 'BẬT'}")
     for d in _HUONG_DAN:
-        print("   " + d)
+        print("   " + d, flush=True)   # flush: không có nó thì hướng dẫn nằm trong buffer và
+                                       # người dùng thấy cửa sổ trống không biết bấm gì
 
     selector = PromptSelector(frame.shape)
+    # ⚠ QT5 (OpenCV 5.0 trên máy này, backend QT5 + Wayland) tạo window handle **BẤT ĐỒNG BỘ**:
+    # `namedWindow` chỉ đăng ký TÊN, `imshow` mới yêu cầu tạo, và handle chỉ tồn tại SAU khi vòng
+    # lặp event chạy. `waitKey(1)` là **KHÔNG ĐỦ** — đo thật: lỗi
+    #   "cv2.error: (-27:Null pointer) NULL window handler in setMouseCallbackImpl"
+    # vẫn xảy ra (người dùng gặp 12-12), trong khi cùng đoạn code chạy được ở script nhỏ.
+    #
+    # Cách chắc chắn: BƠM `imshow` + `waitKey` vài lần (mỗi lần để QT xử lý một vòng event), rồi
+    # THỬ gắn callback; nếu vẫn lỗi thì chờ tiếp. Có trần 3 s để không treo vô hạn khi máy không
+    # có display (khi đó báo lỗi rõ ràng thay vì traceback).
     cv2.namedWindow(TEN_CUA_SO, cv2.WINDOW_NORMAL)
-    cv2.setMouseCallback(TEN_CUA_SO, selector.on_mouse)
+    _gan_duoc = False
+    _t0 = time.monotonic()
+    while time.monotonic() - _t0 < 3.0:
+        cv2.imshow(TEN_CUA_SO, frame)
+        cv2.waitKey(50)                      # 50 ms: đủ cho QT xử lý event tạo cửa sổ
+        try:
+            cv2.setMouseCallback(TEN_CUA_SO, selector.on_mouse)
+            _gan_duoc = True
+            break
+        except cv2.error:
+            continue
+    if not _gan_duoc:
+        print("[-] Không mở được cửa sổ có chuột. Nguyên nhân thường gặp:")
+        print("    · Không có display (SSH / WSL không WSLg)  → thử:  ./run play <clip> --thumbs 16")
+        print("    · Backend GUI của OpenCV không hỗ trợ Wayland native (QT5 cần X11)")
+        cv2.destroyAllWindows()
+        return 4
 
     tracking = False          # đang bám chưa
     paused = True             # ở chế độ chọn thì luôn dừng hình
@@ -337,7 +372,7 @@ def _ve_thanh_tua(img, src, total: int) -> None:
 
 def _ve_huong_dan(img, bam: bool = False) -> None:
     dong = _HUONG_DAN if not bam else [
-        "DANG BAM:  R chon lai vat  ·  SPACE tam dung  ·  Q/ESC thoat",
+        "DANG BAM:  R chon lai vat  |  SPACE tam dung  |  Q/ESC thoat",
     ]
     for i, t in enumerate(dong):
         y = 20 + i * 20

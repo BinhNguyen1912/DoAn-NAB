@@ -125,3 +125,35 @@ class TestKeoOVaBamNgay:
         sel.on_mouse(cv2.EVENT_LBUTTONDOWN, 100, 100, 0, None)
         sel.on_mouse(cv2.EVENT_LBUTTONUP, 104, 104, 0, None)
         assert not sel.has_bbox(), "ô 4×4 vẫn được nhận ⇒ sẽ bám vào rác"
+
+
+class TestTenCuaSoAscii:
+    """Tên cửa sổ PHẢI là ASCII thuần.
+
+    Đo 12-12 trên máy này (OpenCV 5.0, backend **QT5**): tên chứa dấu `—` (em dash) làm QT5
+    KHÔNG tạo được window handle ⇒
+
+        cv2.error: (-27:Null pointer) NULL window handler in setMouseCallbackImpl
+
+    trong khi tên ASCII cùng độ dài chạy bình thường. Đây là lỗi của backend QT với chuỗi
+    non-ASCII, KHÔNG phải do display/Wayland — nên đừng "sửa" bằng cách ép X11 hay đổi
+    `WINDOW_*` flag (đã thử cả hai, đều không cứu).
+
+    Test này rẻ và bắt đúng lớp lỗi đó: ai đổi tên cửa sổ sang tiếng Việt có dấu ⇒ ĐỎ ngay,
+    không phải chờ đến lúc chạy mới thấy traceback.
+    """
+
+    def test_ten_cua_so_la_ascii(self):
+        from tools.play_file import TEN_CUA_SO
+
+        assert TEN_CUA_SO.isascii(), (
+            f"tên cửa sổ có ký tự non-ASCII: {TEN_CUA_SO!r} — QT5 sẽ không gắn được "
+            "setMouseCallback (lỗi 'NULL window handler')"
+        )
+
+    def test_moi_chuoi_hien_tren_cua_so_la_ascii(self):
+        """Mọi câu vẽ bằng `cv2.putText` cũng phải ASCII: font Hershey KHÔNG có glyph dấu."""
+        from tools.play_file import _HUONG_DAN
+
+        for d in _HUONG_DAN:
+            assert d.isascii(), f"câu hướng dẫn có dấu (Hershey không render được): {d!r}"
