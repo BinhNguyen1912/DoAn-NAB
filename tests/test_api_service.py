@@ -249,3 +249,72 @@ class TestDeleteVaPreview:
     def test_preview_job_khong_ton_tai(self, service):
         with pytest.raises(JobNotFound):
             service.preview("20260101-000000-abcdef")
+
+
+class TestHaiDuongLenhTachBiet:
+    """12-12: `build_command` (UPLOAD) và `build_live_worker_command` (REALTIME) phải KHÔNG lẫn nhau.
+
+    Vì sao cần: chính tôi mắc lỗi này — đo nhầm đường. Tôi chạy `tools/live_worker.py` với
+    `--max-fps 1000`, thấy 12,25 s, rồi trả lời người dùng "upload chỉ nhanh hơn 1,4×". Sai:
+    đường upload KHÔNG dùng `live_worker`, nó dùng `run_live.py` (qua `build_command`), chạy
+    `vos_every=1` (model MỖI frame) ⇒ đo thật 400 frame: **49,0 / 50,4 / 50,1 s** — CHẬM hơn
+    realtime ~3× (17,4 s), ngược hẳn kết luận ban đầu.
+
+    Hai lệnh khác nhau ở chỗ quyết định tốc độ, và đây là thứ dễ bị "sửa bên này ảnh hưởng bên
+    kia" nhất, nên khoá bằng test thay vì bằng trí nhớ:
+
+        upload    : tools/run_live.py    — KHÔNG có `--max-fps`, KHÔNG có `sleep` trong vòng lặp
+        realtime  : tools/live_worker.py — LUÔN có `--max-fps` (pace 30 fps), có LK nội suy
+    """
+
+    def test_upload_khong_co_max_fps_va_khong_dung_live_worker(self, tmp_path):
+        from src.worker import build_command
+
+        argv = build_command(tmp_path, params={}, bbox=(1, 2, 3, 4),
+                             python_exe="python", repo_root=tmp_path)
+        lenh = " ".join(argv)
+        assert "tools/run_live.py" in lenh, f"upload phải chạy run_live.py, đang là: {lenh}"
+        assert "live_worker" not in lenh, "upload KHÔNG được dùng live_worker (khác vòng lặp)"
+        assert "--max-fps" not in lenh, (
+            "upload không có --max-fps (run_live.py chạy hết tốc lực) — nếu thấy cờ này thì "
+            "hai đường đã bị trộn vào nhau, và kết luận về tốc độ/độ trễ sẽ sai"
+        )
+
+    def test_realtime_co_max_fps_va_dung_live_worker(self, tmp_path):
+        from src.worker import build_live_worker_command
+
+        argv = build_live_worker_command("0", tmp_path, repo_root=tmp_path)
+        lenh = " ".join(argv)
+        assert "tools/live_worker.py" in lenh, f"realtime phải chạy live_worker, đang là: {lenh}"
+        assert "run_live.py" not in lenh, "realtime KHÔNG được chạy run_live.py"
+        assert "--max-fps" in lenh, "realtime LUÔN có --max-fps (pace 30 fps cho mượt như camera)"
+
+    def test_duong_upload_khong_pace_theo_fps(self):
+        """Đường upload KHÔNG pace: không có `sleep(1/fps)` trong vòng phát.
+
+        ⚠ Vị trí pace KHÔNG nằm ở `run_live.py` (đó là lý do test đầu tiên của tôi khoá sai chỗ và
+        đột biến "thêm sleep" vẫn XANH): vòng đọc frame nằm trong `LatestFrameSource._loop` của
+        `src/smooth_display.py`. Ở đó `time.sleep` CHỈ được phép ở nhánh **nguồn cạn**
+        (`frame is None` → file đọc hết → nghỉ 20 ms rồi thử lại), KHÔNG được pace theo `display_fps`.
+
+        Đo để thấy hệ quả: `run_live.py` 400 frame = **49,0 / 50,4 / 50,1 s** (vos_every=1, model
+        mỗi frame). Nếu ai thêm pace 30 fps vào đây, con số đó thành 13,3 s **tối thiểu** và trộn
+        hai nguyên nhân chậm vào nhau, không còn chẩn đoán được.
+        """
+        from pathlib import Path
+
+        src = (Path(__file__).resolve().parents[1] / "src" / "smooth_display.py").read_text(encoding="utf-8")
+        # Chỉ xét thân `_loop` của LatestFrameSource (khác `_loop` của SmoothDisplay).
+        than = src.split("    def _loop(self):", 1)[1].split("\n    def ", 1)[0]
+        for dong in than.splitlines():
+            if "sleep" not in dong:
+                continue
+            assert "0.02" in dong or "frame is None" in dong or "_stop.wait" in dong, (
+                f"`LatestFrameSource._loop` có sleep không phải cho nhánh nguồn cạn: {dong.strip()!r} "
+                "⇒ đường upload bị pace theo fps"
+            )
+        # Và tuyệt đối không đọc display_fps trong vòng capture (đó là việc của vòng PHÁT).
+        assert "display_fps" not in than, "vòng capture không được biết display_fps (pace là việc của vòng phát)"
+        assert "sleep(1/" not in than and "sleep(1.0/" not in than, (
+            "có sleep(1/fps) trong vòng capture ⇒ đường upload bị pace"
+        )
