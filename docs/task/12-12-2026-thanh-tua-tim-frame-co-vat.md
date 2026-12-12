@@ -220,3 +220,43 @@ nó **chạy thật** qua `build_live_worker_command --vos-every`. Cái có th�
 `tools/run_live.py` không có cờ `--vos-every`, và dòng 1353 đọc
 `getattr(args, "vos_every", None) or 1` trên thuộc tính **không tồn tại** ⇒ luôn ghi 1 (provenance
 tình cờ đúng, không phải do quyết định).
+
+---
+
+## ✅ Hoàn tất yêu cầu gốc: "**tìm** frame có vật" (không chỉ tua mù)
+
+Thanh tua cho tua, nhưng người dùng vẫn phải tự dò. Yêu cầu là **tìm**. Nay có **lưới ảnh mẫu**.
+
+### Chọn lưới ảnh, KHÔNG chọn "tự detect" — vì đo được
+
+| hướng | chi phí đo được | kết quả |
+|---|---|---|
+| **Lưới 16 ảnh mẫu** | **239 ms / 645 KB** | người dùng THẤY vật ở đâu, bấm là nhảy tới |
+| YOLO-World "tự tìm" | **327 ms/frame** ⇒ 400 frame = **131 s** | trên `clip_be2` trả **0 box** với 3 mô tả ⇒ quét 131 s để ra gợi ý **SAI** |
+
+⇒ Lưới ảnh rẻ hơn ~500× **và** không bao giờ sai (người dùng tự quyết).
+
+### Backend
+- `service.thumbnails(job_id, count=16)` — trải đều trên `[0, frames-1]` bằng **số nguyên**
+  (không float ⇒ hai lần gọi cùng tham số cho cùng bộ index). Trả `None` khi không đọc được video,
+  khác `[]` = "đọc được nhưng không lấy nổi ảnh" — hai ca này UI phải xử khác nhau.
+- `GET /api/jobs/{id}/thumbnails?count=16` → JSON base64 **kèm `index` từng ảnh**. Trả base64 chứ
+  không multipart vì UI cần biết ảnh nào ứng frame nào; trả ảnh thô thì client phải tự suy, lệch
+  một nấc là người dùng bấm ảnh frame 200 rồi vẽ ô trên frame khác — đúng lỗi vừa vá ở `--start-frame`.
+
+### Frontend
+`components/FrameStrip.tsx` — lưới ảnh, bấm ⇒ nhảy slider tới `index` của **backend** (không tự suy
+từ vị trí). Có nhánh lỗi hiện **lý do** thay vì im lặng mất tính năng. CSS dùng `grid auto-fill`
+(không `flex-wrap`: số cột sẽ đổi theo bề rộng và ảnh nhảy hàng khi thanh tua xuất hiện).
+
+### Kiểm chứng
+- 2 test HTTP mới: index trải đều `[0,20,40,60,80,100]` trên 101 frame; video hỏng ⇒ `items: []` +
+  `ly_do` (không 500, không lưới rỗng câm lặng).
+- **3 mục e2e mới**: lưới hiện · đếm được **16 ảnh** · **bấm ảnh frame 19 ⇒ thanh tua nhảy đúng
+  `frame 19 / 19`**.
+- **E2E bắt một lỗi của chính test**: `isVisible()` gọi ngay khi component còn đang fetch ⇒ `false`
+  ⇒ **đỏ OAN** (backend đã trả đủ 16 ảnh). Sửa: `waitFor({state:'visible'})` + in chẩn đoán lý do
+  (`lỗi="…" · đang-tải=N`) để lần sau khỏi mò.
+
+**Gate:** lint sạch · `webtest` 125 · `npm run build` OK · **e2e PASS 78/78** (trước 75) ·
+pytest API xanh. Commit `1c170ad`.
