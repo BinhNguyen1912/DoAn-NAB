@@ -153,6 +153,40 @@ class TestPreview:
         assert info["width"] == 64 and info["height"] == 48
         assert info["fps"] > 0
 
+    def test_video_info_di_duoc_toi_HTTP_khi_co_du_lieu(self, api_settings, fs_store,
+                                                        fake_runner, make_probe):
+        """ĐỐI CHỨNG DƯƠNG: `probe_info` trả dict ⇒ HTTP phải trả dict y nguyên.
+
+        Vì sao cần: test `video is None` một mình có thể **pass vì lý do SAI** — nếu `FakeProbe`
+        thiếu `probe_info` thì `service.video_info` ném `AttributeError`, route nuốt thành `None`,
+        và test vẫn xanh. Đo được (review độc lập 12-12): `isinstance(FakeProbe(), VideoProbe)`
+        trả **False** trước khi vá `conftest.FakeProbe`.
+
+        Không có test này thì "video: null" chứng minh được **không gì cả**.
+        """
+        info = {"frames": 444, "fps": 30.0, "width": 640, "height": 480}
+        probe = make_probe(info=info)
+        client = _client_with(api_settings, fs_store, fake_runner, probe)
+        job_id = _upload(client).json()["job_id"]
+
+        body = client.get(f"/api/jobs/{job_id}").json()
+        assert body["video"] == info, f"probe_info trả dict mà HTTP trả {body['video']!r}"
+
+    def test_preview_index_di_duoc_toi_probe_qua_HTTP(self, api_settings, fs_store,
+                                                      fake_runner, make_probe):
+        """`?index=N` phải tới được `probe.frame_jpeg`, không bị nuốt ở tầng route.
+
+        Chưa có test này ở tầng HTTP (tầng service đã có) ⇒ một bản sửa sai bỏ tham số `index`
+        trong route vẫn xanh, và thanh tua sẽ luôn hiện **frame 0** dù người dùng kéo đi đâu —
+        đúng loại "UI trông đúng, kết quả sai".
+        """
+        probe = make_probe()
+        client = _client_with(api_settings, fs_store, fake_runner, probe)
+        job_id = _upload(client).json()["job_id"]
+
+        assert client.get(f"/api/jobs/{job_id}/preview?index=7").status_code == 200
+        assert probe.requests[-1][1] == 7, f"probe nhận index {probe.requests[-1][1]}, không phải 7"
+
     def test_video_info_video_hong_tra_none_khong_tra_0(self, api_settings, fs_store,
                                                         fake_runner):
         """File rác: phải là `null` (UI ẩn slider), KHÔNG được là `frames: 0`.

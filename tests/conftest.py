@@ -103,13 +103,23 @@ class FakeRunner:
 class FakeProbe:
     """Hiện thực `VideoProbe` cố định — không cần OpenCV."""
 
-    def __init__(self, size=(64, 48), jpeg=b"\xff\xd8fake-jpeg"):
+    def __init__(self, size=(64, 48), jpeg=b"\xff\xd8fake-jpeg", info=None):
         self.size = size
         self.jpeg = jpeg
         self.requests = []
+        # 12-12: `probe_info` PHẢI có mặt ở đây, nếu không thì `service.video_info` ném
+        # `AttributeError`, route nuốt thành `video=None`, và test `video is None` **pass vì lý do
+        # SAI** — nó tưởng đang chứng minh bẫy "0 ≠ chưa đo" trong khi thật ra adapter giả thiếu
+        # method (review độc lập 12-12 bắt được đúng ca này).
+        # `info=None` = "adapter không đọc được video" (ca file rác) — vẫn là giá trị HỢP LỆ phải
+        # trả về, khác với "không có method".
+        self.info = info
 
     def probe_size(self, job_dir):
         return self.size
+
+    def probe_info(self, job_dir):
+        return self.info
 
     def frame_jpeg(self, job_dir, index=0):
         self.requests.append((str(job_dir), index))
