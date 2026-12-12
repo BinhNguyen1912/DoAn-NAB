@@ -120,11 +120,23 @@ export async function getJob(jobId: string): Promise<JobStatus> {
 }
 
 /** Gửi ô chọn đối tượng để bắt đầu bám. */
-export async function selectObject(jobId: string, bbox: BBox): Promise<void> {
+/**
+ * Gửi ô chọn + **frame bắt đầu** để pipeline bám từ đúng frame người dùng đã tua tới.
+ *
+ * ⚠ `startFrame` KHÔNG phải tuỳ chọn cho vui: pipeline áp ô lên frame **đọc đầu tiên**
+ * (`live_pipeline` gọi `engine.start(frame, bbox)` với frame vừa `read()`). Thiếu tham số này thì
+ * ô vẽ ở frame 800 bị áp lên frame 0 mà không có lỗi nào — đo trên `data/test-binh.mp4`: frame 0
+ * KHÔNG có chai, chai vào khung ~frame 200.
+ */
+export async function selectObject(
+  jobId: string,
+  bbox: BBox,
+  startFrame = 0,
+): Promise<void> {
   const res = await fetch(`/api/jobs/${jobId}/select`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bbox }),
+    body: JSON.stringify({ bbox, start_frame: startFrame || null }),
   })
   if (!res.ok) await _error(res)
 }

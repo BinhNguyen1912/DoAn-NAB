@@ -111,12 +111,26 @@ class _CaptureSource(VideoSource):
 class FileVideoSource(_CaptureSource):
     """Đọc frame từ video file (mp4/avi...)."""
 
-    def __init__(self, path):
+    def __init__(self, path, start_frame: int = 0):
+        """`start_frame` > 0 = BẮT ĐẦU ĐỌC TỪ FRAME ĐÓ (12-12).
+
+        Vì sao cần: UI cho người dùng TUA tới frame có vật rồi chọn ô ở đó. Nhưng pipeline áp ô
+        lên **frame đọc đầu tiên** (`live_pipeline` gọi `engine.start(frame, bbox)` với frame vừa
+        đọc) ⇒ nếu reader vẫn đọc từ frame 0 thì ô của người dùng bị áp lên **frame sai**.
+        Đo trên `data/test-binh.mp4`: frame 0 **không có chai**, chai chỉ vào khung ở ~frame 200
+        (ảnh `.scratch/tb_0_vs_200.jpg`) — đúng ca mà `docs/colab-chay-3-vat.md` đã ghi.
+        """
         super().__init__()
         self._path = str(path)
+        self._start_frame = max(0, int(start_frame))
 
     def _create_capture(self):
-        return cv2.VideoCapture(self._path)
+        cap = cv2.VideoCapture(self._path)
+        if self._start_frame > 0:
+            # Seek TRƯỚC khi đọc frame đầu. Đo 12-12: seek và "đọc bỏ N frame" cho CÙNG frame
+            # (lệch 0,00) nhưng seek nhanh hơn ~3× trên clip 720p (530 vs 1510 ms).
+            cap.set(cv2.CAP_PROP_POS_FRAMES, self._start_frame)
+        return cap
 
     def _raise_open_error(self):
         # Che `user:pass@` (review vòng 2, P2-2): nguồn có scheme LẠ (`rtsps://`, `rtmp://`) hoặc dán
@@ -418,7 +432,8 @@ def is_camera_source(source) -> bool:
     return stripped.isdecimal() and not os.path.exists(stripped)
 
 
-def open_video_source(source, open_timeout_ms=RtspVideoSource.DEFAULT_OPEN_TIMEOUT_MS) -> VideoSource:
+def open_video_source(source, open_timeout_ms=RtspVideoSource.DEFAULT_OPEN_TIMEOUT_MS,
+                      start_frame: int = 0) -> VideoSource:
     """Factory duy nhất: int (hoặc chuỗi chỉ gồm chữ số) → webcam; rtsp:// → RTSP;
     http(s):// → nguồn mạng MJPEG (hoặc ảnh JPEG rời nếu URL là snapshot); thư mục → dãy ảnh
     (frames); còn lại → video file.
@@ -445,4 +460,4 @@ def open_video_source(source, open_timeout_ms=RtspVideoSource.DEFAULT_OPEN_TIMEO
         return HttpVideoSource(text, open_timeout_ms=open_timeout_ms)
     if os.path.isdir(text):                      # thư mục ảnh (định dạng SAM 2 gốc)
         return FramesVideoSource(text)
-    return FileVideoSource(text)
+    return FileVideoSource(text, start_frame=start_frame)

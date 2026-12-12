@@ -129,7 +129,8 @@ def build_router(service: JobService, live, sources=None) -> APIRouter:
     def select_object(job_id: str, payload: SelectRequest) -> dict:
         """Nhận ô chọn đối tượng và khởi chạy pipeline ở nền."""
         box = payload.bbox
-        service.select(job_id, (box.x, box.y, box.w, box.h))
+        service.select(job_id, (box.x, box.y, box.w, box.h),
+                       start_frame=payload.start_frame)
         return {"job_id": job_id, "state": "queued"}
 
     @router.get("/api/jobs/{job_id}/artifacts/{name}")

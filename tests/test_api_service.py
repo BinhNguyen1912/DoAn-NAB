@@ -1,6 +1,7 @@
 """Test JobService — điều phối use case với adapter GIẢ (không HTTP, không model, không subprocess)."""
 
 import io
+import pathlib
 
 import pytest
 
@@ -318,3 +319,60 @@ class TestHaiDuongLenhTachBiet:
         assert "sleep(1/" not in than and "sleep(1.0/" not in than, (
             "có sleep(1/fps) trong vòng capture ⇒ đường upload bị pace"
         )
+
+
+class TestStartFrameDiHetDuong:
+    """12-12: `start_frame` phải đi hết chuỗi UI → API → worker command → `run_live --start-frame`.
+
+    Vì sao khoá: pipeline áp **ô chọn lên frame ĐỌC ĐẦU TIÊN** (`live_pipeline` gọi
+    `engine.start(frame, bbox)` với frame vừa `read()`). Thanh tua cho người dùng trỏ vào frame 800
+    rồi vẽ ô ở đó — thiếu tham số này thì ô bị áp lên frame 0, **không lỗi, không log**. Đo trên
+    `data/test-binh.mp4`: frame 0 KHÔNG có chai, chai vào khung ~frame 200 (ảnh
+    `.scratch/tb_0_vs_200.jpg`).
+    """
+
+    def test_command_co_co_start_frame(self, tmp_path):
+        from src.worker import build_command
+
+        argv = build_command(tmp_path, params={"start_frame": 200}, bbox=(1, 2, 3, 4),
+                             python_exe="python", repo_root=tmp_path)
+        lenh = " ".join(argv)
+        assert "--start-frame 200" in lenh, f"start_frame không tới được run_live: {lenh[-200:]}"
+
+    def test_khong_truyen_thi_khong_co_co(self, tmp_path):
+        """Đối chứng: vắng `start_frame` thì KHÔNG thêm cờ (mặc định 0 của run_live lo)."""
+        from src.worker import build_command
+
+        argv = build_command(tmp_path, params={}, bbox=(1, 2, 3, 4),
+                             python_exe="python", repo_root=tmp_path)
+        assert "--start-frame" not in " ".join(argv)
+
+    def test_file_source_doc_dung_frame_yeu_cau(self, tmp_path):
+        """`FileVideoSource(start_frame=N)` phải trả ĐÚNG frame N (so với cv2 seek trực tiếp).
+
+        Test này bắt được ca "seek im lặng sai frame" — trên video VFR đổi tốc độ,
+        `set(CAP_PROP_POS_FRAMES, 180)` có thể trả frame 347 mà `cap.get()` vẫn báo 181
+        (đo 12-12). Với clip CFR ở đây thì phải khớp từng pixel.
+        """
+        import cv2
+        import numpy as np
+
+        from src.video_source import open_video_source
+
+        clip = pathlib.Path(__file__).resolve().parents[1] / "data" / "test-binh.mp4"
+        if not clip.is_file():
+            pytest.skip("thiếu data/test-binh.mp4 (file nặng, không commit)")
+
+        src = open_video_source(str(clip), start_frame=200).open()
+        try:
+            doc = src.read()
+        finally:
+            src.close()
+        cap = cv2.VideoCapture(str(clip))
+        try:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 200)
+            _ok, chuan = cap.read()
+        finally:
+            cap.release()
+        assert doc is not None and chuan is not None
+        assert np.array_equal(doc, chuan), "start_frame=200 không trả đúng frame 200"

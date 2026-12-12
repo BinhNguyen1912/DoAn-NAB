@@ -72,7 +72,8 @@ class JobService:
         logger.info("nhận video %r cho job %s (%.1f MB)", original_name, job.job_id, size / 1e6)
         return job
 
-    def select(self, job_id: str, bbox: tuple[int, int, int, int]) -> JobStatus:
+    def select(self, job_id: str, bbox: tuple[int, int, int, int],
+               start_frame: int | None = None) -> JobStatus:
         """Chọn đối tượng rồi khởi chạy pipeline ở nền. Ném JobNotFound/JobConflict/InvalidBBox."""
         job = self._require(job_id)
         status = self._store.read_status(job_id)
@@ -81,6 +82,10 @@ class JobService:
 
         assert_bbox_inside(bbox, self._probe.probe_size(self._store.path(job_id)))
         self._store.save_bbox(job_id, bbox)
+        # 12-12: frame bắt đầu đọc = frame người dùng đã tua tới. Ghi vào `job.params` để
+        # `build_command` chuyển thành `--start-frame` (allowlist `_ALLOWED_INT_PARAMS`).
+        if start_frame:
+            job.params = {**job.params, "start_frame": int(start_frame)}
 
         # Ghi RUNNING TRƯỚC khi start: nếu pipeline xong rất nhanh, callback on_exit sẽ ghi
         # DONE sau đó — không bị dòng RUNNING ghi đè ngược lại (race thật gặp ở bản MVP).

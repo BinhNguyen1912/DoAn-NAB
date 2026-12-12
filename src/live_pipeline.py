@@ -236,7 +236,7 @@ def _maybe_reanchor(engine, frame, last_bbox, frame_idx, every):
 
 def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                  visualizer=None, metrics=None, reanchor_every=None,
-                 reid_session=None) -> SessionSummary:
+                 reid_session=None, start_frame=0) -> SessionSummary:
     """Chạy vòng lặp: đọc frame → track → overlay → gọi on_frame (trả False = dừng).
 
     visualizer    : Visualizer (ticket 06) — HUD đầy đủ + ghi video nếu đã open_recorder.
@@ -244,12 +244,14 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
     metrics       : MetricsLogger (ticket 07) — log FrameRecord mỗi frame.
     reanchor_every: N > 0 → reset + chọn lại bbox mỗi N frame (nhanh hơn, đổi chất lượng
                     memory dài hạn — xem `_maybe_reanchor`). None = tắt (mặc định).
+    start_frame   : frame BẮT ĐẦU ĐỌC (12-12) — người dùng tua tới frame có vật rồi chọn ô ở đó.
+                    Ô được áp lên frame ĐỌC ĐẦU TIÊN nên phải đọc từ đúng frame ấy.
     """
     summary = SessionSummary(total_frames=0)
     if visualizer is not None:
         # Banner mất dấu phải nói ĐÚNG khả năng (ticket #43).
         visualizer.reid_enabled = reid_session is not None
-    src = open_video_source(source).open()
+    src = open_video_source(source, start_frame=start_frame).open()
     try:
         frame = src.read()
         if frame is None:
@@ -398,7 +400,7 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                     visualizer=None, metrics=None, reanchor_every=None,
                     reid_session=None, *, settle_steps=None, lost_reset_streak=None,
                     round_trip_steps=None,
-                    max_jump_ratio=None) -> InteractiveSummary:
+                    max_jump_ratio=None, start_frame=0) -> InteractiveSummary:
     """Vòng lặp tương tác: chọn ô bằng chuột → track → r chọn lại → q/ESC thoát.
 
     source   : nguồn video (truyền vào open_video_source).
@@ -416,6 +418,8 @@ def run_interactive(source, engine, selector, display, max_frames=None,
                quỹ đạo. None → overlay tối thiểu như ticket 04.
     metrics   : MetricsLogger (ticket 07) — log FrameRecord mỗi frame track (kể cả mất dấu).
     reanchor_every: N > 0 → reset + chọn lại bbox mỗi N frame (nhanh hơn, đánh đổi memory).
+    start_frame: frame BẮT ĐẦU ĐỌC (12-12). Người dùng tua tới frame có vật rồi chọn ô ở đó; ô
+               được áp lên frame ĐỌC ĐẦU TIÊN, nên phải đọc từ đúng frame ấy. 0 = từ đầu.
     Output   : InteractiveSummary(processed = số frame đã track).
     """
     if visualizer is not None:

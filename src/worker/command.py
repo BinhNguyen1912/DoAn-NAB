@@ -54,6 +54,9 @@ _ALLOWED_INT_PARAMS = {
     "image_size": "--image-size",
     "max_frames": "--max-frames",
     "max_trajectory": "--max-trajectory",
+    # 12-12: người dùng TUA tới frame có vật rồi chọn ô ở đó ⇒ pipeline phải đọc từ frame ấy,
+    # nếu không ô được áp lên frame 0 (đo: `data/test-binh.mp4` frame 0 KHÔNG có chai).
+    "start_frame": "--start-frame",
 }
 _ALLOWED_CUES = ("face", "object", "both")
 

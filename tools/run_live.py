@@ -1282,6 +1282,7 @@ def _run_display(engine, args):
                 metrics=metrics,
                 reanchor_every=args.reanchor_every,
                 reid_session=reid_session,
+                start_frame=getattr(args, "start_frame", 0) or 0,
                 # ticket #58: phần "args → kwargs" nằm trong hàm THUẦN `_co_cho_run_interactive` để
                 # test canh được (gỡ một dòng ở đó là test đỏ), thay vì phải gọi `_run_display` —
                 # hàm mở cửa sổ OpenCV nên không test headless được.
@@ -1351,6 +1352,10 @@ def _run_headless(engine, args):
                     "image_size_yeu_cau": getattr(args, "image_size", None),
                     "image_size_hieu_luc": getattr(engine, "image_size_hieu_luc", None),
                     "vos_every": getattr(args, "vos_every", None) or 1,
+                    # 12-12: mọi frame_idx trong CSV/mask-dump là TƯƠNG ĐỐI so với mốc này. Thiếu
+                    # khoá này thì `./run miou score` ghép mask với GT TUYỆT ĐỐI ⇒ so lệch frame,
+                    # và đó là loại sai "chỉ số đẹp, kết quả sai" (AGENTS §6).
+                    "start_frame": getattr(args, "start_frame", 0) or 0,
                     "mask_smoothing": getattr(args, "mask_smoothing", None) or 1.0,
                     # `bbox` nội bộ là (x1,y1,x2,y2); manifest/GT dùng (x,y,w,h) — đổi trước khi ghi
                     "bbox_xywh": list(xyxy_to_xywh(bbox)) if bbox else None,
@@ -1374,6 +1379,7 @@ def _run_headless(engine, args):
             metrics=metrics,
             reanchor_every=args.reanchor_every,
             reid_session=reid_session,
+            start_frame=getattr(args, "start_frame", 0) or 0,
             on_frame=on_frame,
         )
     except KeyboardInterrupt:
@@ -1485,6 +1491,11 @@ def build_parser():
     ap.add_argument("--image-size", type=int, default=None,
                     help="độ phân giải đầu vào của model (512 = nhanh ~5-6x trên CPU; "
                          "mặc định giữ 1024 của config SAM 2)")
+    ap.add_argument("--start-frame", type=int, default=0, metavar="N",
+                    help="bắt đầu ĐỌC từ frame N (mặc định 0). Dùng khi người dùng TUA video tới "
+                         "frame có vật rồi chọn ô ở đó: ô được áp lên frame ĐỌC ĐẦU TIÊN, nên đọc "
+                         "từ frame 0 sẽ áp ô lên SAI frame (đo trên data/test-binh.mp4: frame 0 "
+                         "KHÔNG có chai, chai vào khung ở ~frame 200). Chỉ có nghĩa với nguồn FILE.")
     ap.add_argument("--tu-do", "--nghi-tu-ve-do-steps", dest="nghi_tu_ve_do_steps",
                     type=int, default=None, metavar="N",
                     help="sau N buoc khong co cu nhay moi thi tu tra o ve binh thuong "

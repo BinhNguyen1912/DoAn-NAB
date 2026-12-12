@@ -22,7 +22,19 @@ const IMAGE_SIZE_OPTIONS: Array<[number, string]> = [
   [320, '320 — chi tiết vật nhỏ (chậm)'],
 ]
 
-const DEFAULT_OPTIONS: UploadOptions = { image_size: 256, reid: true, cue: 'object' }
+/**
+ * Mặc định của đường UPLOAD — phải KHỚP cấu hình đã đo của đường demo.
+ *
+ * `reid: false` (12-12): đường CLI đã tắt re-ID từ 23-11 sau bảng 2×2 trên clip **có GT**
+ * (`binh1` mIoU **0,4236** có re-ID vs **0,7794** không; re-ID bịa mask 5/5 frame vật đã cất), và
+ * `./run demoip-reid` bị KHOÁ cứng ngày 12-12 (`exit 2`) sau khi người dùng tự chạy và báo
+ * *"khi mất dấu nó nhận diện tùm lum"* — đo lại trên phiên đó: cos 0,872 + verify 0,831/0,841 đều
+ * PASS mà vùng nhận được không phải vật.
+ *
+ * Bản trước để `reid: true` ⇒ **đường web chạy đúng cấu hình đã bị bác**, trong khi CLI đã tắt.
+ * Ai muốn re-ID cho kịch bản "vật rời khung rồi vào lại" thì TICK TAY (nhãn nói rõ đánh đổi).
+ */
+const DEFAULT_OPTIONS: UploadOptions = { image_size: 256, reid: false, cue: 'object' }
 
 export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
   const [file, setFile] = useState<File | null>(null)
@@ -69,6 +81,10 @@ export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
             onChange={(event) => setOpts({ ...opts, reid: event.target.checked })}
           />
           Bật tái nhận diện khi mất dấu
+          <span className="hint" style={{ display: 'block', marginTop: 2 }}>
+            Mặc định TẮT. Đo trên clip có GT: bật làm mIoU giảm (0,78 → 0,42) và có thể nhận SAI
+            vùng khác sau khi mất dấu. Chỉ bật cho kịch bản &quot;vật rời khung rồi vào lại&quot;.
+          </span>
         </label>
 
         <label>

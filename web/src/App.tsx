@@ -73,7 +73,9 @@ export default function App(): JSX.Element {
     if (!jobId || !box) return
     setError(null)
     try {
-      await selectObject(jobId, box)
+      // 12-12: gửi KÈM frame đang xem. Không có nó, ô vẽ ở frame N bị áp lên frame 0
+      // (đo: `data/test-binh.mp4` frame 0 không có chai, chai vào khung ~frame 200).
+      await selectObject(jobId, box, frame)
       await refresh()          // cập nhật ngay, không chờ nhịp poll kế tiếp
     } catch (err) {
       setError((err as Error).message)

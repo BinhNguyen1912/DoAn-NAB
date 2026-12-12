@@ -62,9 +62,18 @@ class JobCreateResponse(BaseModel):
 
 
 class SelectRequest(BaseModel):
-    """Chọn đối tượng cần bám trên frame đầu → bắt đầu xử lý."""
+    """Chọn đối tượng cần bám → bắt đầu xử lý.
+
+    `start_frame` (12-12): frame người dùng đã TUA tới khi vẽ ô. Bỏ trống = 0 (frame đầu) như cũ.
+    Thiếu tham số này thì ô vẽ ở frame 800 bị áp lên frame 0 — đúng ca `data/test-binh.mp4`
+    (frame 0 không có chai, chai vào khung ~frame 200), và nó hỏng **im lặng**.
+    """
 
     bbox: BBox
+    start_frame: Optional[int] = Field(
+        default=None, ge=0,
+        description="frame bắt đầu đọc; null = 0. Phải khớp frame người dùng đã xem khi vẽ ô.",
+    )
     points: Optional[list[PointPrompt]] = Field(
         default=None,
         description="danh sách điểm chỉ định (positive: 1, negative: 0)",
@@ -158,6 +167,12 @@ class LiveStartRequest(BaseModel):
         default=None, gt=0.0, le=1.0,
         description="mode=track: trọng số mask MỚI khi trộn theo thời gian; 1.0 = tắt (mặc định, "
                     "đo 10-11: bật không cải thiện độ êm mà thêm trễ)",
+    )
+    start_frame: Optional[int] = Field(
+        default=None, ge=0,
+        description="mode=track: bắt đầu đọc từ frame N (người dùng đã TUA tới frame có vật rồi "
+                    "chọn ô ở đó). Ô được áp lên frame ĐỌC ĐẦU TIÊN ⇒ thiếu tham số này thì ô của "
+                    "người dùng bị áp lên frame 0. null = từ đầu.",
     )
     vos_every: Optional[int] = Field(
         default=None, ge=1, le=30,
