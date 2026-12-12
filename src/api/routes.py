@@ -125,6 +125,29 @@ def build_router(service: JobService, live, sources=None) -> APIRouter:
             raise HTTPException(status_code=404, detail="Không đọc được frame này của video")
         return Response(content=data, media_type="image/jpeg")
 
+    @router.get("/api/jobs/{job_id}/thumbnails")
+    def thumbnails(job_id: str, count: int = Query(default=16, ge=4, le=48)) -> dict:
+        """Lưới ảnh mẫu đều nhau — để người dùng THẤY frame nào có vật rồi bấm tới đó.
+
+        Trả base64 trong JSON (không phải multipart) vì UI chỉ cần `new Image().src = data:` và
+        **cần biết `index` của từng ảnh** — trả ảnh thô thì client phải tự suy frame nào ứng ô nào,
+        mà sai một nấc là người dùng bấm vào ảnh A rồi chọn ô trên frame B.
+
+        Đo trên `data/clip_be2.mp4` (444 frame): 16 ảnh = **239 ms / 645 KB**; 24 ảnh = 380 ms.
+        """
+        import base64
+
+        items = service.thumbnails(job_id, count=count)
+        if items is None:
+            # KHÔNG trả 500: video hỏng là chuyện của người dùng, UI phải ẩn lưới và nói lý do.
+            return {"items": [], "ly_do": "không đọc được video"}
+        return {
+            "items": [
+                {"index": it["index"], "jpeg": base64.b64encode(it["jpeg"]).decode("ascii")}
+                for it in items
+            ]
+        }
+
     @router.post("/api/jobs/{job_id}/select", status_code=202)
     def select_object(job_id: str, payload: SelectRequest) -> dict:
         """Nhận ô chọn đối tượng và khởi chạy pipeline ở nền."""

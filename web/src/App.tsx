@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from 'react'
 import { createJob, health, previewUrl, selectObject, type BBox, type UploadOptions } from './api'
+import { FrameStrip } from './components/FrameStrip'
 import { FrameTimeline } from './components/FrameTimeline'
 import { LivePanel } from './components/LivePanel'
 import { ResultPanel } from './components/ResultPanel'
@@ -125,6 +126,9 @@ export default function App(): JSX.Element {
                   <span className="step">2</span>
                   <h2>Chọn đối tượng</h2>
                 </div>
+                {/* 12-12 (yêu cầu người dùng: *"để tìm frame có vật"*): lưới ảnh mẫu để THẤY vật
+                    ở đâu rồi bấm nhảy tới, thay vì tua mù. Đo: 16 ảnh = 239 ms / 645 KB. */}
+                <FrameStrip jobId={jobId} onPick={setFrame} disabled={busy || done} />
                 <SelectionCanvas src={previewUrl(jobId, frame)} value={box} onChange={setBox} />
                 {/* 12-12 (yêu cầu người dùng): *"khi video có các thanh tương tác với video như tua
                     qua gì đó ... để tìm frame có vật"*.

@@ -146,6 +146,18 @@ export function previewUrl(jobId: string, index = 0): string {
   return `/api/jobs/${jobId}/preview?index=${index}`
 }
 
+/** Một ảnh mẫu trong lưới `FrameStrip`. `index` do BACKEND trả — không tự suy từ vị trí. */
+export interface Thumbnail {
+  index: number
+  /** JPEG đã base64 — dùng trực tiếp `data:image/jpeg;base64,${jpeg}`. */
+  jpeg: string
+}
+
+/** URL lưới ảnh mẫu (ảnh trải đều trên clip) để người dùng thấy frame nào có vật. */
+export function thumbnailsUrl(jobId: string, count = 16): string {
+  return `/api/jobs/${jobId}/thumbnails?count=${count}`
+}
+
 /** URL video kết quả / file CSV (lấy từ `artifacts`). */
 export function artifactUrl(jobId: string, name: string): string {
   return `/api/jobs/${jobId}/artifacts/${name}`

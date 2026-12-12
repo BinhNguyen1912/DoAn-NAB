@@ -172,6 +172,40 @@ class TestPreview:
         body = client.get(f"/api/jobs/{job_id}").json()
         assert body["video"] == info, f"probe_info trả dict mà HTTP trả {body['video']!r}"
 
+    def test_thumbnails_trai_deu_va_tra_kem_index(self, api_settings, fs_store,
+                                                  fake_runner, make_probe):
+        """Lưới ảnh phải trải ĐỀU trên cả clip và trả kèm `index` của từng ảnh.
+
+        Vì sao khoá `index`: UI bấm vào ảnh rồi chọn ô ở frame đó. Nếu API chỉ trả ảnh mà không nói
+        frame nào, client phải tự suy (`i * (frames-1) / (n-1)`) — lệch một nấc là người dùng bấm
+        vào ảnh frame 200 rồi vẽ ô trên frame 0, đúng lỗi vừa vá ở `--start-frame`.
+        """
+        info = {"frames": 101, "fps": 10.0, "width": 64, "height": 48}
+        probe = make_probe(info=info)
+        client = _client_with(api_settings, fs_store, fake_runner, probe)
+        job_id = _upload(client).json()["job_id"]
+
+        body = client.get(f"/api/jobs/{job_id}/thumbnails?count=6").json()
+        idx = [it["index"] for it in body["items"]]
+        assert idx == [0, 20, 40, 60, 80, 100], f"không trải đều: {idx}"
+        assert all(it["jpeg"] for it in body["items"]), "ảnh rỗng"
+        # base64 hợp lệ (b"A" = b"\x00"? không — kiểm gián tiếp: decode được)
+        import base64
+        assert base64.b64decode(body["items"][0]["jpeg"]) == probe.jpeg
+
+    def test_thumbnails_video_hong_tra_list_rong_kem_ly_do(self, api_settings, fs_store,
+                                                           fake_runner, make_probe):
+        """Video hỏng ⇒ `items: []` + `ly_do`, KHÔNG 500 và KHÔNG lưới rỗng câm lặng.
+
+        Phân biệt với `None`: `None` = không biết gì về video (adapter không đọc được metadata);
+        `items: []` + `ly_do` = đã hỏi và không lấy được ảnh. UI phải hiện lý do thay vì lưới trống.
+        """
+        client = _client_with(api_settings, fs_store, fake_runner, make_probe(info=None))
+        job_id = _upload(client).json()["job_id"]
+        body = client.get(f"/api/jobs/{job_id}/thumbnails").json()
+        assert body["items"] == []
+        assert body.get("ly_do"), "phải nói LÝ DO, không im lặng"
+
     def test_preview_index_di_duoc_toi_probe_qua_HTTP(self, api_settings, fs_store,
                                                       fake_runner, make_probe):
         """`?index=N` phải tới được `probe.frame_jpeg`, không bị nuốt ở tầng route.
@@ -287,6 +321,8 @@ class TestHopDongOpenApi:
             "/api/live/confirm",
             # chọn / chọn lại đối tượng kèm điểm prompt cho phiên live đang chạy
             "/api/live/select",
+            # 12-12: lưới ảnh mẫu để người dùng THẤY frame nào có vật (yêu cầu: "tìm frame có vật")
+            "/api/jobs/{job_id}/thumbnails",
         }
         assert bat_buoc <= set(paths), f"thiếu endpoint: {bat_buoc - set(paths)}"
         # không có endpoint lạ ngoài danh sách (bỏ "/" — phụ thuộc web/dist)

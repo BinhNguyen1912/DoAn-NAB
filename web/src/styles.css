@@ -773,3 +773,42 @@ video {
   margin: 6px 0 0;
   font-variant-numeric: tabular-nums;
 }
+
+/* 12-12: lưới ảnh mẫu (FrameStrip). Dùng GRID thay vì flex-wrap để số cột cố định — flex-wrap cho
+   số cột khác nhau theo bề rộng cột, làm ảnh nhảy hàng khi thanh tua xuất hiện. */
+.frame-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 6px;
+}
+.frame-strip-item {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--line, #2a2f3a);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+  cursor: pointer;
+  line-height: 0;
+}
+.frame-strip-item img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.frame-strip-item span {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.frame-strip-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

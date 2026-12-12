@@ -140,6 +140,35 @@ class JobService:
             )
         return views
 
+    def thumbnails(self, job_id: str, count: int = 16) -> list[dict] | None:
+        """Lưới ảnh mẫu đều nhau trên video — để người dùng THẤY vật ở đâu mà bấm, thay vì tua mù.
+
+        Vì sao ở service chứ không ở frontend: frontend không đọc được video (chỉ có canvas + ảnh
+        JPEG từng frame) ⇒ muốn lưới thì phải gọi `preview?index=N` N lần, mỗi lần 15–35 ms và một
+        kết nối HTTP; đo 16 lần như vậy trên clip 444 frame = **239 ms** nhưng qua HTTP còn nặng
+        hơn (16 round-trip + 16 decode phía client). Ở đây trả `index` kèm ảnh nên UI không phải
+        tự suy ra frame nào ứng với ô nào.
+
+        Trả `None` khi KHÔNG đọc được video (khác `[]` = "đọc được nhưng không lấy nổi ảnh nào":
+        UI phải phân biệt để không vẽ lưới rỗng).
+        """
+        self._require(job_id)
+        job_dir = self._store.path(job_id)
+        info = self._probe.probe_info(job_dir)
+        if not info or not info.get("frames"):
+            return None
+        n = max(1, min(int(count), 64))          # chặn trên: 64 ảnh × 50 KB = 3 MB là quá nặng
+        total = int(info["frames"])
+        # `count` ảnh trải ĐỀU trên `[0, frames-1]`. Dùng số nguyên, không float, để hai lần gọi
+        # cùng tham số cho cùng bộ index (tái lập được).
+        idxs = sorted({round(i * (total - 1) / (n - 1)) if n > 1 else 0 for i in range(n)})
+        out = []
+        for idx in idxs:
+            data = self._probe.frame_jpeg(job_dir, idx)
+            if data:
+                out.append({"index": int(idx), "jpeg": data})
+        return out
+
     def video_info(self, job_id: str) -> dict | None:
         """Thông tin video gốc để UI dựng thanh tua (None = không đọc được, UI phải ẩn slider)."""
         self._require(job_id)

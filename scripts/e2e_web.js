@@ -112,6 +112,56 @@ async function waitJobState(page, wanted, timeout = 240000) {
   })
   check('canvas đúng kích thước video gốc', size.w === 160 && size.h === 120, JSON.stringify(size))
 
+  // 4a. LƯỚI ẢNH MẪU (12-12, "để tìm frame có vật"): phải CÓ ảnh, và bấm ảnh phải nhảy đúng frame.
+  // Kiểm cả 3 điều vì mỗi điều là một kiểu chết im lặng:
+  //   (a) lưới hiện ⇒ backend trả được ảnh (nếu `items: []` thì component tự ẩn = "không lỗi")
+  //   (b) số ảnh ≥ 8 (16 là mặc định; ít quá thì không "thấy vật ở đâu" được)
+  //   (c) bấm ảnh của frame X ⇒ nhãn thanh tua thành "frame X" — nếu sai thì người dùng chọn ô
+  //       trên frame khác với ảnh họ vừa bấm (đúng lỗi `--start-frame` vừa vá)
+  // PHẢI CHỜ: `FrameStrip` fetch bất đồng bộ sau khi có jobId. `isVisible()` gọi ngay sẽ trả false
+  // và test đỏ OAN (đúng ca đầu tiên: E2E FAIL trong khi backend trả đủ 16 ảnh).
+  const stripHiện = await page
+    .getByTestId('frame-strip')
+    .waitFor({ state: 'visible', timeout: 15000 })
+    .then(() => true)
+    .catch(async () => {
+      // Báo LÝ DO thay vì chỉ "false": nếu component hiện dòng lỗi thì đọc được nó.
+      const loi = await page.getByTestId('frame-strip-loi').innerText().catch(() => '(không có dòng lỗi)')
+      const dangTai = await page.getByTestId('frame-strip-dang-tai').count()
+      console.log(`   [chẩn đoán] lỗi="${loi}" · đang-tải=${dangTai}`)
+      return false
+    })
+  check('video thật ⇒ HIỆN lưới ảnh mẫu (tìm frame có vật)', stripHiện)
+
+  if (stripHiện) {
+    const soAnh = await page.locator('.frame-strip-item').count()
+    check('lưới ảnh có ≥ 8 ảnh mẫu', soAnh >= 8, `đếm ${soAnh}`)
+
+    // bấm ảnh CUỐI (frame lớn nhất) rồi đọc nhãn thanh tua
+    const cuoi = page.locator('.frame-strip-item').last()
+    const frameCuaAnh = await cuoi.getAttribute('data-frame')
+    await cuoi.click()
+    await page.waitForFunction(
+      (f) => document.querySelector('[data-testid="frame-label"]')?.textContent?.startsWith(`frame ${f} `),
+      frameCuaAnh,
+      { timeout: 5000 },
+    ).catch(() => {})
+    const nhan = await page.getByTestId('frame-label').innerText()
+    check(
+      'bấm ảnh frame N ⇒ thanh tua nhảy ĐÚNG frame N',
+      nhan.startsWith(`frame ${frameCuaAnh} `),
+      `ảnh data-frame=${frameCuaAnh}, nhãn="${nhan}"`,
+    )
+
+    // trả về frame 0 cho các bước sau (kéo chuột cần ảnh ổn định)
+    await page.locator('#frame-range').fill('0')
+    await page.waitForFunction(
+      () => !document.body.innerText.includes('Đang tải khung hình'),
+      null,
+      { timeout: 15000 },
+    )
+  }
+
   // 4b. THANH TUA (12-12, yêu cầu người dùng: "thanh tương tác như tua qua ... để tìm frame có vật")
   // Phải kiểm 4 điều, mỗi điều là một cách tính năng chết trong im lặng:
   //   (a) thanh tua CÓ hiện ⇒ backend trả `video.frames` (nếu null thì component tự ẩn, "không lỗi")
