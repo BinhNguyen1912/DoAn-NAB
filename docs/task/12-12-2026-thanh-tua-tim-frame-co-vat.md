@@ -117,3 +117,64 @@ browser bundled ⇒ không chạy được probe trực tiếp trong WSL. Nên p
   3 agent đều timeout/lỗi trên máy này nên tôi tự đo và tự quyết, ghi rõ ở log này).
 - `docs/task/12-12-2026-upload-cham-hon-realtime-3x.md` — đo tốc độ upload (nền của quyết định
   *không* đổi `vos_every`).
+
+---
+
+## 🔴 Bổ sung (sau 3 ý kiến độc lập) — thanh tua MỘT MÌNH là LỪA DỐI
+
+Ba agent được gọi song song (theo AGENTS §9.2) đều timeout/lỗi trên máy này; một phiên trả về muộn
+và bắt được **lỗi P0 thật** mà tôi đã ship. Ghi lại đầy đủ vì đây là bài học lớn nhất.
+
+### Lỗi: pipeline áp ô lên **frame 0**, không phải frame người dùng đã tua tới
+`live_pipeline` gọi `engine.start(frame, bbox)` với frame **vừa `read()`** — tức frame ĐẦU TIÊN.
+Không có `--start-frame` ở bất kỳ đâu. Nên: tua tới frame 800, vẽ ô ở đó, bấm "Bắt đầu bám" ⇒ ô bị
+áp lên **frame 0**, **không lỗi, không log**.
+
+**Chứng minh bằng ảnh** (`.scratch/tb_0_vs_200.jpg`, cắt từ `data/test-binh.mp4` 1517 frame):
+
+| frame 0 | frame 200 |
+|---|---|
+| **KHÔNG có chai** — chỉ có người | **có chai tím** trên tay |
+
+Trùng với `docs/colab-chay-3-vat.md` đã ghi đúng ca này từ trước. Nên thanh tua tôi vừa ship là
+**nửa tính năng nguy hiểm**: nó cho người dùng trỏ vào một frame mà hệ sẽ bỏ qua.
+
+### Đã sửa: chuỗi `start_frame` đi hết đường
+```
+web/src/api.ts  selectObject(jobId, bbox, startFrame)
+  → SelectRequest.start_frame            (src/api/schemas.py)
+  → JobService.select(..., start_frame)  (ghi vào job.params)
+  → _ALLOWED_INT_PARAMS["start_frame"]   (src/worker/command.py)
+  → tools/run_live.py --start-frame
+  → FileVideoSource(start_frame=N)       (seek CAP_PROP_POS_FRAMES)
+  → run_info.start_frame
+```
+**Kiểm bằng máy, không chỉ đọc code:**
+- `open_video_source("data/test-binh.mp4", start_frame=200).read()` trả **đúng** frame 200
+  (so pixel với `cv2` seek trực tiếp: **bằng nhau**).
+- `build_command(params={"start_frame": 200})` chứa `--start-frame 200`.
+- 3 test mới `TestStartFrameDiHetDuong`; **diễn tập ĐỎ 2/2** (bỏ khỏi allowlist → đỏ; bỏ seek → đỏ).
+
+`run_info.start_frame` phải ghi vì mọi `frame_idx` trong CSV/mask-dump là **tương đối** so với mốc
+này — thiếu nó thì `./run miou score` ghép mask với GT **tuyệt đối** ⇒ so lệch frame.
+
+### Đã sửa thêm: đường upload đang mặc định chạy cấu hình đã bị bác
+`web/src/components/UploadForm.tsx` để `reid: true` trong khi:
+- `./run demoip` (CLI) tắt re-ID từ 23-11 — bảng 2×2 trên clip **có GT**: `binh1` mIoU **0,4236** có
+  re-ID vs **0,7794** không; re-ID bịa mask 5/5 frame vật đã cất.
+- `./run demoip-reid` bị **khoá cứng `exit 2`** hôm nay sau khi người dùng tự chạy và báo *"khi mất
+  dấu nó nhận diện tùm lum"*.
+
+⇒ Đường web đang chạy đúng cấu hình đã bị bác. Đổi `reid: false`, và nhãn checkbox nay **nói rõ đánh
+đổi** (mIoU 0,78 → 0,42, có thể nhận SAI vùng khác) thay vì chỉ "Bật tái nhận diện".
+
+### Chưa làm — cần người dùng quyết
+| việc | vì sao chưa làm | chi phí |
+|---|---|---|
+| **Lưới thumbnail "tự tìm frame có vật"** | người dùng nói "để tìm frame có vật"; hiện chỉ tua tay | 2–3 h (rẻ: `frame_jpeg` 7–17 ms/ảnh) |
+| Tăng tốc upload (`vos_every=3`) | `run_live.py` **không có LK** ⇒ 2/3 frame phát lại mask cũ; nếu video dùng chấm `mIoU` thì số liệu mất nghĩa | 1 h |
+| `Semaphore` + resize cho `/preview` | video 4K × 40 request song song = **6 899 MB** ⇒ OOM giết uvicorn (đo bởi agent) | 2 h |
+| Test round-trip `frame_jpeg(index=N)` trên clip **VFR** | agent đo: trên VFR đổi tốc độ, seek sai **11/20** vị trí mà `cap.get()` vẫn báo đúng ⇒ **hỏng im lặng**; repo chưa có fixture VFR | 3 h |
+
+**Gate sau khi sửa:** lint sạch · `webtest` 125 passed · `npm run build` OK · e2e **PASS** ·
+pytest nhóm liên quan xanh. Commit `ae2e818`.
