@@ -550,6 +550,40 @@ EOF
       --metrics-summary "data/demoip_reid_${_stamp}_summary.json" \
       ${_con_lai[@]+"${_con_lai[@]}"}
     ;;
+  play)
+    # 12-12 (yêu cầu người dùng): *"chạy video, cho phép tua clip để chọn vật, khi vẽ xong là
+    # chạy bám vật luôn"* + *"không đụng tới luồng realtime"*.
+    #
+    # Đây là đường RIÊNG cho file: `tools/play_file.py` KHÔNG import `live_tracking` (đường web +
+    # worker đang chạy demo live, có 30+ test canh). Chỉ dùng `TrackerEngine` + `PromptSelector` +
+    # `Visualizer` — ba mảnh đã có test riêng.
+    #
+    # Đo 12-12: `seek()` trả đúng frame ở 5/5 mốc (kể cả tua LÙI 81→20); và bám từ frame đã chọn
+    # cho mask trùm **95 %** chai ở chính frame đó, trong khi áp ô đó lên frame 0 cho **0 %**
+    # (đối chứng: phép đo phân biệt được).
+    #
+    # Cách dùng:  ./run play data/demo_binh1_chai.mp4
+    #   D/→ tua +1s · A/← tua -1s · W/S ±1 frame · G nhảy số frame
+    #   KÉO CHUỘT vẽ ô quanh vật → THẢ CHUỘT là bám NGAY từ frame đó
+    #   R chọn lại · SPACE tạm dừng · Q/ESC thoát
+    activate_env
+    if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
+      src_play="$1"; shift
+    else
+      echo "[play] cần đường dẫn video, vd:  ./run play data/demo_binh1_chai.mp4"
+      exit 2
+    fi
+    if [ ! -f "$src_play" ]; then
+      echo "[play] không thấy file: $src_play"
+      exit 2
+    fi
+    _stamp="$(date +%m%d-%H%M%S)"
+    exec "$PYTHON" tools/play_file.py --source "$src_play" \
+      --metrics-csv "data/play_${_stamp}_metrics.csv" \
+      --metrics-summary "data/play_${_stamp}_summary.json" \
+      "$@"
+    ;;
+
   fast)
     activate_env
     # Như `view`: chỉ lấy $1 làm nguồn khi nó không phải cờ (bug thật 27-10).

@@ -1,0 +1,127 @@
+"""Test `tools/play_file.py` — đường TUA video để chọn vật (12-12).
+
+Vì sao test riêng, không nhồi vào test_live_pipeline: tool này **cố ý KHÔNG import
+`live_tracking`** (người dùng yêu cầu "không đụng luồng realtime"). Test ở đây chỉ chạm
+`_Phat` (tua) + `PromptSelector` (kéo ô) — hai thứ quyết định tính năng chạy đúng hay không.
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from tools.play_file import _Phat  # noqa: E402
+
+CLIP = ROOT / "data" / "demo_binh1_chai.mp4"
+
+
+class TestTuaFrame:
+    """`_Phat.seek` phải trả ĐÚNG frame — nếu không, người dùng chọn ô trên frame họ thấy,
+    nhưng model nhận frame khác ⇒ bám sai mà không có lỗi nào."""
+
+    @pytest.fixture
+    def clip(self):
+        if not CLIP.is_file():
+            pytest.skip("thiếu data/demo_binh1_chai.mp4 (file nặng, không commit)")
+        return CLIP
+
+    def test_seek_tra_dung_frame(self, clip):
+        import cv2
+
+        p = _Phat(clip, 110, 30.0)
+        try:
+            for idx in (0, 10, 50, 100, 109):
+                ok, f = p.seek(idx)
+                assert ok and f is not None
+                c = cv2.VideoCapture(str(clip))
+                try:
+                    c.set(cv2.CAP_PROP_POS_FRAMES, idx)
+                    _ok, chuan = c.read()
+                finally:
+                    c.release()
+                assert np.array_equal(f, chuan), f"seek({idx}) trả frame KHÁC frame {idx}"
+        finally:
+            p.dong()
+
+    def test_tua_LUI_duoc(self, clip):
+        """Tua lùi là ca `read()` không làm được — phải seek. Người dùng tua tới/lui liên tục."""
+        import cv2
+
+        p = _Phat(clip, 110, 30.0)
+        try:
+            p.seek(81)
+            ok, f = p.seek(20)
+            assert ok
+            c = cv2.VideoCapture(str(clip))
+            try:
+                c.set(cv2.CAP_PROP_POS_FRAMES, 20)
+                _ok, chuan = c.read()
+            finally:
+                c.release()
+            assert np.array_equal(f, chuan), "tua LÙI trả sai frame"
+        finally:
+            p.dong()
+
+    def test_seek_kep_bien_khong_nem(self, clip):
+        """Seek âm hoặc vượt tổng phải KẸP, không ném (người dùng bấm giữ phím tua)."""
+        p = _Phat(clip, 110, 30.0)
+        try:
+            p.seek(-50)                      # kẹp về 0
+            p.seek(99999)                    # kẹp về cuối
+            assert 0 <= p.idx <= 110
+        finally:
+            p.dong()
+
+    def test_doc_tien_lien_tuc_khop_clip(self, clip):
+        """`doc()` phải đọc tuần tự đúng như clip (không nhảy frame)."""
+        p = _Phat(clip, 110, 30.0)
+        try:
+            n = 0
+            while True:
+                ok, _f = p.doc()
+                if not ok:
+                    break
+                n += 1
+            assert n == 110, f"đọc được {n} frame, clip có 110"
+        finally:
+            p.dong()
+
+
+class TestKeoOVaBamNgay:
+    """Luồng người dùng: tua → kéo ô → THẢ CHUỘT là bám, từ ĐÚNG frame đó.
+
+    Kiểm bằng `PromptSelector` thật + sự kiện chuột tổng hợp (không cần cửa sổ) — đúng cách
+    module đó đã được thiết kế để test headless.
+    """
+
+    def test_tha_chuot_la_co_bbox_ngay(self):
+        import cv2
+
+        from src.prompt_selector import PromptSelector
+
+        sel = PromptSelector((480, 640))
+        sel.bind(np.zeros((480, 640, 3), np.uint8))
+        assert not sel.has_bbox()
+
+        sel.on_mouse(cv2.EVENT_LBUTTONDOWN, 100, 120, 0, None)
+        sel.on_mouse(cv2.EVENT_MOUSEMOVE, 200, 260, 0, None)
+        sel.on_mouse(cv2.EVENT_LBUTTONUP, 260, 300, 0, None)
+
+        assert sel.has_bbox(), "thả chuột mà chưa có bbox ⇒ tool không bám ngay được"
+        x1, y1, x2, y2 = sel.bbox
+        assert (x1, y1, x2, y2) == (100, 120, 260, 300)
+
+    def test_o_qua_nho_khong_duoc_nhan(self):
+        """Ô < MIN_BOX phải bị từ chối — nếu nhận, SAM 2 bám vào ô rác (đo thật 27-10)."""
+        import cv2
+
+        from src.prompt_selector import PromptSelector
+
+        sel = PromptSelector((480, 640))
+        sel.bind(np.zeros((480, 640, 3), np.uint8))
+        sel.on_mouse(cv2.EVENT_LBUTTONDOWN, 100, 100, 0, None)
+        sel.on_mouse(cv2.EVENT_LBUTTONUP, 104, 104, 0, None)
+        assert not sel.has_bbox(), "ô 4×4 vẫn được nhận ⇒ sẽ bám vào rác"
