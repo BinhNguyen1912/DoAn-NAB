@@ -4,6 +4,7 @@ Output: ô hiển thị đã đối chiếu hoặc None.
 Lưu ý: không thay đổi mẫu SAM2, không sử dụng màu nút đơn lẻ.
 """
 
+from src.panel_shell import ShellMatch, reject_bottom_jump
 from src.panel_detail import PanelDetail, PanelFlow
 from src.panel_rotation import rotated_panels
 from src.panel_tracker import (
@@ -472,6 +473,7 @@ class CalibratedPanel:
         self.detail = PanelDetail()
         self.flow = PanelFlow()
         self.dim = _DimPanel()
+        self.shell = ShellMatch()
         self.repeat = None
         self.shape = None
 
@@ -543,6 +545,7 @@ class CalibratedPanel:
             self.detail = PanelDetail()
             self.flow = PanelFlow()
             self.dim = _DimPanel()
+            self.shell = ShellMatch()
         if blocked or fresh or frame.shape != self.shape:
             self.repeat = None
         # MotionRates chỉ báo ảnh lặp khi từng điểm ảnh giống hệt.
@@ -562,15 +565,36 @@ class CalibratedPanel:
             small = frame
         corrected = cv2.add(small, self.offset) if any(self.offset) else small
         hit = self.tracker.update(corrected, now, fresh, blocked)
+        if hit is not None and reject_bottom_jump(hit[0], corrected.shape):
+            self.tracker.update(corrected, now, False, True)
+            hit = None
         if hit is None and fresh and not blocked:
             hit = self.detail.recover(frame, now, self.tracker, self.scale, self.offset)
             if hit is None:
                 hit = self.dim.recover(frame, now, self.tracker)
+            bridged = False
+            if hit is None:
+                hit = self.shell.recover(frame, now, self.tracker)
+                bridged = hit is not None and self.shell.last[0] < now
+            elif self.dim.last is not None and self.dim.last[0] == now:
+                self.shell.observe(*self.dim.last)
+            elif self.detail.last is not None and self.detail.last[0] == now:
+                self.shell.observe(*self.detail.last)
+            if hit is not None and reject_bottom_jump(hit[0], frame.shape):
+                self.detail = PanelDetail()
+                self.dim = _DimPanel()
+                self.shell = ShellMatch()
+                self.flow = PanelFlow()
+                return None
             deadline = now + 0.12
             if hit is None:
                 hit = self.flow.follow(frame, now)
+                if hit is not None and reject_bottom_jump(hit[0], frame.shape):
+                    return None
                 if hit is not None:
                     deadline = min(deadline, self.flow.sample[0] + 0.14)
+            elif bridged:
+                deadline = min(deadline, self.shell.last[0] + 0.21)
             else:
                 self.flow.observe(frame, hit, now)
             if hit is not None:
@@ -580,6 +604,8 @@ class CalibratedPanel:
             self.detail = PanelDetail()
             self.detail.observe(hit[0], now, self.scale)
             self.dim.observe(hit[0], self.scale, now, self.tracker)
+            if self.dim.anchor is not None:
+                self.shell.observe(*self.dim.anchor)
             if self.scale == 1:
                 self.flow.observe(frame, hit, now)
         if hit is None or self.scale == 1:
