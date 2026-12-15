@@ -150,6 +150,7 @@ Lệnh tắt của đồ án Camera AI — ./run <lệnh>
     phone           Quét LAN tìm URL camera điện thoại
     cam [index]     Dò hoặc chọn camera. Xem ./run cam --help để biết cách dùng usbipd
     relay           Bật camera relay Windows→WSL (khi usbipd kẹt "Device busy (exported)")
+    bam             Bám vật bằng webcam với --motion-box, không lưu video hay số liệu
     demoip          Demo bám VẬT bằng webcam qua relay (không cần usbipd)
                     re-ID TẮT ⇒ che/ra khung là MẤT, không tự tìm lại
     demoip-reid     [ĐÃ KHOÁ 12-12] re-ID nhận SAI vùng khác sau khi mất dấu ⇒ in cảnh báo,
@@ -215,6 +216,18 @@ EOF
 
 cmd="${1:-help}"
 shift || true
+
+# Dùng chung thiết lập webcam của demoip. Không nhận cờ ghi ở lệnh xem nhanh.
+_demoip_metrics=1
+if [ "$cmd" = bam ]; then
+  if [ "$#" -gt 0 ]; then
+    echo "Dùng ./run bam để bám vật, không ghi. Muốn ghi: ./run demoip ghi --motion-box"
+    case "$1" in -h|--help|help) exit 0 ;; *) exit 2 ;; esac
+  fi
+  cmd=demoip
+  _demoip_metrics=
+  set -- --motion-box
+fi
 
 if [ "$cmd" = cam ]; then
   case "${1:-}" in
@@ -512,8 +525,8 @@ PYEOF_SANG
       --mask-threshold -1.0 --min-obj-score-draw 0 --box-smooth-tau-ms "$_tau" --tu-do 17 --cong-mat \
       --hud-scale 1.5 --window-scale 2.0 \
       "${_ghi_arg[@]}" \
-      --metrics-csv "data/demoip_${_stamp}_metrics.csv" \
-      --metrics-summary "data/demoip_${_stamp}_summary.json" \
+      ${_demoip_metrics:+--metrics-csv "data/demoip_${_stamp}_metrics.csv"} \
+      ${_demoip_metrics:+--metrics-summary "data/demoip_${_stamp}_summary.json"} \
       ${_con_lai[@]+"${_con_lai[@]}"}
     ;;
 
