@@ -64,7 +64,7 @@ class PenEnds:
         # vì mặc định mỗi đầu chiếm gần hết bề ngang do người dùng chọn.
         wide = width * 8 > length
         tips = min(np.percentile(x, 88 if wide else 82) for x in (strength[:n], strength[-n:]))
-        if tips < 80 or np.percentile(strength[2*length//5:3*length//5], 75) > tips * 0.76:
+        if tips < 80:
             return None
         hue = (hue + round(np.median(delta[strength >= 75]))) % 180
         sat = round(np.clip(np.percentile(strength, 65), 82, 108))
@@ -76,9 +76,14 @@ class PenEnds:
         if len(sample):
             obj.cap_color = np.median(sample[:, 1:], axis=0)
         obj.band_ratio = obj._sample_band(hsv)
+        # Dải gần nắp có thể nằm vào phần giữa nếu người dùng cắt đuôi.
+        if obj.band_ratio is None and np.percentile(strength[2*length//5:3*length//5], 75) > tips * .76:
+            return None
         return obj
 
     def __init__(self, length, hue, sat, selection):
+        self.fragment = None
+        self.fragment_box = None
         self.band_ratio = None
         self.band_at = None
         self.length = length
@@ -154,7 +159,7 @@ class PenEnds:
         return np.count_nonzero(visible) >= 5
 
     def evidence(self, frame):
-        if self.reason == 'ends_cap' and self.cap_box is not None:
+        if self.reason in ('ends_cap', 'ends_band_fragment') and self.cap_box is not None:
             # Chỉ xác nhận hiển thị bằng pixel màu nắp hiện tại, không cấp cho SAM2.
             x, y, u, v = self.cap_box
             roi = cv2.cvtColor(frame[y:v, x:u], cv2.COLOR_BGR2HSV)
@@ -588,7 +593,13 @@ class PenEnds:
         if span < .65*self.length or max(abs(r[0]-mid[0]) for r in regions) > .09*span:
             return None
         ratio = min(mid[1]-top[1], bottom[1]-mid[1]) / span
-        if .15 <= ratio <= .34 and mid[2] < .85*min(top[2], bottom[2]):
+        # Mép ô chọn có thể cắt ngắn một đầu. So với cả hai đầu và
+        # vẫn yêu cầu dải giữa nhỏ hơn từng đầu nếu không bị cắt.
+        cropped = top[1]-top[4]/2 <= 1 or bottom[1]+bottom[4]/2 >= self.length-1
+        limit = .85*min(top[2], bottom[2])
+        if cropped:
+            limit = max(limit, min(1.18*min(top[2], bottom[2]), .40*(top[2]+bottom[2])))
+        if .15 <= ratio <= .36 and mid[2] < limit:
             return ratio
         return None
 
@@ -627,6 +638,34 @@ class PenEnds:
                     break
         return pairs or aligned
 
+    def _band_fragment(self, regions, now):
+        """Xác nhận phần nắp kèm dải cùng trục khi đuôi bị che hoặc ra ngoài."""
+        if len(regions) != 2:
+            self.fragment = None
+            return None
+        prev, self.fragment = self.fragment, None
+        cap, mark = sorted(regions, key=lambda r: -r[2])
+        points = np.array([cap[:2], mark[:2]], dtype=float)
+        dx, dy = points[1]-points[0]
+        gap = np.hypot(dx, dy)
+        if not (.16*self.length <= gap <= .46*self.length
+                and .16*cap[2] < mark[2] < .69*cap[2]
+                and .53*gap < max(cap[3:]) < 1.55*gap
+                and .35*gap < min(cap[3:]) < 1.04*gap):
+            return None
+        if (abs(dx) > 2*abs(dy) and cap[3] < 1.12*cap[4]
+                or abs(dy) > 2*abs(dx) and cap[4] < 1.12*cap[3]):
+            return None
+        self.fragment = now, points
+        if prev is None or not 0 < now-prev[0] <= .16:
+            return None
+        if np.linalg.norm(points-prev[1], axis=1).max() > 1.25*gap:
+            return None
+        size = np.array([cap[3:], mark[3:]], dtype=float)
+        low = np.floor(points-size/2).min(axis=0)
+        high = np.ceil(points+size/2).max(axis=0)
+        return tuple(map(int, (*low, *high)))
+
     def _measure(self, frame, hsv, now, model_box):
         dt = now - self.seen_at if self.seen_at is not None else 0.
         recent = self.last is not None and 0 <= dt <= self.pair_interval
@@ -646,6 +685,12 @@ class PenEnds:
             if len(regions) > 10:
                 return None, 'ends_ambiguous'
             choices = self._band_pairs(frame, regions)
+            self.fragment_box = self._band_fragment(regions, now)
+            following = self.cap_track is not None and 0 <= now-self.cap_track[0] <= .14
+            if not choices and self.fragment_box is not None and not following:
+                return None, 'ends_band_fragment'
+            if not choices and len(regions) >= 3:
+                return None, 'ends_ambiguous'
             if len(choices) > 1:
                 return None, 'ends_ambiguous'
             if choices:
@@ -653,7 +698,7 @@ class PenEnds:
                     choices[0] = choices[0][::-1]
             elif self.band_at is None or now-self.band_at > .32:
                 # Sau khi mất cặp, chỉ cho phép nối mốc nắp đã xác minh gần đây.
-                if self.band_at is not None and self.cap_track is not None and 0 <= now-self.cap_track[0] <= .14:
+                if self.band_at is not None and following:
                     return None, 'ends_follow_cap'
                 return None, 'ends_unverified'
         matched_band = bool(choices)
@@ -818,6 +863,7 @@ class PenEnds:
 
     def update(self, frame, now, fresh, blocked, model_box=None):
         if blocked:
+            self.fragment = self.fragment_box = None
             self.band_at = None
             self.cap_count = 0
             self.cap_candidate = self.cap_memory = None
@@ -847,7 +893,10 @@ class PenEnds:
             self.cap_box = None
             if self.reason in ('ends_missing', 'ends_no_body', 'ends_partial', 'ends_tip', 'ends_follow_cap'):
                 self.cap_box = self._visible_cap(hsv, now)
-            if self.cap_box is not None:
+            if self.reason == 'ends_band_fragment':
+                self.cap_box = self.fragment_box
+                self.cap_level = self.sat
+            elif self.cap_box is not None:
                 self.cap_pending = self.cached = self.pan = self.pan_at = None
                 self.pending = self.display_axis = None
                 self.reason = 'ends_cap'
@@ -884,6 +933,8 @@ class PenEnds:
             if self.cached is None:
                 self.pan = self.pan_at = None
                 self.hits = 0
+        if self.reason == 'ends_band_fragment':
+            return self.fragment_box if now-self.fragment[0] <= .12 else None
         if self.reason == 'ends_cap':
             return self.cap_box if now-self.cap_track[0] <= .12 else None
         limit = 0.14 if self.reason in ('ends_partial', 'ends_occluded', 'ends_tip') else 0.25
