@@ -4,6 +4,8 @@ Output: ô hiển thị đã đối chiếu hoặc None.
 Lưu ý: không thay đổi mẫu SAM2, không sử dụng màu nút đơn lẻ.
 """
 
+from src.panel_shell import ShellMatch, reject_bottom_jump
+from src.panel_detail import PanelDetail, PanelFlow
 from src.panel_rotation import rotated_panels
 from src.panel_tracker import (
     PanelTracker,
@@ -468,6 +470,11 @@ class CalibratedPanel:
         self.tracker = tracker
         self.offset = offset
         self.scale = scale
+        self.detail = PanelDetail()
+        self.flow = PanelFlow()
+        self.dim = _DimPanel()
+        self.shell = ShellMatch()
+        self.repeat = None
         self.shape = None
 
     @property
@@ -534,6 +541,20 @@ class CalibratedPanel:
         # Không dùng vị trí hay mẫu cắt của khung cũ khi độ phân giải đổi.
         if self.shape is not None and frame.shape != self.shape:
             self.tracker.update(frame, now, False, True)
+        if blocked or frame.shape != self.shape:
+            self.detail = PanelDetail()
+            self.flow = PanelFlow()
+            self.dim = _DimPanel()
+            self.shell = ShellMatch()
+        if blocked or fresh or frame.shape != self.shape:
+            self.repeat = None
+        # MotionRates chỉ báo ảnh lặp khi từng điểm ảnh giống hệt.
+        if self.repeat is not None:
+            stamp, hit, deadline = self.repeat
+            since = self.detail.split_since
+            if since is not None and now - since > 0.18:
+                return None
+            return hit if stamp <= now <= deadline else None
         self.shape = frame.shape
         # Bù cố định trên bản sao dành cho bộ dò. Không học lại theo vật mới.
         if self.scale < 1:
@@ -542,7 +563,51 @@ class CalibratedPanel:
             )
         else:
             small = frame
-        hit = self.tracker.update(cv2.add(small, self.offset), now, fresh, blocked)
+        corrected = cv2.add(small, self.offset) if any(self.offset) else small
+        hit = self.tracker.update(corrected, now, fresh, blocked)
+        if hit is not None and reject_bottom_jump(hit[0], corrected.shape):
+            self.tracker.update(corrected, now, False, True)
+            hit = None
+        if hit is None and fresh and not blocked:
+            hit = self.detail.recover(frame, now, self.tracker, self.scale, self.offset)
+            if hit is None:
+                hit = self.dim.recover(frame, now, self.tracker)
+            bridged = False
+            if hit is None:
+                hit = self.shell.recover(frame, now, self.tracker)
+                bridged = hit is not None and self.shell.last[0] < now
+            elif self.dim.last is not None and self.dim.last[0] == now:
+                self.shell.observe(*self.dim.last)
+            elif self.detail.last is not None and self.detail.last[0] == now:
+                self.shell.observe(*self.detail.last)
+            if hit is not None and reject_bottom_jump(hit[0], frame.shape):
+                self.detail = PanelDetail()
+                self.dim = _DimPanel()
+                self.shell = ShellMatch()
+                self.flow = PanelFlow()
+                return None
+            deadline = now + 0.12
+            if hit is None:
+                hit = self.flow.follow(frame, now)
+                if hit is not None and reject_bottom_jump(hit[0], frame.shape):
+                    return None
+                if hit is not None:
+                    deadline = min(deadline, self.flow.sample[0] + 0.14)
+            elif bridged:
+                deadline = min(deadline, self.shell.last[0] + 0.21)
+            else:
+                self.flow.observe(frame, hit, now)
+            if hit is not None:
+                self.repeat = now, hit, deadline
+            return hit
+        if fresh and hit is not None:
+            self.detail = PanelDetail()
+            self.detail.observe(hit[0], now, self.scale)
+            self.dim.observe(hit[0], self.scale, now, self.tracker)
+            if self.dim.anchor is not None:
+                self.shell.observe(*self.dim.anchor)
+            if self.scale == 1:
+                self.flow.observe(frame, hit, now)
         if hit is None or self.scale == 1:
             return hit
         h, w = frame.shape[:2]
@@ -552,4 +617,211 @@ class CalibratedPanel:
         x, y, bw, bh = cv2.boundingRect(mask)
         if not bw or not bh:
             return None
-        return (x, y, x + bw, y + bh), mask.astype(bool)
+        result = (x, y, x + bw, y + bh), mask.astype(bool)
+        if fresh:
+            self.flow.observe(frame, result, now)
+        return result
+
+
+class _DimPanel:
+    """Tìm cục bộ khi điều khiển bị ngược sáng, không thay mẫu đã chọn."""
+
+    def __init__(self):
+        self.anchor = self.last = self.pending = None
+
+    def observe(self, box, scale, now, tracker):
+        self.pending = self.last = self.anchor = None
+        if tracker.tail is None:
+            return
+        x, y, r, b = np.array(box) / scale
+        if b - y > 1.65 * (r - x):
+            self.anchor = now, np.array([(x + r) / 2, y + 0.39 * (b - y)]), (b - y) / 3
+        elif 0 <= now - tracker.tail[0] < 0.24:
+            _, key, axis = tracker.tail
+            self.anchor = now, key / scale, np.linalg.norm(axis) / scale
+
+    def recover(self, frame, now, tracker):
+        if self.anchor is None or not 0 <= now - self.anchor[0] <= 5.5:
+            return None
+        stamp, center, width = self.last or self.anchor
+        if not 0 <= now - stamp < 0.55 or width > 120:
+            return None
+        pad = round(max(84, 3.15 * width))
+        x, y = np.maximum(0, np.int32(center) - pad)
+        r, b = np.int32(center) + pad
+        patch = frame[y:b, x:r]
+        if min(patch.shape[:2]) < 40:
+            return None
+        matches = []
+        for z in (2, 1) if width < 58 else (1,):
+            large = cv2.resize(patch, None, fx=z, fy=z) if z > 1 else patch
+            for pts, p, key in _find(large, 0.42):
+                w = np.linalg.norm(pts[1] - pts[0]) / z
+                key = key / z + (x, y)
+                if (
+                    not 0.56 * width < w < 1.58 * width
+                    or np.linalg.norm(key - center) > 1.65 * width
+                ):
+                    continue
+                if (
+                    _match(p, tracker.keys) < 0.40
+                    or _plain_rows(p)
+                    or abs(_warm(p[58:100, 6:34])) > 14
+                ):
+                    continue
+                blue, green, red = cv2.split(p[38:55, 13:27].astype(np.int16))
+                if ((red - green > 14) & (red - 2 * green + blue > 12)).sum() < 12:
+                    continue
+                matches.append((pts / z + (x, y), key, w))
+            if matches:
+                break
+        if len(matches) > 1:
+            return None
+        if matches:
+            pts, key, w = matches[0]
+        else:
+            if now - self.anchor[0] > 2.3 or self.anchor[2] < 38:
+                return None
+            # Khi phím bị cắt theo chiều ngang, đường viền nền dễ khớp nhầm.
+            if min(center[0], frame.shape[1] - center[0]) < 0.65 * self.anchor[2]:
+                return None
+            partial = _lower_keys(patch, center - (x, y), self.anchor[2], tracker.keys)
+            if partial is None and now - self.anchor[0] < 1.5:
+                partial = _angled(patch, center - (x, y), self.anchor[2], tracker.keys)
+            if partial is None:
+                return None
+            pts, key, w = partial
+            pts = pts + (x, y)
+            key = key + (x, y)
+        if now - stamp > 0.18:
+            old = self.pending
+            self.pending = now, key
+            if not old or now - old[0] > 0.15 or np.linalg.norm(key - old[1]) > 0.7 * w:
+                return None
+        self.pending = None
+        self.last = now, key, w
+        mask = np.zeros(frame.shape[:2], np.uint8)
+        cv2.fillConvexPoly(mask, pts.astype(np.int32), 1)
+        x, y, w, h = cv2.boundingRect(mask)
+        return (x, y, x + w, y + h), mask.astype(bool)
+
+
+def _lower_keys(patch, center, width, keys):
+    # Đối chiếu ba hàng cuối bằng tương quan chuẩn hóa, không tăng sáng màu da.
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    x, y = np.maximum(0, np.int32(center - width * np.array([1.2, 0.05])))
+    r, b = np.int32(center + width * np.array([1.2, 2.55]))
+    area = gray[y:b, x:r]
+    best = None
+    for ratio in (0.92, 1.04, 1.14):
+        w = width * ratio
+        ref = cv2.resize(keys[-34:], None, fx=w / 40, fy=w / 40)
+        h, cols = ref.shape
+        if area.shape[0] < h or area.shape[1] < cols:
+            continue
+        scores = cv2.matchTemplate(area, ref, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (u, v) = cv2.minMaxLoc(scores)
+        if score >= 0.49:
+            # Loại hai cụm khác nhau có độ giống mẫu tương đương.
+            margin = round(0.65 * w)
+            scores[
+                max(0, v - margin) : v + margin + 1, max(0, u - margin) : u + margin + 1
+            ] = -1
+            if scores.max() >= score - 0.04:
+                return None
+        if score < 0.49 or (best and score <= best[0]):
+            continue
+        u += x
+        v += y
+        sample = patch[v : v + h, u : u + cols].astype(np.int16)
+        if abs((sample[:, :, 2] - sample[:, :, 0]).mean()) > 16 or sample.mean() < 70:
+            continue
+        if (
+            min(sample[:, j : j + cols // 4, 1].std() for j in (0, cols - cols // 4))
+            < 6
+        ):
+            continue
+        # Kiểm tra nét phím dọc hai cột, tránh hai mép cửa song song.
+        strips = cv2.resize(sample[:, :, 1].astype(np.float32), (30, 34))
+        if min(np.std(strips[:, j : j + 7].mean(axis=1)) for j in (1, 22)) < 3:
+            continue
+        cover = patch[max(0, v - int(0.9 * w)) : v, u : u + cols].astype(np.int16)
+        if not len(cover) or (cover[:, :, 2] - cover[:, :, 0]).mean() < 9:
+            continue
+        key = np.array([u + cols / 2, v - 0.56 * w])
+        if np.linalg.norm(key - center) > 0.95 * width:
+            continue
+        kx, ky = np.rint(key).astype(int)
+        radius = round(0.18 * w)
+        button = patch[
+            max(0, ky - radius) : ky + radius, max(0, kx - radius) : kx + radius
+        ]
+        if not button.size:
+            continue
+        blue, green, red = cv2.split(button.astype(np.int16))
+        if (
+            (red - green > 16) & (green - blue > 30) & (red - 2 * green + blue < 0)
+        ).mean() > 0.12:
+            return None
+        pts = np.array(
+            [
+                [u - 0.09 * w, v],
+                [u + cols + 0.09 * w, v],
+                [u + cols + 0.09 * w, v + h + 0.3 * w],
+                [u - 0.09 * w, v + h + 0.3 * w],
+            ]
+        )
+        best = score, pts, key, w
+    return best[1:] if best else None
+
+
+def _angled(patch, center, width, keys):
+    """Kiểm tra bảng phím nhìn xiên theo nút đỏ và viền LCD."""
+    b, g, r = cv2.split(patch.astype(np.int16))
+    mask = ((r - g > 16) & (b - g > -5) & (g > 60)).astype(np.uint8)
+    matches = []
+    for t in sorted(
+        cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0],
+        key=cv2.contourArea,
+        reverse=True,
+    )[:18]:
+        x, y, w, h = cv2.boundingRect(t)
+        key = np.float32([x + w / 2, y + h / 2])
+        if not (
+            0.12 * width < w < 0.47 * width
+            and 0.1 * width < h < 0.36 * width
+            and cv2.contourArea(t) > 0.45 * w * h
+            and np.linalg.norm(key - center) < 2.6 * width
+        ):
+            continue
+        best = None
+        for ratio in (0.72, 0.9, 1.06):
+            for skew in (-0.45, -0.23, 0.0, 0.23, 0.45):
+                u = np.float32([1, skew]) * width * ratio
+                v = np.float32([-skew * 0.10, 1]) * width * 1.08
+                top = key - 0.4 * u - 1.16 * v
+                pts = np.float32([top, top + u, top + u + 3 * v, top + 3 * v])
+                mat = cv2.getAffineTransform(
+                    pts[:3], np.float32([[0, 0], [40, 0], [40, 120]])
+                )
+                p = cv2.warpAffine(patch, mat, (40, 120))
+                gray = p[:, :, 1]
+                lcd = gray[14:30, 10:25].mean()
+                rim = min(gray[3:8, 8:26].mean(), gray[16:28, 2:6].mean())
+                if rim < 107 or rim - lcd < 30:
+                    continue
+                lower = p[56:100, 5:29].astype(np.int16)
+                if (
+                    # Nhánh này chỉ phục hồi ảnh tối có nét ở cả hai cột phím.
+                    not 96 <= lower.mean() <= 165
+                    or min(gray[57:96, j : j + 4].std() for j in (5, 24)) < 4
+                    or abs((lower[:, :, 2] - lower[:, :, 0]).mean()) > 16
+                    or _plain_rows(p)
+                ):
+                    continue
+                sim = _match(p, keys)
+                if sim > 0.34 and (best is None or sim > best[0]):
+                    best = sim, pts
+        if best:
+            matches.append((best[1], key, width))
+    return matches[0] if len(matches) == 1 else None
