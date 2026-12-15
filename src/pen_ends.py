@@ -638,7 +638,7 @@ class PenEnds:
                     break
         return pairs or aligned
 
-    def _band_fragment(self, regions, now):
+    def _band_fragment(self, frame, regions, now):
         """Xác nhận phần nắp kèm dải cùng trục khi đuôi bị che hoặc ra ngoài."""
         if len(regions) != 2:
             self.fragment = None
@@ -656,6 +656,22 @@ class PenEnds:
         if (abs(dx) > 2*abs(dy) and cap[3] < 1.12*cap[4]
                 or abs(dy) > 2*abs(dx) and cap[4] < 1.12*cap[3]):
             return None
+        # Khi tìm lại từ xa, kiểm tra phần thân giữa hai mảng màu.
+        # Lấy mẫu trong khe để không dùng chính màu nắp làm bằng chứng.
+        if self.band_at is None or now-self.band_at > .32:
+            axis = (points[1]-points[0])/gap
+            half = np.abs(axis) @ np.asarray([cap[3:], mark[3:]]).T / 2
+            left, right = half[0], gap-half[1]
+            if right-left < 3:
+                return None
+            centers = points[0] + np.linspace(left+1, right-1, 5)[:, None]*axis
+            offset = np.array([-axis[1], axis[0]]) * .78*min(cap[3:])
+            grid = np.rint(centers[:, None] + np.array([-offset, [0., 0.], offset])).astype(int)
+            h, w = frame.shape[:2]
+            samples = frame[grid[:, :, 1].clip(0, h-1), grid[:, :, 0].clip(0, w-1)].astype(float)
+            contrast = np.abs(samples[:, 1:2]-samples[:, [0, 2]]).mean(axis=2)
+            if np.count_nonzero(contrast.min(axis=1) >= 7) < 3:
+                return None
         self.fragment = now, points
         if prev is None or not 0 < now-prev[0] <= .16:
             return None
@@ -685,7 +701,7 @@ class PenEnds:
             if len(regions) > 10:
                 return None, 'ends_ambiguous'
             choices = self._band_pairs(frame, regions)
-            self.fragment_box = self._band_fragment(regions, now)
+            self.fragment_box = self._band_fragment(frame, regions, now)
             following = self.cap_track is not None and 0 <= now-self.cap_track[0] <= .14
             if not choices and self.fragment_box is not None and not following:
                 return None, 'ends_band_fragment'

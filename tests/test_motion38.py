@@ -62,3 +62,14 @@ def test_two_pens_keep_selected_body_and_reject_decoy_after_exit():
     frame[:, :200] = 90
     for t in (.6, .65, .7):
         assert obj.update(frame, t, True, False) is None
+
+
+def test_detached_color_patches_after_absence():
+    obj = selected()
+    assert obj.update(marker(), 0., True, False)
+    frame = np.full_like(marker(), 90)
+    assert obj.update(frame, .5, True, False) is None
+    frame[80:120, 300:324] = BLUE
+    frame[135:161, 301:318] = BLUE
+    for now in (1., 1.07, 1.14):
+        assert obj.update(frame, now, True, False) is None
