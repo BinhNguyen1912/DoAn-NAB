@@ -241,6 +241,10 @@ class CongMat:
             self._dang_an = True
         return self._dang_an
 
+    def face_snapshot(self):
+        """Sao chép vị trí mặt của bước vừa chấm, không chạy lại bộ dò."""
+        return tuple(tuple(map(float, face[:4])) for face in self._faces)
+
     def _detect(self, frame) -> list:
         """Danh sách mặt của frame GẦN NHẤT — chỉ dò mỗi `moi_buoc` lần gọi (YuNet 28,9 ms).
 

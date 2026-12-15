@@ -251,6 +251,7 @@ class UploadIdentityGuard:
         self.reference = object_signature(frame, mask)
         self.brightness = self._brightness(frame, mask)
         self.previous = selection
+        self.last_similarity = None
         self.missing = False
         self.pending = None
 
@@ -288,6 +289,7 @@ class UploadIdentityGuard:
                 elif self.pending is None or is_suspect_switch(self.pending, result.bbox, frame.shape[:2]):
                     reason = "confirm_return"
 
+        self.last_similarity = similarity
         if reason:
             self.missing = True
             self.pending = result.bbox if reason == "confirm_return" else None
@@ -298,6 +300,38 @@ class UploadIdentityGuard:
         self.pending = None
         self.previous = result.bbox
         return result, similarity, None
+
+
+class UploadMotion:
+    """Dùng chung bộ vẽ webcam nhưng tính thời gian theo khung video nguồn."""
+
+    def __init__(self, frame, bbox, fps):
+        from src.face_guard import CongMat
+        from src.motion_overlay import MotionOverlay
+
+        self.overlay = MotionOverlay(bbox, frame)
+        self.face = CongMat()
+        self.face.chon(frame, bbox)
+        self.face_seq = None
+        self.fps = fps if fps and np.isfinite(fps) and fps > 0 else 30.0
+
+    def project(self, frame, result, index, veto=False):
+        from src.smooth_display import StampedResult
+
+        now = index / self.fps
+        self.overlay.observe(index, frame)
+        blocked = self.face.kiem(frame, result.bbox)
+        if self.face.do_gan_day().get("moi"):
+            self.face_seq = index
+        stamp = StampedResult(index, result, now, input_seq=index, input_frame=frame,
+                              face_seq=self.face_seq,
+                              bam_mat=blocked, faces=self.face.face_snapshot())
+        shown = self.overlay.project(stamp, frame, blocked=veto, now=now)
+        if veto:
+            return replace(shown, bbox=(0, 0, 0, 0), mask=np.zeros(frame.shape[:2], dtype=bool))
+        if shown.mask is None:
+            shown = replace(shown, mask=np.zeros(frame.shape[:2], dtype=bool))
+        return shown
 
 
 def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
@@ -339,7 +373,11 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
         state = reid_session.state if reid_session is not None else None
         last_bbox = result.bbox if result.mask.any() else tuple(bbox)
         warn_if_bad_selection(result)
-        guard = UploadIdentityGuard(frame, result.mask, bbox) if guard_upload else None
+        motion = None
+        if guard_upload:
+            motion = UploadMotion(frame, bbox, getattr(src, "source_fps", None))
+            # Khung đầu giữ ô chọn đỏ. Khởi tạo mẫu ngay trên ảnh được chọn.
+            result = motion.project(frame, result, 0)
         if metrics is not None:
             metrics.log(_record_from(result, state, ts_ms=t_buoc))
         verify_cos = cos_truoc = cand_n = None     # frame đầu chưa qua `step()`
@@ -383,13 +421,16 @@ def run_tracking(source, engine, bbox, on_frame=None, max_frames=None,
                 verify_cos = cos_truoc = cand_n = None
                 cand_sinh = cand_ncc_loai = None
                 ly_do = None
-            if guard is not None:
-                result, track_cos, rejection = guard.filter(frame, result)
-                if rejection:
-                    ly_do = rejection
-                    reacquired = False
             if result.mask.any():
                 last_bbox = result.bbox
+            if motion is not None:
+                # Chỉ thay kết quả xuất video. Không dùng ô suy ra để khởi tạo lại SAM2.
+                result = motion.project(frame, result, summary.total_frames, reid_vetoed)
+                ly_do = ly_do or motion.overlay.reason
+                if motion.overlay.guard is not None and motion.overlay.reason != "blocked":
+                    track_cos = motion.overlay.guard.last_similarity
+                if not result.mask.any():
+                    reacquired = False
             if metrics is not None:
                 metrics.log(_record_from(result, state, reid_score, reacquired, reid_ncc,
                                          vetoed=reid_vetoed, track_cos=track_cos,

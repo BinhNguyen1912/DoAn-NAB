@@ -76,8 +76,10 @@ class TestRunSubcommands:
             assert key in r.stdout
 
     def test_cam_la_huong_dan_khong_can_moi_truong(self):
-        r = _run("cam")
+        # Không dò thiết bị hoặc dừng relay của người dùng trong test.
+        r = _run("cam", "--help")
         assert r.returncode == 0 and "usbipd" in r.stdout
+        assert "./run cam <index>" in r.stdout
 
     def test_gpu_in_link_colab(self):
         r = _run("gpu")

@@ -24,12 +24,14 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-import cv2
-
 from src.box_smoother import BoxSmoother
+from src.metrics_logger import now_ms
 from src.box_trace import BoxTrace, ms
+from src.motion_overlay import MotionOverlay
+from src.motion_search import MotionSearch
+from src.pen_recovery import PenRecovery
 from src.live_pipeline import (
-    InteractiveSummary, QUIT_KEYS, RESET_KEY, _record_from, _HINT_SELECT, _HINT_TRACK,
+    InteractiveSummary, QUIT_KEYS, RESET_KEY, _record_from,
     CONTINUE_KEY, IdentityWatch, _switch_warning, warn_if_bad_selection, chuan_hoa_phim,
 )
 from src.track_identity import NeoDanhTinh, cos_voi_neo
@@ -139,6 +141,10 @@ class StampedResult:
     seq: int
     result: object
     computed_at: float
+    # 10-12: mốc `_now_ms()` lúc bước VOS **BẮT ĐẦU** (trước `engine.start/process`) — cột CSV `ts_ms`.
+    # KHÔNG phải `computed_at` (mốc lúc XONG): đoạn [bắt đầu, xong] mới là cửa sổ frame có thể mang mask
+    # của bước này khi ghi video theo nhịp thực. `None` = đường không khai (giữ tương thích).
+    started_at_ms: float | None = None
     # Cổng MẶT của ĐÚNG bước này, CHỐT lúc publish (30-11). Trước đó vòng hiển thị gọi
     # `worker.bam_mat()` / `worker.do_gan_day()` SAU khi publish, mà publish xong worker chạy
     # `kiem()` cho kết quả KẾ TIẾP ⇒ dòng CSV của `seq N` mang nguyên liệu của bước `N+1`
@@ -163,6 +169,10 @@ class StampedResult:
     # còn đang cầm kết quả CŨ ⇒ hai số luôn bằng nhau và trace mất đúng ca nó sinh ra để bắt
     # (review độc lập 05-12, P1#2).
     epoch: int = 0
+    input_seq: int = 0
+    input_frame: object = field(default=None, repr=False, compare=False)
+    faces: tuple = ()
+    face_seq: int | None = None
 
     @property
     def age_ms(self) -> float:
@@ -181,6 +191,7 @@ class InferenceWorker:
         # Đặt ở luồng SUY LUẬN chứ không ở vòng hiển thị: YuNet 28,9 ms/lần, mà vòng hiển thị chạy
         # ~20-30 fps ⇒ dò trong đó là rơi khung; ở đây bước VOS đã 117 ms nên 29 ms là +25 % bước.
         self._cong_mat = cong_mat
+        self._face_seq = None
         self._bam_mat = False           # bước gần nhất: vùng bám LÀ mặt (⇒ tầng vẽ không chiếu)
         self._cho_phep_bam_mat = False  # ô CHỌN phủ mặt ⇒ người dùng muốn bám mặt, cổng thôi áp
         # Đã TỪNG chọn ô phủ mặt ⇒ cổng bị tắt ít nhất một lần. Sticky, cùng nghĩa với
@@ -230,6 +241,15 @@ class InferenceWorker:
         self._loi_lien_tiep = 0      # số lần `step()`/`process()` ném LIÊN TIẾP (0 = đang khoẻ)
         self._reacquired = False
         self._pending_suspicious = None   # yêu cầu đổi cờ "nghi" từ main thread (None = không có)
+        self._search = None
+        self._missing = False
+
+    def request_search(self, search, missing):
+        """Vòng vẽ chỉ gửi tín hiệu, việc tìm và neo lại thuộc luồng suy luận."""
+        with self._lock:
+            if self._pending is None and self._reid is None:
+                self._search = search
+                self._missing = missing
 
     def start(self):
         self._thread = threading.Thread(target=self._loop, name="inference", daemon=True)
@@ -245,6 +265,8 @@ class InferenceWorker:
         """
         with self._lock:
             self._pending = ("start", tuple(bbox))
+            self._search = None
+            self._missing = False
             self._stamped = None
 
     def clear(self):
@@ -255,6 +277,8 @@ class InferenceWorker:
         """
         with self._lock:
             self._pending = ("clear", None)
+            self._search = None
+            self._missing = False
             self._stamped = None
             self._bbox = None
             self._started = False
@@ -411,6 +435,8 @@ class InferenceWorker:
         return cong.do_gan_day()
 
     def _loop(self):
+        offset = 0
+        next_index = 0
         while not self._stop.is_set():
             # 1) Xử lý yêu cầu từ main thread (chỉ nơi này được chạm vào engine)
             with self._lock:
@@ -422,6 +448,7 @@ class InferenceWorker:
                     self._epoch += 1
             if pending is not None:
                 action, bbox_req = pending
+                offset = next_index = 0
                 try:
                     self._engine.reset()
                 except Exception as exc:
@@ -438,6 +465,7 @@ class InferenceWorker:
                     self._can_chon_cong = action != "reanchor"
                     if action != "reanchor":
                         self._cong_mat.reset()
+                        self._face_seq = None
                         self._cho_phep_bam_mat = False
                     with self._lock:
                         self._bam_mat = False
@@ -464,12 +492,23 @@ class InferenceWorker:
             with self._lock:
                 bbox = self._bbox
                 need_start = not self._started
+                search, missing = self._search, self._missing
             frame, input_seq, input_ts_ns = self._frames.latest_stamped()
             if bbox is None or frame is None:
                 time.sleep(0.01)
                 continue
+            # 10-12: mốc BẮT ĐẦU bước VOS — ghi thẳng vào CSV (`ts_ms`) để ánh xạ bước→frame 1:1.
+            # Đo Ở ĐÂY (sau khi đã có frame, trước `engine.start/process`) chứ không phải lúc publish:
+            # cửa sổ frame có thể mang mask của bước này là [bắt đầu, xong], và `_now_ms()` dùng
+            # `perf_counter` nên đồng hồ hệ thống nhảy không ảnh hưởng.
+            buoc_bat_dau_ms = now_ms()
             started_ns = time.perf_counter_ns()
             try:
+                candidate = None
+                pen_search = search if isinstance(search, PenRecovery) and not need_start else None
+                if search is not None and not need_start:
+                    candidate = search.update(frame, input_seq, missing)
+                engine_start_ns = time.perf_counter_ns()
                 if need_start:
                     if self._reid is not None:
                         result = self._reid.start(frame, bbox)
@@ -513,8 +552,16 @@ class InferenceWorker:
                         self._cos_truoc_cong = getattr(step, "cos_truoc_cong", None)
                         self._cand_n = getattr(step, "cand_n", None)
                         self._ly_do = getattr(step, "ly_do", None)
+                elif candidate is not None:
+                    # Chạy trên đúng ảnh vừa kiểm tra, giữ mẫu gốc và cổng mặt.
+                    result = self._engine.start(frame, candidate)
+                    offset = next_index - result.frame_idx
                 else:
                     result = self._engine.process(frame)
+                engine_end_ns = time.perf_counter_ns()
+                if offset:
+                    result = dataclasses.replace(result, frame_idx=result.frame_idx + offset)
+                next_index = getattr(result, "frame_idx", 0) + 1
             except Exception as exc:
                 with self._lock:
                     self._loi_lien_tiep += 1
@@ -567,6 +614,8 @@ class InferenceWorker:
                     bam_mat = bool(self._cong_mat.kiem(frame, None))
                 with self._lock:
                     self._bam_mat = bam_mat
+            if pen_search is not None:
+                pen_search.observe(result, bam_mat)
             # 2c) ĐO NGOẠI HÌNH ở MỌI cấu hình (28-11) — LOG-ONLY, không đổi hành vi, không ẩn ô.
             # Đường KHÔNG re-ID trước đây bỏ trắng `track_cos` ⇒ không có số để chốt ngưỡng "bám
             # nhầm sang vật khác". Fail-open: lỗi đo không được giết phiên (cos = None = "chưa đo").
@@ -591,6 +640,8 @@ class InferenceWorker:
                 # ("chưa chấm"), KHÔNG phải nguyên liệu còn nhớ từ bước trước.
                 _gd_buoc = (self._cong_mat.do_gan_day()
                             if (self._cong_mat is not None and cham_cong) else {})
+                if _gd_buoc.get("moi"):
+                    self._face_seq = input_seq
                 # Số hiệu/đặc trưng của ĐÚNG bước này — cùng khoá với `bam_mat`, cùng lý do.
                 _reid_buoc = {
                     "state": self._reid_state, "score": self._reid_score,
@@ -600,16 +651,22 @@ class InferenceWorker:
                     "cand_n": self._cand_n,
                     # 02-12: lý do quyết định — phải nằm trong CÙNG snapshot, nếu không dòng CSV
                     # của bước N lại lấy số của bước N+1.
-                    "ly_do": self._ly_do,
+                    "ly_do": "motion_candidate" if candidate is not None else self._ly_do,
                 }
                 # Đang Ở TRONG `with self._lock` của khối publish ⇒ đọc trực tiếp. Thêm một
                 # `with self._lock` nữa là LOCK LỒNG (threading.Lock không reentrant) ⇒ DEADLOCK
                 # — đã sập đúng như vậy và faulthandler chỉ ra dòng này.
                 _epoch_buoc = int(self._epoch)
                 self._stamped = StampedResult(self._seq, result, time.monotonic(),
+                                              started_at_ms=buoc_bat_dau_ms,
                                               bam_mat=bam_mat, gan_day=_gd_buoc,
                                               reid=_reid_buoc, cham_cong=cham_cong,
-                                              epoch=_epoch_buoc)
+                                              epoch=_epoch_buoc, input_seq=input_seq,
+                                              input_frame=frame,
+                                              face_seq=self._face_seq,
+                                              faces=(self._cong_mat.face_snapshot()
+                                                     if bam_mat and hasattr(self._cong_mat, "face_snapshot")
+                                                     else ()))
                 if self._trace is not None:
                     # `computed_at` là MONOTONIC còn trace dùng PERF_COUNTER_NS — hai đồng hồ, không
                     # trừ chéo. `infer_ms` đo bằng perf_counter để cùng thang với `input_ts_ns`.
@@ -620,6 +677,10 @@ class InferenceWorker:
                         infer_start_ns=started_ns,
                         publish_ns=time.perf_counter_ns(),
                         infer_ms=ms(time.perf_counter_ns() - started_ns),
+                        search_ms=ms(engine_start_ns - started_ns),
+                        engine_ms=ms(engine_end_ns - engine_start_ns),
+                        pen_reset=bool(pen_search is not None and candidate is not None),
+                        pen_disagree=pen_search.disagree if pen_search is not None else None,
                         bbox=result.bbox,
                         mask_area=int(result.mask.sum()) if result.mask is not None else None,
                         score=getattr(result, "score", None),
@@ -649,7 +710,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                        lost_reset_streak=None, box_smooth_tau_ms=None,
                        round_trip_steps=None, tu_ve_do_steps=None,
                        cong_mat=None, trace_path=None,
-                       stop_on_source_end=False) -> InteractiveSummary:
+                       stop_on_source_end=False, motion_box=False) -> InteractiveSummary:
     """Vòng lặp hiển thị mượt: video ~30 FPS, overlay cập nhật mỗi lần suy luận xong.
 
     display: callable(img, mode) -> key (int) — với chạy thật là cv2.imshow + waitKey.
@@ -692,7 +753,10 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     last_bbox = None
     # Ô VẼ RA được làm mượt (chỉ đường hiển thị; xem `src/box_smoother.py`). Tách khỏi `last_bbox`
     # (mốc của cổng nghi, phải là SỐ MODEL THẬT — làm mượt nó sẽ đổi hành vi cổng).
-    box_smoother = BoxSmoother(tau_ms=box_smooth_tau_ms) if box_smooth_tau_ms else None
+    motion = MotionOverlay(preselect_bbox) if motion_box and preselect_bbox is not None else None
+    search = None
+    misses = 0
+    box_smoother = BoxSmoother(tau_ms=box_smooth_tau_ms) if box_smooth_tau_ms and not motion_box else None
     _truoc_ve = None          # mốc thời gian frame hiển thị trước (để τ không phụ thuộc FPS)
     # Cổng "nghi đổi đối tượng" CÓ NHỚ (21-11) — xem `src/identity_guard.IdentityWatch`.
     # `settle_steps=None` ⇒ giữ mặc định của `IdentityWatch`. Có mặt để `--settle-steps` THẬT SỰ
@@ -729,7 +793,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
         vòng: bỏ → tìm lại → người dùng xác nhận → bỏ tiếp.
         """
         nonlocal last_nghi, bbox_luc_nghi
-        if co and not last_nghi and reid_session is None:
+        if co and not last_nghi and reid_session is None and motion_box:
+            print("[motion] Nghi đổi vật. Nếu mất ô liên tiếp, hệ sẽ tìm lại theo mẫu ban đầu.")
+        elif co and not last_nghi and reid_session is None:
             print("[WARN] cổng NGHI ĐỔI ĐỐI TƯỢNG bật nhưng KHÔNG có Re-ID (thiếu --reid) ⇒ hệ "
                   "không tự tìm lại được; bấm r rồi kéo chọn lại ô quanh vật.")
         if co and not last_nghi:
@@ -744,18 +810,25 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     mode = "select"
     selector_bound = False
     disp_count, disp_t0 = 0, time.monotonic()
+    previous_display_ms = None
+    async_record = motion_box and hasattr(visualizer, "start_live_recording")
 
     try:
+        if async_record:
+            visualizer.start_live_recording()
         if preselect_bbox is not None:
             worker.set_bbox(preselect_bbox)
             # 23-11: đường `--bbox` (không kéo chuột) cũng phải để lại ô chọn trong summary.
             summary.prompt_bbox = tuple(int(v) for v in preselect_bbox)
             mode = "track"
         while True:
+            loop_ns = time.perf_counter_ns()
             frame, frame_seq, frame_ts_ns = frames.latest_stamped()
             if frame is None:
                 time.sleep(0.01)
                 continue
+            if motion is not None:
+                motion.observe(frame_seq, frame)
             if metrics is not None:
                 # MỖI frame (so tuple): `frame_shape_doi` phải ĐO được, không chỉ công bố 0.
                 metrics.note_frame_shape(frame.shape)
@@ -784,10 +857,16 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 reacquired, reid_ncc = _r.get("reacquired"), _r.get("ncc")
                 reid_vetoed = bool(_r.get("vetoed"))
                 if reacquired:
-                    # Re-ID đã tìm lại được đối tượng và xác nhận danh tính ⇒ xoá nghi, đặt lại mốc
+                    # Re-ID xác nhận vật và đặt lại mốc.
                     watch.reset()
                     switch = False
                     last_bbox = tuple(stamped.result.bbox) if stamped.result.mask.any() else None
+                elif _r.get("ly_do") == "motion_candidate":
+                    # Không dùng ô của vật bị loại làm mốc. MotionOverlay vẫn phải
+                    # xác minh bằng mẫu gốc trước khi được vẽ.
+                    watch.reset()
+                    switch = False
+                    last_bbox = None
                 else:
                     # Cổng CÓ NHỚ (21-11): báo 1 lần ⇒ ẩn overlay tới khi bấm `r`/`c`. Không nhớ thì
                     # đúng ca `demoip_1121-121732` (báo ở f178 rồi vẽ mask SAI 65 frame) không được xử lý.
@@ -864,13 +943,37 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                              # là rơi đúng bẫy `0/None ≠ đã đo` (review vòng 4, P2#3).
                                              mat_n=(None if _gd.get("moi") is None
                                                     else _gd.get("n_mat")),
-                                             mat_moi=_gd.get("moi"), buoc_seq=stamped.seq))
+                                             mat_moi=_gd.get("moi"), buoc_seq=stamped.seq,
+                                             # 10-12: mốc BẮT ĐẦU bước (perf_counter) ⇒ ánh xạ bước↔frame 1:1.
+                                             ts_ms=getattr(stamped, "started_at_ms", None)))
                 if on_result is not None:
                     on_result(stamped.result)
             if stamped is not None:
                 mode = "track"
                 ve = stamped.result
+                overlay_start_ns = time.perf_counter_ns()
+                if motion is not None:
+                    fresh = motion.step != stamped.seq
+                    if search is None and reid_session is None:
+                        search = MotionSearch(stamped.input_frame, motion.selection)
+                    if switch and motion.panel is not None and reid_session is None:
+                        # Chỉ cho vẽ nét đứt từ bàn phím đã kiểm độc lập.
+                        # Giữ cảnh báo, không đặt lại cổng hoặc bộ nhớ SAM2.
+                        ve = motion.project(stamped, frame, model_switch=True)
+                    else:
+                        ve = motion.project(stamped, frame, blocked=switch)
+                    if dang_bam_mat and motion.reason == "slender_off_face":
+                        # Chỉ thay quyết định vẽ. Trạng thái và CSV SAM2 giữ nguyên.
+                        dang_bam_mat = False
+                    if fresh and search is not None:
+                        if motion.ends is not None and not isinstance(search, PenRecovery):
+                            search = PenRecovery(motion.ends, motion.selection)
+                        missing = (motion.model_missing if motion.slender is not None or motion.ends is not None
+                                   else ve.mask is None)
+                        misses = misses + 1 if missing else 0
+                        worker.request_search(search, misses >= 2)
                 _co_o = False      # có vẽ ô (kể cả nét đứt)
+                draw_start_ns = time.perf_counter_ns()
                 _tin_cay = False   # vẽ ô NÉT LIỀN (đã kiểm)
                 if visualizer is not None:
                     elapsed = max(time.monotonic() - disp_t0, 1e-6)
@@ -886,7 +989,19 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         else:
                             ve = dataclasses.replace(
                                 ve, bbox=box_smoother.update(ve.bbox, frame.shape[:2], dt_s=_dt_ve))
-                    img = visualizer.render(frame, ve,
+                    # Chỉ xác nhận cho lần vẽ này, không thay số liệu mất dấu SAM2.
+                    extra = {}
+                    if (motion is not None and motion.reason in ("ends_pair", "ends_cap", "panel_match", "backlit_panel") and ve.mask is not None
+                            and not switch and not dang_bam_mat and not watch.chua_xac_minh):
+                        extra["motion_confirmed"] = True
+                    if (motion is not None and motion.slender is not None
+                            and motion.slender.confirmed_frames >= 3
+                            and motion.reason in ("slender_return", "slender_refine", "slender_off_face")
+                            and not switch and not dang_bam_mat and not watch.chua_xac_minh):
+                        extra["motion_confirmed"] = True
+                    if switch and motion is not None and motion.reason == "panel_switch" and ve.mask is not None:
+                        extra["panel_warning"] = True
+                    img = visualizer.render(frame, ve, **extra,
                                             overlay_age_ms=stamped.age_ms,
                                             display_fps=display_fps,
                                             switch_warning=switch,
@@ -894,6 +1009,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                             bam_mat=dang_bam_mat,
                                             reid_state=reid_state, reid_score=reid_score,
                                             reid_vetoed=reid_vetoed)
+                    if motion is not None:
+                        motion.rates.draw(img)
                     # `drawn` = visualizer THẬT SỰ vẽ ô/mask lần này không (ẩn do mất dấu /
                     # nghi / cổng MẶT). Lấy từ quyết định của chính `render()` — không suy lại.
                     # `drawn` = có VẼ một ô (kể cả nét đứt "chưa xác minh"); `drawn_tin_cay` = ô
@@ -908,6 +1025,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                     and not visualizer.dang_chua_xac_minh)
                 else:                       # không có HUD: vẫn phải giữ chế độ track
                     img = frame.copy()
+                # 12-12: bỏ dòng gợi ý phím "[TRACK] ..." (yêu cầu người dùng: *"bỏ dòng text phía
+                # trên TRACK gì đó"*). Phím vẫn hoạt động như cũ.
                 if trace is not None:
                     # Trace chạy CẢ khi không có visualizer: vẫn cần biết "lần vẽ này có ô hay
                     # không" để mẫu số all-visible không bị rơi (plan 05-12).
@@ -934,13 +1053,19 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                                  and visualizer.dang_chua_xac_minh),
                         bbox_model=tuple(stamped.result.bbox),
                         bbox_draw=(tuple(ve.bbox) if _co_o else None),
+                        motion_reason=motion.reason if motion is not None else None,
+                        **motion.rates.values if motion is not None else {},
+                        **motion.slender.trace_fields() if motion is not None and motion.slender is not None else {},
+                        overlay_ms=ms(draw_start_ns - overlay_start_ns),
+                        prepare_ms=ms(overlay_start_ns - loop_ns),
+                        previous_display_ms=previous_display_ms,
+                        record_dropped=getattr(visualizer, "record_dropped", None),
+                        draw_ms=ms(time.perf_counter_ns() - draw_start_ns),
                         hidden_nghi=bool(switch),
                         hidden_mat=bool(dang_bam_mat),
                         chua_xac_minh=bool(watch.chua_xac_minh),
                         co_visualizer=visualizer is not None,
                     )
-                cv2.putText(img, _HINT_TRACK, (8, 50), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
             else:
                 mode = "select"
                 if trace is not None:
@@ -967,11 +1092,12 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         mode="select",
                     )
                 img = selector.draw(frame)
-                cv2.putText(img, _HINT_SELECT, (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                # 12-12: bỏ dòng gợi ý phím "[chọn ô] ..." — cùng lý do.
 
             so_lan_ve += 1
+            display_ns = time.perf_counter_ns()
             key = chuan_hoa_phim(display(img, mode))
+            previous_display_ms = ms(time.perf_counter_ns() - display_ns)
             disp_count += 1
             if time.monotonic() - disp_t0 > 2.0:      # cửa sổ trượt 2 giây
                 disp_count, disp_t0 = 0, time.monotonic()
@@ -1006,6 +1132,9 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 print("[track] da xac nhan: tiep tuc bam doi tuong hien tai")
                 continue
             if key == RESET_KEY:
+                motion = None
+                search = None
+                misses = 0
                 watch.reset()          # chọn lại ⇒ xoá nghi của phiên trước
                 if box_smoother is not None:
                     box_smoother.reset()   # chọn ô mới ⇒ ô vẽ phải bám ô mới ngay, không bò từ ô cũ
@@ -1042,12 +1171,18 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         visualizer.canh_bao_o_chon_phu_mat(_mat)
                 except Exception:              # fail-open
                     pass
+                if motion_box:
+                    motion = MotionOverlay(_bbox_moi, frame)
+                    search = MotionSearch(frame, _bbox_moi) if reid_session is None else None
+                    misses = 0
                 worker.set_bbox(_bbox_moi)
                 if visualizer is not None:
                     visualizer.reset()
             if max_frames is not None and summary.processed >= max_frames:
                 break
-            time.sleep(_DISPLAY_SLEEP)
+            # Tính cả thời gian xử lý và bơm sự kiện trong chu kỳ 30 Hz.
+            elapsed = (time.perf_counter_ns() - loop_ns)/1e9 if motion_box else 0
+            time.sleep(max(0., _DISPLAY_SLEEP - elapsed))
     finally:
         # DỪNG nhạc cụ TRƯỚC rồi mới đọc (review độc lập 30-11, P3): đọc lúc worker còn chạy thì
         # `cham_n` hụt 1 (bước đang bay đã vào vòng lặp, chưa kịp cộng) ⇒ `cham_n == cong.n` không bao
@@ -1057,6 +1192,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
         # thêm 1 sau lúc đọc (review vòng 13, P3-3 — đừng đọc câu này thành bảo đảm vô điều kiện).
         worker.stop()
         frames.stop()
+        if async_record:
+            visualizer.finish_live_recording()
         # Ba câu trả lời KHÁC nhau, đừng gộp (30-11): `hieu_luc` = model mặt có chạy được không,
         # `tat_do_o_chon` = cổng có bị tắt vì ô CHỌN phủ mặt không, `cham_n` = cổng có được HỎI ở bước
         # nào không. Gộp lại thì `bam_mat_n = 0` đọc thành "chưa gặp mặt" ở cả ba ca (review 30-11).

@@ -34,7 +34,7 @@ const IMAGE_SIZE_OPTIONS: Array<[number, string]> = [
  * Bản trước để `reid: true` ⇒ **đường web chạy đúng cấu hình đã bị bác**, trong khi CLI đã tắt.
  * Ai muốn re-ID cho kịch bản "vật rời khung rồi vào lại" thì TICK TAY (nhãn nói rõ đánh đổi).
  */
-const DEFAULT_OPTIONS: UploadOptions = { image_size: 256, reid: false, cue: 'object' }
+const DEFAULT_OPTIONS: UploadOptions = { image_size: 192, reid: false, cue: 'object' }
 
 export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
   const [file, setFile] = useState<File | null>(null)
@@ -60,7 +60,7 @@ export function UploadForm({ onUpload, uploading, jobId }: Props): JSX.Element {
           <label>
             Độ phân giải model
             <select
-              value={opts.image_size ?? 256}
+              value={opts.image_size ?? 192}
               onChange={(event) => setOpts({ ...opts, image_size: Number(event.target.value) })}
             >
               {IMAGE_SIZE_OPTIONS.map(([value, label]) => (

@@ -1,0 +1,391 @@
+"""Chức năng: bù trễ hiển thị webcam bằng LK trên các ảnh gần nhất.
+Input: ảnh gốc của bước AI, kết quả và các khung hình đang hiển thị.
+Output: bản sao kết quả đã dịch hoặc ẩn.
+Lưu ý: không ghi ngược dự đoán vào bộ nhớ mô hình.
+"""
+from collections import deque
+from dataclasses import replace
+import time
+
+import cv2
+import numpy as np
+
+from src.light_tracker import LkBoxTracker
+from src.live_pipeline import UploadIdentityGuard
+from src.motion_search import _colors
+from src.panel_tracker import PanelTracker
+from src.panel_backlit import BacklitPanel, CalibratedPanel
+from src.pen_ends import MotionRates, PenEnds
+from src.slender_target import SlenderTarget
+
+
+class ColorPatch:
+    """Dấu màu nổi bật bên trong ô chọn, không dùng cho vật gần như xám."""
+
+    def __init__(self, patch):
+        self.anchor = None
+        h, w = patch.shape[:2]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        core = hsv[h // 5:h - h // 5, w // 5:w - w // 5]
+        pixels = core[core[:, :, 1] >= 45]
+        if len(pixels) < 0.25 * core.shape[0] * core.shape[1]:
+            return
+        hue = np.bincount(pixels[:, 0] // 10, minlength=18).argmax() * 10 + 5
+        self.hue = int(hue)
+        delta = np.abs(pixels[:, 0].astype(int) - self.hue)
+        if np.mean(np.minimum(delta, 180 - delta) <= 17) < 0.6:
+            return
+        self.kernel = np.ones((7, max(7, min(35, w // 2)) | 1), np.uint8)
+        matches = self.regions(hsv)
+        if not matches:
+            return
+        x, y, a, b, area = max(matches, key=lambda row: row[4])
+        if area < 0.15 * w * h or min(a, b) < 8:
+            return
+        self.anchor = (x, y, a, b, area, w, h)
+
+    def regions(self, hsv):
+        distance = cv2.absdiff(hsv[:, :, 0], self.hue)
+        mask = ((distance <= 17) | (distance >= 163)) & (hsv[:, :, 1] >= 38)
+        mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, self.kernel)
+        return cv2.connectedComponentsWithStats(mask)[2][1:].tolist()
+
+    def locate(self, frame, previous, reference):
+        if self.anchor is None:
+            return None
+        x, y, a, b, area, w, h = self.anchor
+        left, top, right, bottom = previous
+        height, width = frame.shape[:2]
+        candidates = []
+        for u, v, tw, th, size in self.regions(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)):
+            scale = th / b
+            if not (0.6 <= scale <= 1.55 and 0.38 <= tw / a / scale <= 1.85
+                    and 0.30 <= size / area / scale**2 <= 1.9):
+                continue
+            cx = u + tw / 2 + (w / 2 - x - a / 2) * scale
+            cy = v + th / 2 + (h / 2 - y - b / 2) * scale
+            if np.hypot(cx - (left + right) / 2, cy - (top + bottom) / 2) > max(w, h) * 0.80:
+                continue
+            hw, hh = max(tw, w * scale) / 2, h * scale / 2
+            box = (max(0, round(cx - hw)), max(0, round(cy - hh)),
+                   min(width - 1, round(cx + hw)), min(height - 1, round(cy + hh)))
+            x1, y1, x2, y2 = box
+            if (x2 - x1 >= hw * 1.6 and y2 - y1 >= hh * 1.6
+                    and reference @ _colors(frame[y1:y2, x1:x2]) >= 0.48):
+                candidates.append(box)
+        return candidates[0] if len(candidates) == 1 else None
+
+
+class MotionOverlay:
+    def __init__(self, selection, frame=None):
+        self.selection = selection
+        self.guard = UploadIdentityGuard(frame, None, selection) if frame is not None else None
+        self.history = deque(maxlen=24)
+        self.step = None
+        self.flow = None
+        self.cached = None
+        self.reason = None
+        self.views = deque(maxlen=3)
+        self.trusted_at = None
+        self.last_seen = None
+        self.reference = None
+        self.marker = None
+        self.panel = None
+        self.backlit = None
+        self.ends = None
+        self.rates = MotionRates()
+        self.slender = None
+        self._last_image = None
+        self._image_seq = None
+        self.last_learned = None
+        if frame is not None:
+            self._reference(frame)
+
+    def _reference(self, frame):
+        x, y, r, b = map(int, self.selection)
+        patch = frame[max(y, 0):b, max(x, 0):r]
+        if min(patch.shape[:2]) >= 12:
+            self.reference = _colors(patch)
+            self.marker = ColorPatch(patch)
+            hue = self.marker.hue if self.marker.anchor is not None else None
+            self.panel = PanelTracker.create(patch)
+            if self.panel is not None:
+                mode = 'dựa vào bàn phím khi LCD sáng' if self.panel.glared else 'mẫu màn hình và bàn phím'
+                print(f'[motion] Điều khiển nhiều phím — {mode}', flush=True)
+                return
+            self.ends = PenEnds.create(patch, self.selection)
+            if self.ends is None:
+                self.slender = SlenderTarget.create(patch, hue)
+                if self.slender is None:
+                    self.backlit = BacklitPanel.create(patch, self.selection)
+                    if self.backlit is not None:
+                        self.backlit.seed(frame)
+                    else:
+                        self.panel = CalibratedPanel.create(frame, self.selection)
+                        if self.panel is not None:
+                            print("[motion] Đã căn bảng phím và hiệu chỉnh màu theo ô chọn", flush=True)
+
+    def observe(self, seq, frame):
+        if not self.history or self.history[-1][0] != seq:
+            self.history.append((seq, cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)))
+
+    def _hide(self, result, reason):
+        self.failure = reason
+        self.flow = None
+        if self.guard is not None:
+            self.guard.missing = True
+        self.cached = replace(result, bbox=(0, 0, 0, 0), mask=None)
+        return self.cached
+
+    def _nearby(self, gray):
+        """LK thiếu điểm nhất quán: chỉ tìm mẫu rõ nét sát ô của ảnh trước."""
+        x, y, w, h = self.box
+        if (min(w, h) < 12 or min(x, y) < 0
+                or x + w > gray.shape[1] or y + h > gray.shape[0]):
+            return None
+        patch = self.previous_gray[y:y + h, x:x + w]
+        if patch.std() < 12:
+            return None
+        left, top = max(0, x - 35), max(0, y - 35)
+        roi = gray[top:y + h + 35, left:x + w + 35]
+        scores = cv2.matchTemplate(roi, patch, cv2.TM_CCOEFF_NORMED)
+        _, peak, _, (u, v) = cv2.minMaxLoc(scores)
+        if peak < 0.80:
+            return None
+        box = (left + u, top + v, w, h)
+        self.flow.reset(gray, box)
+        return box
+
+    def _bridge(self, frame):
+        """Chỉ nối khoảng trống bằng bằng chứng mới trên ảnh hiện tại."""
+        x, y, r, b = self.last_seen
+        h, w = frame.shape[:2]
+        pad = max(32, min(130, max(r - x, b - y) // 2))
+        left, top = max(0, x - pad), max(0, y - pad)
+        roi = frame[top:b + pad, left:r + pad]
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        best = None
+        for template, colors in reversed(self.views):
+            th, tw = template.shape
+            if th > small.shape[0] or tw > small.shape[1]:
+                continue
+            scores = cv2.matchTemplate(small, template, cv2.TM_CCOEFF_NORMED)
+            _, peak, _, (u, v) = cv2.minMaxLoc(scores)
+            if peak < 0.69:
+                continue
+            u, v = left + 2 * u, top + 2 * v
+            box = (u, v, min(w - 1, u + 2 * tw), min(h - 1, v + 2 * th))
+            current = _colors(frame[v:box[3], u:box[2]])
+            similarity = float(colors @ current)
+            if similarity < 0.76 or self.reference @ current < 0.58:
+                continue
+            score = peak + similarity
+            if best is None or score > best[0]:
+                best = score, box
+        return best[1] if best else None
+
+    def project(self, stamp, frame, blocked=False, now=None, *, model_switch=False):
+        now = time.monotonic() if now is None else now
+        if self.reference is None and stamp.input_frame is not None:
+            self._reference(stamp.input_frame)
+        face_block = getattr(stamp, "bam_mat", False)
+        # Không mượn mask hay vị trí của mô hình khi mô hình bám mặt.
+        shown = self._project(stamp, frame, blocked or face_block)
+        self.reason = None if shown.mask is not None else self.failure
+        fresh = self.rates.update(frame, stamp.seq, now)
+        if self.panel is not None:
+            hit = self.panel.update(frame, now, fresh, blocked or face_block or self.reason == 'stale')
+            if model_switch and not self.panel.independent:
+                self.reason = 'blocked'
+                return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+            if hit is None:
+                if self.reason not in ('blocked', 'stale'):
+                    self.reason = 'panel_missing'
+                return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+            self.reason = 'panel_switch' if model_switch else 'panel_match'
+            return replace(shown, bbox=hit[0], mask=hit[1])
+        if self.ends is not None:
+            self.model_missing = shown.mask is None
+            model_box = shown.bbox if shown.mask is not None and shown.score > 1 else None
+            if (blocked and not face_block and stamp.input_frame is not None
+                    and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
+                self.ends.during_switch(frame, now, fresh)
+                self.reason = 'blocked'
+                return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+            self.ends.switch_at = None
+            box = self.ends.update(frame, now, fresh, blocked or face_block or self.reason == "stale",
+                                   model_box=model_box)
+            self.reason = self.ends.reason
+            mask = self.ends.evidence(frame) if box is not None else None
+            return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
+        if self.slender is not None:
+            self.model_missing = shown.mask is None
+            seq = self.history[-1][0]
+            face_pause = face_block and not blocked
+            if face_block:
+                # Cần có vị trí mặt của chính bước AI và ảnh nguồn còn mới.
+                blocked = (blocked or not getattr(stamp, "faces", ())
+                           or stamp.input_frame is None or stamp.input_frame.shape != frame.shape
+                           or stamp.face_seq is None or not stamp.face_seq <= stamp.input_seq <= seq
+                           or seq - stamp.face_seq > 12)
+            # Relay có thể trả cùng JPEG cho nhiều lượt đọc. Giữ nguyên
+            # số thứ tự camera cho LK và cổng mặt, đếm ảnh mới riêng cho bút.
+            if self.slender.cap_color is not None:
+                repeat = (self._last_image is not None and frame.shape == self._last_image.shape
+                          and cv2.norm(frame, self._last_image, cv2.NORM_INF) == 0)
+                self.slender.repeat_image = repeat
+                if not repeat:
+                    self._image_seq = seq
+                    self._last_image = frame.copy()
+                    self.slender.distinct_images += 1
+                seq = self._image_seq
+            refined, reason = self.slender.refine(frame, seq, shown,
+                                                  blocked or self.reason == "stale", face_pause=face_pause)
+            if face_block:
+                if blocked or reason != "slender_return" or refined.mask is None:
+                    self.reason = "blocked"
+                    return shown
+                # Vật có thể ở trước mặt. Kiểm diện tích mask thực sự che
+                # từng mặt, không dùng ô bao lớn của vật xoay chéo.
+                area = np.count_nonzero(refined.mask)
+                for face in stamp.faces:
+                    fx, fy, fw, fh = face
+                    if not np.isfinite(face).all() or fw <= 0 or fh <= 0:
+                        self.reason = "blocked"
+                        return shown
+                    roi = refined.mask[max(0, int(fy)):max(0, int(fy+fh)),
+                                       max(0, int(fx)):max(0, int(fx+fw))]
+                    overlap = np.count_nonzero(roi)
+                    if overlap >= 0.15 * fw * fh or overlap >= 0.90 * area:
+                        self.reason = "blocked"
+                        return shown
+                reason = "slender_off_face"
+            self.reason = reason
+            return refined
+        if self.backlit is not None:
+            # Không dùng ô tìm lại để cập nhật mẫu gốc, LK hoặc bộ nhớ SAM2.
+            untrained = self.backlit.template is None
+            pts = self.backlit.update(frame, now, fresh, blocked or face_block or model_switch
+                                      or self.reason in ("stale", "blocked"))
+            if untrained and self.backlit.template is not None:
+                print("[motion] Đã xác nhận điều khiển ngược sáng trên hai ảnh", flush=True)
+            # Sau xác nhận, ô SAM2 có thể nằm trên chiếc khác dù điểm cao.
+            # Không dùng nhánh màu hoặc ô cũ khi bàn phím đã mất.
+            if (self.backlit.template is not None or self.backlit.initial is not None) and pts is None:
+                if self.reason not in ("blocked", "stale"):
+                    self.reason = "backlit_missing"
+                return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+            if pts is not None:
+                mask = np.zeros(frame.shape[:2], dtype=np.uint8)
+                cv2.fillConvexPoly(mask, np.rint(pts).astype(np.int32), 1)
+                x, y, w, h = cv2.boundingRect(mask)
+                if min(w, h) > 0:
+                    self.reason = "backlit_panel"
+                    return replace(shown, bbox=(x, y, x + w, y + h), mask=mask.astype(bool))
+        if shown.mask is not None:
+            self.last_seen = shown.bbox
+            self.trusted_at = now
+            x, y, r, b = shown.bbox
+            if (self.reference is not None and min(r - x, b - y) >= 16
+                    and stamp.seq != self.last_learned and shown.score > 1):
+                patch = frame[y:b, x:r]
+                colors = _colors(patch)
+                if self.reference @ colors >= 0.65:
+                    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+                    if gray.std() >= 12:
+                        small = cv2.resize(gray[:2 * (gray.shape[0] // 2), :2 * (gray.shape[1] // 2)],
+                                           ((r - x) // 2, (b - y) // 2),
+                                           interpolation=cv2.INTER_AREA)
+                        self.views.append((small, colors))
+                        self.last_learned = stamp.seq
+            return shown
+        if self.reason in ("blocked", "stale", "border"):
+            self.trusted_at = None
+            self.views.clear()
+        # Chỉ định vị lại theo màu khi còn gần mốc đã kiểm. Không tự gia hạn
+        # thời gian bằng kết quả tạm, không đưa ô tạm vào bộ nhớ của AI.
+        if self.trusted_at is not None and now - self.trusted_at <= 0.8 and self.marker is not None:
+            box = self.marker.locate(frame, self.last_seen, self.reference)
+            if box is not None:
+                self.last_seen = box
+                self.reason = "color_patch_" + self.failure
+                return replace(shown, bbox=box)
+        if self.reason in ("identity_mismatch", "color"):
+            self.views.clear()
+        if self.trusted_at is not None and now - self.trusted_at <= 0.15 and self.views:
+            box = self._bridge(frame)
+            if box is not None:
+                self.last_seen = box
+                self.reason = "bridge_" + self.failure
+                # Chỉ vẽ ô, không dán mask cũ lên hình mới.
+                return replace(shown, bbox=box)
+        return shown
+
+    def _project(self, stamp, frame, blocked):
+        result = stamp.result
+        seq, gray = self.history[-1]
+        source = stamp.input_frame
+        if (blocked or source is None or source.shape != frame.shape
+                or result.mask is None or result.mask.shape != gray.shape
+                or seq < stamp.input_seq or seq - stamp.input_seq > 30):
+            self.step = stamp.seq
+            return self._hide(result, "blocked" if blocked else "stale")
+        if self.step != stamp.seq:
+            first = self.step is None
+            self.step = stamp.seq
+            if self.guard is None:
+                self.guard = UploadIdentityGuard(source, result.mask, self.selection)
+            elif first and result.mask.any() and result.score > 1:
+                # Kéo tay chỉ có mẫu tâm ô lúc thả chuột. Dùng mask đầu khi
+                # vẫn khớp màu và vị trí chọn, tuyệt đối không học lúc tìm lại.
+                x, y, r, b = map(int, self.selection)
+                inside = result.mask[max(0, y):b, max(0, x):r]
+                if (inside.size and inside.mean() >= 0.4
+                        and inside.sum() >= 0.65 * result.mask.sum()
+                        and self.reference is not None
+                        and self.reference @ _colors(source[max(0, y):b, max(0, x):r]) >= 0.7):
+                    self.guard = UploadIdentityGuard(source, result.mask, self.selection)
+            _, _, reason = self.guard.filter(source, result)
+            if reason:
+                return self._hide(result, reason)
+            x, y, right, bottom = result.bbox
+            self.flow = LkBoxTracker(max_mad=4)
+            self.box = (x, y, right - x, bottom - y)
+            self.previous_gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
+            self.flow.reset(self.previous_gray, self.box)
+            self.last = stamp.input_seq
+            self.cached = None
+            self.color = np.array(cv2.mean(source, result.mask.astype(np.uint8))[:3])
+        if self.flow is None or (self.last == seq and self.cached is not None):
+            return self.cached
+        # Đi qua các ảnh trung gian để LK không phải nhảy cả quãng trễ của AI.
+        pending = [(i, g) for i, g in self.history if i > self.last]
+        for i, g in pending:
+            # Khi đuổi kịp kết quả cũ, bỏ qua tối đa một ảnh liền kề.
+            if i != seq and i == self.last + 1:
+                continue
+            if i - self.last > 5 or g.shape != gray.shape:
+                return self._hide(result, "gap")
+            box, ok = self.flow.update(g)
+            if not ok:
+                box = self._nearby(g)
+            if box is None:
+                return self._hide(result, "flow")
+            self.previous_gray = g
+            self.box, self.last = box, i
+        x, y, w, h = self.box
+        height, width = gray.shape
+        dx, dy = x - result.bbox[0], y - result.bbox[1]
+        mask = cv2.warpAffine(result.mask.astype(np.uint8),
+                              np.float32([[1, 0, dx], [0, 1, dy]]),
+                              (width, height), flags=cv2.INTER_NEAREST)
+        # LK có thể bám nền. Kiểm tra cả khi chưa nhận bước AI kế tiếp.
+        color = np.array(cv2.mean(frame, mask)[:3])
+        if cv2.countNonZero(mask) < 0.6 * np.count_nonzero(result.mask):
+            return self._hide(result, "border")
+        if np.max(np.abs(color - self.color)) > 55:
+            return self._hide(result, "color")
+        bbox = (max(0, x), max(0, y), min(width - 1, x + w), min(height - 1, y + h))
+        self.cached = replace(result, bbox=bbox, mask=mask.astype(bool))
+        return self.cached

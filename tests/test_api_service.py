@@ -376,3 +376,17 @@ class TestStartFrameDiHetDuong:
             cap.release()
         assert doc is not None and chuan is not None
         assert np.array_equal(doc, chuan), "start_frame=200 không trả đúng frame 200"
+
+def test_worker_finishes_while_polling_progress(service, fake_runner, monkeypatch):
+    job = _create(service)
+    service.select(job.job_id, BOX)
+
+    def finish(job_dir):
+        fake_runner.summaries[job.job_id] = {"total_frames": 5}
+        fake_runner.running.discard(job.job_id)
+        return {"frames": 5, "total": 5}
+
+    monkeypatch.setattr(fake_runner, "read_progress", finish)
+    view = service.status(job.job_id)
+    assert view.status.state is JobState.DONE
+    assert view.status.progress == 100

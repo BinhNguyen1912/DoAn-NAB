@@ -21,6 +21,7 @@ import math
 import os
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import cv2
@@ -233,6 +234,10 @@ class Visualizer:
         self._recorder_fps = 30.0    # fps khai báo của file đang ghi
         self._rec_t0 = None          # mốc thời gian của frame ĐẦU trong file (pacing, #44)
         self._pace_realtime = False  # giữ nhịp thời gian thực (chỉ nguồn LIVE)
+        self._encoder = None
+        self._jobs = deque()
+        self.record_dropped = 0
+        self._record_error = None
         self._t_ve_dau = None        # mốc frame ĐẦU ĐƯỢC VẼ (đo nhịp phát, ticket #44)
         self._so_lan_ve = 0          # số lần gọi render() (frame hiển thị)
         self.lost_frames = 0     # tổng số frame mask rỗng (độ ổn định bám bắt)
@@ -357,7 +362,7 @@ class Visualizer:
 
     def render(self, frame, result, overlay_age_ms=None, display_fps=None,
                switch_warning=False, reid_state=None, reid_score=None, reid_vetoed=False,
-               chua_xac_minh=False, bam_mat=False):
+               chua_xac_minh=False, bam_mat=False, motion_confirmed=False, panel_warning=False):
         """Vẽ mask + ô bao + quỹ đạo + HUD lên bản sao frame (KHÔNG đổi trạng thái tích luỹ).
 
         `bam_mat`: vùng đang bám là KHUÔN MẶT (cổng `src/face_guard.CongMat`, 28-11) ⇒ KHÔNG vẽ
@@ -391,11 +396,21 @@ class Visualizer:
         # thêm 65 frame; `track_cos` chứng minh KHÔNG phân biệt được (0,752–0,989 nằm trong dải ca
         # đúng) ⇒ chỗ duy nhất còn đúng là NGỪNG VẼ và xin người dùng quyết (r/c), thay vì vẽ một
         # vùng mà hệ không có bằng chứng.
-        dang_mat_dau = (self.consecutive_lost >= _BAM_NO_EVIDENCE_FRAMES
+        # Chỉ dùng bằng chứng độc lập trên ảnh hiện tại. Không đặt lại bộ
+        # đếm SAM2 để tránh hiện ô cũ ở lần vẽ sau.
+        motion_confirmed = (motion_confirmed and not switch_warning and not bam_mat
+                            and not chua_xac_minh and result.mask is not None
+                            and result.mask.shape == frame.shape[:2] and result.mask.any())
+        dang_mat_dau = ((self.consecutive_lost >= _BAM_NO_EVIDENCE_FRAMES and not motion_confirmed)
                         or switch_warning)
         # "NGHI ĐỔI ĐỐI TƯỢNG" KHÁC "mất dấu": mất dấu thì không có gì để vẽ, còn nghi thì VẪN có ô
         # (chỉ là ô đáng ngờ) ⇒ vẽ NÉT ĐỨT thay vì ẩn sạch (ticket #45, xem `ve_o_net_dut`).
-        dang_nghi = bool(switch_warning) and self.consecutive_lost < _BAM_NO_EVIDENCE_FRAMES
+        # Khi SAM2 mất dấu, chỉ cho phép nét đứt có bằng chứng bàn phím độc lập.
+        panel_warning = (panel_warning and not bam_mat and not reid_vetoed
+                         and result.mask is not None and result.mask.shape == frame.shape[:2]
+                         and result.mask.any())
+        dang_nghi = bool(switch_warning) and (
+            self.consecutive_lost < _BAM_NO_EVIDENCE_FRAMES or panel_warning)
         # 24-11: trạng thái THỨ BA — "đã bám ổn định lại nhưng CHƯA ai xác nhận" (xem
         # `IdentityWatch.chua_xac_minh`). Phiên `demoip_1124-125109`: hệ **tự bám lại đúng vật** ở
         # t≈40 s mà vẫn bị ẩn ⇒ 109/246 = 44,3 % phiên chỉ có ô nét đứt. Ẩn tiếp là SAI (mất cả
@@ -410,6 +425,10 @@ class Visualizer:
         # xác nhận nó chỉ khoá cái sai vào engine.
         dang_bam_mat = bool(bam_mat)
         dang_an = dang_mat_dau or dang_bam_mat
+        self.dang_nghi = dang_nghi
+        self.dang_an = dang_an
+        self.dang_chua_xac_minh = dang_chua_xac_minh
+        self.o_da_ve = False
 
         # 1) tô mask bán trong suốt — LUÔN kiểm cỡ: nguồn live có thể trả mask của khung khác
         #    (đổi độ phân giải giữa phiên). Bản cũ để `tint[mask]` ném IndexError ⇒ giết cả phiên.
@@ -432,6 +451,7 @@ class Visualizer:
         # ô nét đứt đỏ (nghi đổi đối tượng), không ô + chấm đỏ góc trên-trái (mất dấu).
         if not dang_an and not dang_nghi and dang_chua_xac_minh and x2 > x1 and y2 > y1:
             hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_XAC_NHAN)
+            self.o_da_ve = True
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
             # 12-12 (yêu cầu người dùng): *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm vào
             # nhau"* ⇒ 4 góc chữ L, nét 3 px + đệm cùng tông. Đo trên frame sạch: tương phản GÓC
@@ -439,6 +459,7 @@ class Visualizer:
             # 5× trong khi vẫn đọc rõ. Giữ `ve_o_vien_tron` cho ô nét đứt (và cho hộp < 14 px —
             # `ve_o_bon_goc` tự rơi về đó).
             hud_style.ve_o_bon_goc(img, x1, y1, x2, y2, mau=_COLOR_BOX)
+            self.o_da_ve = True
             # 11-12 tối: VẠCH NHỊP chạy trên nét ô — thay cho FPS/độ trễ đã bỏ. Nó nói "hệ đang
             # cập nhật" bằng hình, nên người xem phân biệt được *ống kính đứng* với *hệ treo*.
             # `pha` tính theo SỐ BƯỚC VOS (không theo frame hiển thị) — xem `ve_nhip_bam`.
@@ -455,6 +476,7 @@ class Visualizer:
             # `not dang_bam_mat` thì ô nét đứt vẫn vẽ TRÊN MẶT, phá hợp đồng "bam_mat ⇒ không vẽ ô"
             # (review độc lập 28-11).
             hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_NGHI)
+            self.o_da_ve = True
 
         # 3) QUỸ ĐẠO: ĐÃ BỎ HẲN việc vẽ lên HUD (03-12). Không còn nhánh nào vẽ polyline/marker;
         #    `show_trajectory` chỉ còn là tham số TƯƠNG THÍCH (True cũng không vẽ gì).
@@ -528,7 +550,7 @@ class Visualizer:
         # Ba trạng thái ĐÃ có dấu hiệu riêng thì không chấm: đang bám (ô xanh), "nghi" mà CÒN ô
         # (nét đứt đỏ), "chưa xác minh" (nét đứt hổ phách). Còn lại — kể cả "nghi" nhưng đã mất
         # dấu thật (`dang_nghi` đòi `lost < 2`) — thì chấm.
-        da_co_dau_hieu = (dang_bam_mat or dang_chua_xac_minh
+        da_co_dau_hieu = (motion_confirmed or dang_bam_mat or dang_chua_xac_minh
                           or (dang_nghi and self.consecutive_lost < _BAM_NO_EVIDENCE_FRAMES))
         if self.cham_mat_dau and not da_co_dau_hieu and self.consecutive_lost > 0:
             self._ve_cham_mat_dau(img)
@@ -541,7 +563,10 @@ class Visualizer:
             cv2.rectangle(img, (x1, y1), (x2 - 1, y2 - 1), (30, 35, 245),
                           max(2, round(min(img.shape[:2]) / 180)))
             self.selection_box = None
-        self._write(img, raw_frame=frame)
+        if self._encoder is None:
+            self._write(img, raw_frame=frame)
+        else:
+            self._enqueue_record(img, frame)
         return img
 
     def clear_trajectory(self) -> None:
@@ -637,6 +662,7 @@ class Visualizer:
 
     def close_raw_recorder(self):
         """Đóng recorder nguồn sạch nếu đang mở."""
+        self.finish_live_recording()
         writer = self._raw_writer
         self._raw_writer = None
         self._pending_raw_recorder = None
@@ -645,6 +671,7 @@ class Visualizer:
 
     def close_recorder(self):
         """Đóng cả video HUD và nguồn sạch; luôn thử đóng cả hai nếu một lần release lỗi."""
+        self.finish_live_recording()
         hud_writer, raw_writer = self._writer, self._raw_writer
         self._writer = None
         self._raw_writer = None
@@ -653,7 +680,7 @@ class Visualizer:
         # Xoá mốc thời gian: để lại thì file MỚI mở trong cùng phiên bị coi là "đang nợ frame" của
         # file trước ⇒ bắt đầu bằng hàng chục frame lặp (P2 review 23-11).
         self._rec_t0 = None
-        loi = None
+        loi, self._record_error = self._record_error, None
         for writer in (hud_writer, raw_writer):
             if writer is None:
                 continue
@@ -718,7 +745,44 @@ class Visualizer:
                 _safe_warning(f"[cảnh báo] lỗi thu hồi video nguồn sạch: {cleanup_exc}")
             _safe_warning(f"[cảnh báo] lỗi ghi video nguồn sạch; tiếp tục HUD/live: {exc}")
 
-    def _write(self, img, raw_frame=None):
+    def start_live_recording(self):
+        """Một luồng ghi cả hai tệp theo thứ tự khi chạy camera."""
+        if self._pace_realtime and self._encoder is None:
+            self.record_dropped = 0
+            self._encoder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ghi-video")
+
+    def _enqueue_record(self, img, raw):
+        while self._jobs and self._jobs[0].done():
+            self._collect_record(self._jobs.popleft())
+        if self._record_error is not None:
+            return
+        # Không để đĩa chậm chặn cửa sổ hoặc làm tăng bộ nhớ vô hạn.
+        if len(self._jobs) >= 8:
+            self.record_dropped += 1
+            return
+        now = time.monotonic()
+        self._jobs.append(self._encoder.submit(self._write, img.copy(), raw.copy(), now))
+
+    def _collect_record(self, job):
+        try:
+            job.result()
+        except Exception as exc:
+            if self._record_error is None:
+                self._record_error = exc
+                _safe_warning(f"[ghi] dừng nhận ảnh mới vì lỗi ghi video: {exc}")
+
+    def finish_live_recording(self):
+        if self._encoder is None:
+            return
+        encoder, self._encoder = self._encoder, None
+        encoder.shutdown(wait=True)
+        jobs, self._jobs = self._jobs, deque()
+        for job in jobs:
+            self._collect_record(job)
+        if self.record_dropped:
+            _safe_warning(f"[ghi] bỏ {self.record_dropped} cặp ảnh vì hàng đợi đầy")
+
+    def _write(self, img, raw_frame=None, captured_at=None):
         """Ghi HUD và nguồn sạch theo cùng nhịp đồng hồ thực (ticket #44).
 
         Vì sao: đo phiên `demoip_1123-144505` — thời gian suy luận thật **30,76 s** nhưng file chỉ
@@ -747,7 +811,7 @@ class Visualizer:
                 self._frames_written += 1
             self._write_raw_frame(raw)
             return
-        now = time.monotonic()
+        now = time.monotonic() if captured_at is None else captured_at
         if self._rec_t0 is None:
             self._rec_t0 = now
         fps = self._recorder_fps if self._recorder_fps > 0 else 30.0

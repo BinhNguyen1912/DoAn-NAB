@@ -30,6 +30,67 @@ def _result(frame_idx=0, bbox=(200, 200, 220, 220), mask_box=(100, 150, 140, 190
 BG = np.array([40, 40, 40])
 
 
+def test_slow_video_writer_does_not_block_render_or_split_pairs(monkeypatch):
+    import threading
+
+    viz = Visualizer()
+    gate = threading.Event()
+    seen = []
+
+    def slow(hud, raw, captured_at):
+        assert gate.wait(5)
+        seen.append((hud[0, 0, 0], raw[0, 0, 0], captured_at))
+
+    monkeypatch.setattr(viz, "_write", slow)
+    viz.open_recorder("unused.mp4", pace_realtime=True)
+    viz.start_live_recording()
+    try:
+        frame = _frame()
+        for i in range(12):
+            frame[:] = i
+            viz._enqueue_record(frame, frame)
+        assert viz.record_dropped == 4
+    finally:
+        gate.set()
+        viz.close_recorder()
+    assert [(a, b) for a, b, _ in seen] == [(i, i) for i in range(8)]
+    assert all(0 < t <= u for (_, _, t), (_, _, u) in zip(seen, seen[1:]))
+
+
+def test_last_background_write_error_releases_both_writers(monkeypatch):
+    from unittest.mock import Mock
+
+    viz = Visualizer()
+    viz.open_recorder("unused.mp4", pace_realtime=True)
+    hud = viz._writer = Mock()
+    raw = viz._raw_writer = Mock()
+    monkeypatch.setattr(viz, "_write", Mock(side_effect=OSError("disk full")))
+    viz.start_live_recording()
+    viz._enqueue_record(_frame(), _frame())
+    with pytest.raises(OSError, match="disk full"):
+        viz.close_recorder()
+    hud.release.assert_called_once()
+    raw.release.assert_called_once()
+
+
+def test_motion_confirmation_only_applies_to_current_render():
+    viz = Visualizer()
+    lost = _result(mask_box=None, score=-1)
+    for _ in range(3):
+        viz.consume(lost)
+    found = _result(bbox=(100, 150, 140, 190), score=-1)
+    viz.render(_frame(), found, motion_confirmed=True)
+    assert viz.o_da_ve and not viz.dang_an
+    assert viz.consecutive_lost == 3
+    for flags in ({}, {"motion_confirmed": True, "bam_mat": True},
+                  {"motion_confirmed": True, "switch_warning": True},
+                  {"motion_confirmed": True, "chua_xac_minh": True}):
+        viz.render(_frame(), found, **flags)
+        assert not viz.o_da_ve
+    viz.render(_frame(), lost, motion_confirmed=True)
+    assert not viz.o_da_ve
+
+
 class TestHud:
     def test_hud_dong_thu_ba_hien_diem_mo_hinh(self):
         """Dòng thứ ba là ĐIỂM MÔ HÌNH (11-12), không phải "độ tin cậy".
@@ -1790,3 +1851,18 @@ class TestPhaNhipKhongHuuHan:
                          TrackingResult(frame_idx=1, mask=np.zeros((240, 320), bool),
                                         bbox=(40, 40, 200, 200), score=1.0, elapsed_ms=1.0))
         assert img.shape == (240, 320, 3)
+
+
+def test_panel_warning_only_draws_dashed_with_fresh_evidence():
+    viz = Visualizer()
+    lost = _result(mask_box=None, score=-1)
+    for _ in range(3):
+        viz.consume(lost)
+    found = _result(bbox=(100, 150, 140, 190), score=-1)
+    viz.render(_frame(), found, switch_warning=True, panel_warning=True)
+    assert viz.o_da_ve and viz.dang_nghi and viz.consecutive_lost == 3
+    for result, flags in [(lost, {}), (found, {"bam_mat": True}), (found, {"reid_vetoed": True})]:
+        viz.render(_frame(), result, switch_warning=True, panel_warning=True, **flags)
+        assert not viz.o_da_ve
+    viz.render(_frame(), found, switch_warning=True)
+    assert not viz.o_da_ve

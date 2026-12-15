@@ -148,7 +148,7 @@ Lệnh tắt của đồ án Camera AI — ./run <lệnh>
   NGUỒN CAMERA
     check [nguồn]   Kiểm nguồn 5 giây (mặc định 0 = webcam)
     phone           Quét LAN tìm URL camera điện thoại
-    cam             Hướng dẫn cấp lại webcam cho WSL (usbipd, chạy trên Windows)
+    cam [index]     Dò hoặc chọn camera. Xem ./run cam --help để biết cách dùng usbipd
     relay           Bật camera relay Windows→WSL (khi usbipd kẹt "Device busy (exported)")
     demoip          Demo bám VẬT bằng webcam qua relay (không cần usbipd)
                     re-ID TẮT ⇒ che/ra khung là MẤT, không tự tìm lại
@@ -216,6 +216,11 @@ EOF
 cmd="${1:-help}"
 shift || true
 
+if [ "$cmd" = cam ]; then
+  case "${1:-}" in
+    --help|-h|help|status|attach) cmd=cam-usb ;;
+  esac
+fi
 case "$cmd" in
   demo)
     activate_env
@@ -753,13 +758,19 @@ PYEOF_SANG
     activate_env
     exec "$PYTHON" tools/find_phone_camera.py "$@"
     ;;
-  cam)
-    activate_env
+  cam-usb)
     if [ "${1:-}" = "attach" ]; then
+      activate_env
       "$PYTHON" scripts/usbipd_helper.py attach
     else
-      "$PYTHON" scripts/usbipd_helper.py status || true
+      if [ "${1:-}" = "status" ]; then
+        activate_env
+        "$PYTHON" scripts/usbipd_helper.py status || true
+      fi
       cat <<'EOF'
+
+  ./run cam               # dò camera Windows, có thể tạm dừng relay
+  ./run cam <index>       # lưu camera cho demoip
 
 Cấp webcam cho WSL — tự tìm BUSID (BUSID ĐỔI sau mỗi lần khởi động lại):
   ./run cam attach        # tự dò BUSID hiện tại rồi attach (không cần Admin)
@@ -769,7 +780,8 @@ Nếu báo 'Device busy (exported)' — kẹt ở DRIVER usbipd-win, KHÔNG ph�
   reset WSL (wsl --shutdown) hay reboot đều đã thử và không khỏi (đo 04-11-2026) ⇒ đừng mò lại.
   Dùng đường chắc chạy, webcam Windows → WSL qua HTTP:
     ./run relay           # bật relay, in URL MJPEG
-    ./run demoip          # demo bám VẬT bằng webcam qua relay (tự ghi mp4 + metrics)
+    ./run demoip          # bám vật qua webcam, thêm ghi để lưu video
+    ./run demoip --motion-box  # thử bù trễ ô bám và ẩn khi nghi đổi vật
   Muốn quay lại USB/IP: (Admin) usbipd unbind --busid <BUSID> → reboot → usbipd bind → ./run cam attach
 Trước khi tắt máy/WSL, nhớ nhả camera: (PowerShell) usbipd detach --busid <BUSID>
 EOF

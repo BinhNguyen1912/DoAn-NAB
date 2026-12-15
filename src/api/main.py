@@ -74,7 +74,7 @@ def build_default_service(settings: ApiSettings) -> JobService:
     return JobService(
         store=store,
         # Job tải video lên cũng chạy trên thiết bị của máy chủ: `CAMERA_AI_DEVICE=cuda` (Colab/NVIDIA).
-        runner=SubprocessPipelineRunner(REPO_ROOT, device=device_from_env()),
+        runner=SubprocessPipelineRunner(REPO_ROOT, device=device_from_env(), jobs_root=settings.jobs_root),
         probe=Cv2VideoProbe(),
         settings=settings,
     )

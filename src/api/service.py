@@ -233,7 +233,6 @@ class JobService:
             return status
 
         job_path = self._store.path(job_id)
-        summary = self._runner.load_summary(job_path)
 
         percent = clamp_percent(status.progress)
         progress = self._runner.read_progress(job_path)
@@ -247,7 +246,8 @@ class JobService:
                 job_id, JobStatus(JobState.RUNNING, percent, MSG_RUNNING)
             )
 
-        if summary is not None:
+        # Đọc sau khi worker nhả khóa để thấy mã thoát và summary cùng lượt.
+        if self._runner.load_summary(job_path) is not None:
             return self._store.save_status(job_id, JobStatus(JobState.DONE, 100, MSG_DONE))
 
         # Tiến trình không còn chạy và không có kết quả (server restart, bị kill...)

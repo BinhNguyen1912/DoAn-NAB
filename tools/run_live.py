@@ -15,7 +15,7 @@ Phím trong cửa sổ (--display):
   - q hoặc ESC : thoát đúng cách
   (chỉ định --bbox thì track ngay, không cần kéo; vẫn bấm r để chọn lại bằng chuột)
 
---record FILE : ghi video mp4 bản đã overlay (HUD mask + ô bao + quỹ đạo + FPS).
+--record FILE : ghi video HUD; nguồn LIVE tự ghi thêm FILE có hậu tố `_raw` trước đuôi.
 --config FILE : đọc cấu hình từ YAML (configs/default.yaml) — flag CLI đè file.
 Số FPS/latency in ra console là THỰC ĐO trên máy (ADR-0002 — trung thực).
 """
@@ -64,6 +64,14 @@ WINDOW_NAME = "Camera AI - SAMURAI (keo chuot chon doi tuong)"
 
 # Cờ cảnh báo ghi progress: chỉ in MỘT lần để không spam console mỗi frame
 _PROGRESS_WARNED = [False]
+
+
+def _safe_warning(message):
+    """Cảnh báo về sidecar không được chặn việc chốt số liệu/video HUD."""
+    try:
+        print(message)
+    except OSError:
+        return
 
 
 def _write_progress(path, frames, total=None):
@@ -435,12 +443,16 @@ def _fps_nguon(source):
 
 
 def _make_visualizer(args, record_size=None, record_fps=30.0):
-    """Tạo Visualizer (HUD luôn bật); nếu --record chỉ định thì bật ghi mp4.
+    """Tạo Visualizer; nguồn LIVE ghi cả HUD và sidecar `_raw` chưa vẽ overlay.
 
     record_size=None → mở trì hoãn ở update() đầu tiên (display mode không biết trước
     kích thước frame — headless truyền thẳng từ peek).
     """
+    # 11-12: `--hud-scale` chỉ đổi CỠ CHỮ HUD (tầng hiển thị). Mặc định 1.0 ⇒ 16 px như cũ, nên
+    # artifact/số đo của mọi phiên cũ vẫn tái lập được (chữ không vào CSV).
+    _hud_scale = float(getattr(args, "hud_scale", 1.0) or 1.0)
     viz = Visualizer(max_trajectory=args.max_trajectory,
+                     font_size=max(8, int(round(16 * _hud_scale))),
                      # Fallback `False` (03-12): thiếu thuộc tính thì phải theo MẶC ĐỊNH MỚI, không
                      # theo mặc định cũ — nếu không, một caller quên set cờ sẽ lặng lẽ bật đường tím.
                      show_trajectory=getattr(args, "show_trajectory", False),
@@ -452,10 +464,21 @@ def _make_visualizer(args, record_size=None, record_fps=30.0):
         args._record_pace = _la_nguon_live(getattr(args, "source", None))
         if viz.open_recorder(args.record, fps=record_fps, frame_size=record_size,
                              pace_realtime=args._record_pace):
-            print(f"[pipeline] ghi video: {args.record} ({record_fps:.0f} fps)")
+            _safe_warning(f"[pipeline] ghi video: {args.record} ({record_fps:.0f} fps)")
+            if args._record_pace:
+                raw_path = _raw_record_path(args.record)
+                if viz.open_raw_recorder(raw_path, fps=record_fps, frame_size=record_size):
+                    args._raw_record_path = raw_path
+                    _safe_warning(f"[pipeline] sẽ ghi nguồn sạch (frame trước HUD): {raw_path}")
         else:
-            print(f"[LOI] không ghi được video tới {args.record} — chạy không ghi")
+            _safe_warning(f"[LOI] không ghi được video tới {args.record} — chạy không ghi")
     return viz
+
+
+def _raw_record_path(path):
+    """Tên file nguồn sạch cạnh video HUD, không ghi đè file gốc."""
+    source = Path(path)
+    return str(source.with_name(f"{source.stem}_raw{source.suffix or '.mp4'}"))
 
 
 def _web_record_path(path):
@@ -513,7 +536,19 @@ def _finish_recording(viz, args):
     if viz is None:
         return
     recorded = bool(getattr(viz, "recording", False))
+    if not hasattr(args, "_raw_recorded"):
+        args._raw_recorded = bool(getattr(viz, "raw_recording", False))
+        try:
+            viz.close_raw_recorder()
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 — sidecar không được chặn HUD.
+            args._raw_recorded = False
+            args._raw_record_path = None
+            _safe_warning(f"[cảnh báo] không đóng được video nguồn sạch: {exc}")
+    raw_recorded = bool(getattr(args, "_raw_recorded", False))
+    raw_path = getattr(args, "_raw_record_path", None)
     viz.close_recorder()
+    if raw_recorded:
+        _safe_warning(f"[pipeline] đã ghi video nguồn sạch: {raw_path}")
     if recorded:
         _export_web_record(args)
 
@@ -529,9 +564,25 @@ def _finish_outputs(viz, metrics, args, reid_session=None):
     # oan" là câu không kiểm được. Gắn vào `args` (đã có sẵn ở mọi nhánh finally).
     if reid_session is not None:
         args._reid_veto_n = int(getattr(reid_session, "veto_mat_n", 0) or 0)
+    if viz is not None:
+        raw_path = getattr(args, "_raw_record_path", None)
+        raw_recorded = bool(getattr(viz, "raw_recording", False))
+        try:
+            viz.close_raw_recorder()
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 — giữ được HUD dù sidecar lỗi.
+            raw_recorded = False
+            _safe_warning(f"[cảnh báo] không đóng được video nguồn sạch: {exc}")
+        args._raw_recorded = raw_recorded
+        if not raw_recorded:
+            args._raw_record_path = None
+            if raw_path:
+                _safe_warning(f"[cảnh báo] chưa có video nguồn sạch hợp lệ: {raw_path}")
     try:
         if metrics is not None:
-            _finish_metrics(metrics, args, viz, trace=getattr(args, "_box_trace", None))
+            if getattr(args, "_box_trace", None) is None:
+                _finish_metrics(metrics, args, viz)
+            else:
+                _finish_metrics(metrics, args, viz, trace=args._box_trace)
     finally:
         _finish_recording(viz, args)
 
@@ -576,7 +627,7 @@ def _finish_metrics(metrics, args, viz=None, trace=None):
     # Trace ghép frame→kết quả→lần vẽ: `None` = trace TẮT (không phải "0 dòng").
     if trace is not None:
         try:
-            extra["box_trace"] = trace.summary()
+            extra["box_trace"] = trace if isinstance(trace, dict) else trace.summary()
         except Exception as exc:            # số đo phụ không được giết việc ghi số chính
             print(f"[canh bao] không lấy được box_trace: {type(exc).__name__}: {exc}")
     if args.metrics_summary:
@@ -897,6 +948,8 @@ def _write_run_info(args, metrics=None):
         # Độ dài file video phụ thuộc 2 thứ này (ticket #44) — thiếu chúng thì artifact KHÔNG tự
         # giải thích được thời lượng (P3 review 23-11).
         record_fps=getattr(args, "_record_fps", None),
+        # Video nguồn sạch là frame trước HUD; `None` nếu nguồn file hoặc không ghi.
+        record_raw_path=getattr(args, "_raw_record_path", None),
         # Cửa sổ quỹ đạo: không ghi thì `./run demoip` (5 s) không phân biệt được với mặc định
         # 100 điểm ⇒ "quỹ đạo trong video dài 5 s" không tái lập được (P2 review 24-11).
         trajectory_seconds=getattr(args, "trajectory_seconds", None),
@@ -904,6 +957,9 @@ def _write_run_info(args, metrics=None):
         # 05-12: đường trace (`--box-trace`). Thiếu trường này thì artifact tự sinh số "ô bám sát"
         # mà KHÔNG khai nó có bật trace hay không ⇒ không tái lập được (P2 review 05-12).
         box_trace=getattr(args, "box_trace", None),
+        motion_box=bool((getattr(args, "motion_box", False) and getattr(args, "smooth", False)
+                         and getattr(args, "display", False))
+                        or (getattr(args, "guard_upload", False) and not getattr(args, "display", False))),
         record_pace_realtime=getattr(args, "_record_pace", None),
         reid_cue=getattr(args, "reid_cue", None),
         reid_obj_threshold=getattr(args, "reid_obj_threshold", None),
@@ -1014,7 +1070,14 @@ def _write_run_info(args, metrics=None):
         # như `cong_mat`/`bam_mat_n`, nếu không `run_info` khai một bộ lọc chưa từng chạy.
         box_smooth_tau_ms=(getattr(args, "box_smooth_tau_ms", None)
                           if (getattr(args, "_co_cong_nghi", True)
+                              and not getattr(args, "motion_box", False)
                               and getattr(args, "smooth", False)) else None),
+        # 11-12: CỠ CHỮ HUD + CỠ CỬA SỔ. Cùng lớp lỗi `box_smooth_tau_ms` (25-11): hai thứ này ĐỔI
+        # THỨ NGƯỜI XEM THẤY mà không đổi `result.bbox`/mask ⇒ thiếu trường thì hai phiên trông khác
+        # nhau nhưng `run_info` y hệt, và ảnh chụp màn hình trong báo cáo không tái lập được.
+        # Ghi giá trị HIỆU LỰC (đã áp mặc định), không ghi `None` khi người dùng không truyền.
+        hud_scale=float(getattr(args, "hud_scale", 1.0) or 1.0),
+        window_scale=float(getattr(args, "window_scale", 1.0) or 1.0),
         # 24-11: siêu tham số motion-memory ĐÃ ĐÈ (None = không đè). Thiếu trường này thì một phiên
         # thí nghiệm không phân biệt được với phiên mặc định ⇒ không tái lập được.
         model_overrides=_model_overrides(args) or None,
@@ -1091,6 +1154,55 @@ def _co_cho_run_interactive(args):
     }
 
 
+def man_hinh_kha_dung() -> tuple[int, int]:
+    """Cỡ vùng làm việc của màn hình (trừ taskbar), hoặc `(0, 0)` = KHÔNG đo được.
+
+    Đo trên máy này (11-12): `System.Windows.Forms.Screen.PrimaryScreen.WorkingArea` = **1280×672**
+    (màn 1280×720 trừ taskbar). Không có `cmd.exe` (CI Linux) ⇒ trả `(0,0)` và nơi gọi phải coi đó
+    là "chưa biết", KHÔNG đoán bừa một con số.
+    """
+    try:
+        import os
+        import shutil
+        import subprocess
+
+        if os.geteuid() == 0:
+            return (0, 0)
+        # `powershell` KHÔNG có trong PATH của WSL — phải `powershell.exe` (đo 11-12: gọi tên trần
+        # ⇒ `FileNotFoundError` ⇒ hàm trả (0,0) và việc kẹp theo màn âm thầm không chạy).
+        exe = shutil.which("powershell.exe") or shutil.which("powershell")
+        if exe is None:
+            return (0, 0)
+        ra = subprocess.run(
+            [exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "Add-Type -AssemblyName System.Windows.Forms;"
+             "$w=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea;"
+             '"$($w.Width)x$($w.Height)"'],
+            capture_output=True, text=True, timeout=8, check=False)
+        w, h = ra.stdout.strip().split("x")
+        return (int(w), int(h))
+    except Exception:  # noqa: BLE001 — không đo được thì thôi, không được treo/giết phiên
+        return (0, 0)
+
+
+def _he_so_vua_man(rong: int, cao: int, mong_muon: float,
+                   man: tuple[int, int] | None = None) -> float:
+    """Hệ số phóng lớn nhất ≤ `mong_muon` mà khung vẫn NẰM GỌN trong màn hình.
+
+    Hàm THUẦN (test không cần màn hình): `man = None` hoặc `(0, 0)` ⇒ trả `mong_muon` (không có
+    thông tin thì không kẹp bừa).
+
+    Vì sao cần kẹp: `--window-scale 1.6` trên frame 640×480 cho 1024×768, mà màn khả dụng chỉ
+    **1280×672** ⇒ cửa sổ CAO hơn màn 96 px, mất phần đáy (chỗ chip trạng thái và box khi vật ở
+    nửa dưới khung). Hệ số đúng cho máy này: **1,36** → 874×656.
+    """
+    if not man or man[0] <= 0 or man[1] <= 0 or rong <= 0 or cao <= 0:
+        return float(mong_muon)
+    # Chừa 8 px mỗi bên cho thanh tiêu đề cửa sổ của WSLg.
+    du = min((man[0] - 16) / rong, (man[1] - 16) / cao)
+    return float(min(mong_muon, du)) if du > 1.0 else 1.0
+
+
 def _co_cho_smooth(args):
     """Hai tham số NHỊP NGUỒN mà `run_smooth_display` nhận — tách hàm THUẦN để test canh được.
 
@@ -1129,6 +1241,24 @@ def _run_display(engine, args):
     try:
         cv2.namedWindow(WINDOW_NAME)
         cv2.setMouseCallback(WINDOW_NAME, selector.on_mouse)
+        # 11-12: `--window-scale 2` cho cửa sổ 1280×960 trên frame 640×480 (demo một màn hình, không
+        # projector). CHỈ đổi cỡ CỬA SỔ — ảnh gửi vào `imshow` vẫn là khung gốc, OpenCV tự phóng.
+        # Phải làm ở lần `imshow` ĐẦU vì đó là lúc duy nhất biết kích thước frame thật (`_run_display`
+        # không nhận frame trước khi chạy) — `resizeWindow` trước đó sẽ dùng cỡ đoán sai.
+        _wscale = float(getattr(args, "window_scale", 1.0) or 1.0)
+        # 11-12 tối: PHÓNG CHÍNH ẢNH thay vì trông vào `resizeWindow`.
+        #
+        # Vì sao (ĐO trên máy này): cửa sổ do **WSLg** quản (Wayland, `/mnt/wslg`), không phải cửa sổ
+        # Windows gốc ⇒ `cv2.resizeWindow(1024,768)` KHÔNG có tác dụng (`getWindowImageRect` trả
+        # 640×480 bất kể lệnh; Windows API cũng không thấy cửa sổ nào). Nên `--window-scale` chỉ
+        # tạo một cửa sổ 4:3 nhỏ giữa màn. Nay: tự `cv2.resize` ảnh rồi `imshow` — WSLg chỉ việc
+        # hiển thị đúng cỡ ảnh. Chi phí đo được: LINEAR 0,72 ms ở ×1,6 (không đáng kể so với
+        # 100+ ms/bước VOS).
+        #
+        # Đồng thời KẸP theo màn hình khả dụng: màn đo được **1280×672** (720 trừ taskbar) nên
+        # ×1,6 = 1024×768 CAO HƠN màn 96 px ⇒ mất phần đáy (chỗ chip trạng thái). `_he_so_vua_man`
+        # chọn hệ số lớn nhất giữ đúng tỉ lệ khung.
+        _phong = {"xong": _wscale <= 0 or _wscale == 1.0}
 
         if armed_bbox:
             print(f"[pipeline] bbox chỉ định sẵn {armed_bbox} — track ngay (r để chọn lại bằng chuột)")
@@ -1138,6 +1268,13 @@ def _run_display(engine, args):
         seen_visible = {"ok": False}
 
         def on_display(img, mode):
+            if not _phong["xong"]:
+                _phong["xong"] = True
+                _s = _he_so_vua_man(img.shape[1], img.shape[0], _wscale, man_hinh_kha_dung())
+                if _s > 1.001:
+                    img = cv2.resize(img, None, fx=_s, fy=_s, interpolation=cv2.INTER_LINEAR)
+                    print(f"[pipeline] cửa sổ {img.shape[1]}×{img.shape[0]} "
+                          f"(hệ số {_s:.2f} — WSLg bỏ qua resizeWindow nên phóng thẳng ảnh)")
             cv2.imshow(WINDOW_NAME, img)
             key = cv2.waitKey(1) & 0xFF
             if _window_closed(WINDOW_NAME, seen_visible):
@@ -1202,6 +1339,7 @@ def _run_display(engine, args):
                 # `_co_cho_smooth` (hàm thuần, có test).
                 **_nhip,
                 trace_path=getattr(args, "box_trace", None),
+                motion_box=getattr(args, "motion_box", False),
             )
             args._prompt_bbox = summary.prompt_bbox
             args._reselect_n = summary.reselect_n
@@ -1234,6 +1372,7 @@ def _run_display(engine, args):
                 metrics=metrics,
                 reanchor_every=args.reanchor_every,
                 reid_session=reid_session,
+                start_frame=getattr(args, "start_frame", 0) or 0,
                 # ticket #58: phần "args → kwargs" nằm trong hàm THUẦN `_co_cho_run_interactive` để
                 # test canh được (gỡ một dòng ở đó là test đỏ), thay vì phải gọi `_run_display` —
                 # hàm mở cửa sổ OpenCV nên không test headless được.
@@ -1287,6 +1426,7 @@ def _run_headless(engine, args):
                                record_fps=record_fps)
         guard_upload = getattr(args, "guard_upload", False)
         if guard_upload and viz is not None:
+            print("[motion] upload dùng MotionOverlay theo thời gian video")
             viz.selection_box = bbox
         print("[pipeline] bắt đầu tracking... (headless)")
         metrics = _make_metrics(args)
@@ -1306,6 +1446,10 @@ def _run_headless(engine, args):
                     "image_size_yeu_cau": getattr(args, "image_size", None),
                     "image_size_hieu_luc": getattr(engine, "image_size_hieu_luc", None),
                     "vos_every": getattr(args, "vos_every", None) or 1,
+                    # 12-12: mọi frame_idx trong CSV/mask-dump là TƯƠNG ĐỐI so với mốc này. Thiếu
+                    # khoá này thì `./run miou score` ghép mask với GT TUYỆT ĐỐI ⇒ so lệch frame,
+                    # và đó là loại sai "chỉ số đẹp, kết quả sai" (AGENTS §6).
+                    "start_frame": getattr(args, "start_frame", 0) or 0,
                     "mask_smoothing": getattr(args, "mask_smoothing", None) or 1.0,
                     # `bbox` nội bộ là (x1,y1,x2,y2); manifest/GT dùng (x,y,w,h) — đổi trước khi ghi
                     "bbox_xywh": list(xyxy_to_xywh(bbox)) if bbox else None,
@@ -1329,6 +1473,7 @@ def _run_headless(engine, args):
             metrics=metrics,
             reanchor_every=args.reanchor_every,
             reid_session=reid_session,
+            start_frame=getattr(args, "start_frame", 0) or 0,
             guard_upload=guard_upload,
             on_frame=on_frame,
         )
@@ -1405,6 +1550,13 @@ def build_parser():
     ap.add_argument("--bbox-file", default=None, help="file txt chứa 'x,y,w,h' frame 0")
     ap.add_argument("--display", action="store_true",
                     help="mở cửa sổ OpenCV + kéo chuột chọn đối tượng (mặc định headless)")
+    # 11-12: demo trên MỘT màn hình (không projector). Chữ HUD 16 px trên khung 640×480 không đọc
+    # được khi ngồi xa, và cửa sổ 640×480 chỉ chiếm 1/4 màn 1280×720. Hai cờ CHỈ đổi tầng hiển thị:
+    # không đụng khung frame, không đụng mask/bbox/metrics (nên artifact vẫn tái lập được).
+    ap.add_argument("--hud-scale", type=float, default=1.0, metavar="S",
+                    help="phóng cỡ chữ HUD lên S lần (mặc định 1.0 = 16 px; 1.5 trên một màn hình)")
+    ap.add_argument("--window-scale", type=float, default=1.0, metavar="S",
+                    help="phóng cửa sổ lên S lần kích thước frame (vd 2 → 1280×960 từ 640×480)")
     ap.add_argument("--max-frames", type=int, default=None, help="giới hạn số frame xử lý")
     ap.add_argument("--record", default=None, help="ghi video mp4 HUD ra file này (đè config)")
     ap.add_argument("--record-fps", type=float, default=None,
@@ -1434,6 +1586,11 @@ def build_parser():
     ap.add_argument("--image-size", type=int, default=None,
                     help="độ phân giải đầu vào của model (512 = nhanh ~5-6x trên CPU; "
                          "mặc định giữ 1024 của config SAM 2)")
+    ap.add_argument("--start-frame", type=int, default=0, metavar="N",
+                    help="bắt đầu ĐỌC từ frame N (mặc định 0). Dùng khi người dùng TUA video tới "
+                         "frame có vật rồi chọn ô ở đó: ô được áp lên frame ĐỌC ĐẦU TIÊN, nên đọc "
+                         "từ frame 0 sẽ áp ô lên SAI frame (đo trên data/test-binh.mp4: frame 0 "
+                         "KHÔNG có chai, chai vào khung ở ~frame 200). Chỉ có nghĩa với nguồn FILE.")
     ap.add_argument("--tu-do", "--nghi-tu-ve-do-steps", dest="nghi_tu_ve_do_steps",
                     type=int, default=None, metavar="N",
                     help="sau N buoc khong co cu nhay moi thi tu tra o ve binh thuong "
@@ -1540,6 +1697,8 @@ def build_parser():
                     help="ghi metrics từng frame ra CSV (đè config)")
     ap.add_argument("--metrics-summary", default=None,
                     help="ghi summary JSON (mean/p95/tỷ lệ mất dấu) — cần --metrics-csv")
+    ap.add_argument("--motion-box", action="store_true",
+                    help="Bù chuyển động và kiểm tra vật trên từng khung hình khi chạy --smooth")
     ap.add_argument("--guard-upload", action="store_true",
                     help="Kiểm tra vật đã chọn trước khi vẽ kết quả upload")
     ap.add_argument("--box-trace", default=None,
@@ -1634,6 +1793,9 @@ def main():
     args.image_size = cfg["image_size"]
     args.device = cfg["device"]
     args.smooth = bool(args.smooth or cfg["smooth_display"])
+    if args.motion_box and args.smooth and args.display and args.device == "cpu":
+        # Giữ tài nguyên cho SAM2 khi OpenCV vừa xử lý ảnh vừa ghi video.
+        cv2.setNumThreads(min(2, cv2.getNumThreads()))
     # `and not args.hide_trajectory` là chốt cuối cho ca CẢ HAI cờ cùng truyền (hide thắng) — cùng
     # quy tắc với `_cfg_tu_cli`, để hai chỗ đọc ra một đáp án (review 03-12, P3).
     args.show_trajectory = bool(cfg["show_trajectory"]) and not args.hide_trajectory
