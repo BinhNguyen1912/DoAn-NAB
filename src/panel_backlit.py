@@ -4,7 +4,7 @@ Output: ô hiển thị đã đối chiếu hoặc None.
 Lưu ý: không thay đổi mẫu SAM2, không sử dụng màu nút đơn lẻ.
 """
 
-from src.panel_detail import PanelDetail
+from src.panel_detail import PanelDetail, PanelFlow
 from src.panel_rotation import rotated_panels
 from src.panel_tracker import (
     PanelTracker,
@@ -470,6 +470,7 @@ class CalibratedPanel:
         self.offset = offset
         self.scale = scale
         self.detail = PanelDetail()
+        self.flow = PanelFlow()
         self.repeat = None
         self.shape = None
 
@@ -539,15 +540,16 @@ class CalibratedPanel:
             self.tracker.update(frame, now, False, True)
         if blocked or frame.shape != self.shape:
             self.detail = PanelDetail()
+            self.flow = PanelFlow()
         if blocked or fresh or frame.shape != self.shape:
             self.repeat = None
         # MotionRates chỉ báo ảnh lặp khi từng điểm ảnh giống hệt.
         if self.repeat is not None:
-            stamp, hit = self.repeat
+            stamp, hit, deadline = self.repeat
             since = self.detail.split_since
             if since is not None and now - since > 0.18:
                 return None
-            return hit if 0 <= now - stamp <= 0.12 else None
+            return hit if stamp <= now <= deadline else None
         self.shape = frame.shape
         # Bù cố định trên bản sao dành cho bộ dò. Không học lại theo vật mới.
         if self.scale < 1:
@@ -556,14 +558,25 @@ class CalibratedPanel:
             )
         else:
             small = frame
-        hit = self.tracker.update(cv2.add(small, self.offset), now, fresh, blocked)
+        corrected = cv2.add(small, self.offset) if any(self.offset) else small
+        hit = self.tracker.update(corrected, now, fresh, blocked)
         if hit is None and fresh and not blocked:
             hit = self.detail.recover(frame, now, self.tracker, self.scale, self.offset)
+            deadline = now + 0.12
+            if hit is None:
+                hit = self.flow.follow(frame, now)
+                if hit is not None:
+                    deadline = min(deadline, self.flow.sample[0] + 0.14)
+            else:
+                self.flow.observe(frame, hit, now)
             if hit is not None:
-                self.repeat = now, hit
+                self.repeat = now, hit, deadline
             return hit
         if fresh and hit is not None:
             self.detail = PanelDetail()
+            self.detail.observe(hit[0], now, self.scale)
+            if self.scale == 1:
+                self.flow.observe(frame, hit, now)
         if hit is None or self.scale == 1:
             return hit
         h, w = frame.shape[:2]
@@ -573,4 +586,7 @@ class CalibratedPanel:
         x, y, bw, bh = cv2.boundingRect(mask)
         if not bw or not bh:
             return None
-        return (x, y, x + bw, y + bh), mask.astype(bool)
+        result = (x, y, x + bw, y + bh), mask.astype(bool)
+        if fresh:
+            self.flow.observe(frame, result, now)
+        return result

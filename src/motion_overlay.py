@@ -111,6 +111,8 @@ class MotionOverlay:
             self.panel = PanelTracker.create(patch)
             if self.panel is not None:
                 mode = 'dựa vào bàn phím khi LCD sáng' if self.panel.glared else 'mẫu màn hình và bàn phím'
+                # Dùng chung phục hồi cục bộ, giữ nguyên màu và kích thước ảnh gốc.
+                self.panel = CalibratedPanel(self.panel, (0, 0, 0), 1.0)
                 print(f'[motion] Điều khiển nhiều phím — {mode}', flush=True)
                 return
             self.ends = PenEnds.create(patch, self.selection)
