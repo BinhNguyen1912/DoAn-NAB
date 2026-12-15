@@ -4,6 +4,7 @@ Output: ô hiển thị đã đối chiếu hoặc None.
 Lưu ý: không thay đổi mẫu SAM2, không sử dụng màu nút đơn lẻ.
 """
 
+from src.panel_detail import PanelDetail
 from src.panel_rotation import rotated_panels
 from src.panel_tracker import (
     PanelTracker,
@@ -468,6 +469,8 @@ class CalibratedPanel:
         self.tracker = tracker
         self.offset = offset
         self.scale = scale
+        self.detail = PanelDetail()
+        self.repeat = None
         self.shape = None
 
     @property
@@ -534,6 +537,17 @@ class CalibratedPanel:
         # Không dùng vị trí hay mẫu cắt của khung cũ khi độ phân giải đổi.
         if self.shape is not None and frame.shape != self.shape:
             self.tracker.update(frame, now, False, True)
+        if blocked or frame.shape != self.shape:
+            self.detail = PanelDetail()
+        if blocked or fresh or frame.shape != self.shape:
+            self.repeat = None
+        # MotionRates chỉ báo ảnh lặp khi từng điểm ảnh giống hệt.
+        if self.repeat is not None:
+            stamp, hit = self.repeat
+            since = self.detail.split_since
+            if since is not None and now - since > 0.18:
+                return None
+            return hit if 0 <= now - stamp <= 0.12 else None
         self.shape = frame.shape
         # Bù cố định trên bản sao dành cho bộ dò. Không học lại theo vật mới.
         if self.scale < 1:
@@ -543,6 +557,13 @@ class CalibratedPanel:
         else:
             small = frame
         hit = self.tracker.update(cv2.add(small, self.offset), now, fresh, blocked)
+        if hit is None and fresh and not blocked:
+            hit = self.detail.recover(frame, now, self.tracker, self.scale, self.offset)
+            if hit is not None:
+                self.repeat = now, hit
+            return hit
+        if fresh and hit is not None:
+            self.detail = PanelDetail()
         if hit is None or self.scale == 1:
             return hit
         h, w = frame.shape[:2]
