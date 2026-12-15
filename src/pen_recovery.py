@@ -12,6 +12,7 @@ class PenRecovery:
 
     def __init__(self, ends, selection):
         self.detector = PenEnds(ends.length, ends.hue, ends.sat, selection)
+        self.detector.band_ratio = ends.band_ratio
         # Chỉ áp dụng cho các cặp đầy đủ ở nhịp suy luận CPU.
         self.detector.pair_interval = self.detector.confirm_interval = .5
         self.previous = self.last_pair = self.points = None

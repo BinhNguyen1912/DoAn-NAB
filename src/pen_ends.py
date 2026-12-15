@@ -75,9 +75,12 @@ class PenEnds:
                       & (ends[:, :, 1] >= sat)]
         if len(sample):
             obj.cap_color = np.median(sample[:, 1:], axis=0)
+        obj.band_ratio = obj._sample_band(hsv)
         return obj
 
     def __init__(self, length, hue, sat, selection):
+        self.band_ratio = None
+        self.band_at = None
         self.length = length
         self.spans = deque(maxlen=5)
         self.anchor = None
@@ -575,6 +578,55 @@ class PenEnds:
         return [r for r in regions if not compact(r) or not any(
             np.hypot(r[0]-x, r[1]-y) < .10*self.length for x, y in self.clutter)]
 
+    def _sample_band(self, hsv):
+        """Chỉ học dải màu khi ô chọn có ba mảng tách rời dọc thân."""
+        regions = sorted(self._regions(hsv, 0, True), key=lambda r: r[1])
+        if len(regions) != 3:
+            return None
+        top, mid, bottom = regions
+        span = bottom[1] - top[1]
+        if span < .65*self.length or max(abs(r[0]-mid[0]) for r in regions) > .09*span:
+            return None
+        ratio = min(mid[1]-top[1], bottom[1]-mid[1]) / span
+        if .15 <= ratio <= .34 and mid[2] < .85*min(top[2], bottom[2]):
+            return ratio
+        return None
+
+    def _band_pairs(self, frame, regions):
+        """Tìm bộ ba thẳng hàng ở cả hai hướng, loại cặp ghép chéo hai bút."""
+        pairs = []
+        aligned = []
+        for i, a in enumerate(regions):
+            for b in regions[i+1:]:
+                dx, dy = b[0]-a[0], b[1]-a[1]
+                span2 = dx*dx + dy*dy
+                if not (.44*self.length)**2 < span2 < (1.5*self.length)**2:
+                    continue
+                if min(a[2], b[2]) < .22*max(a[2], b[2]):
+                    continue
+                # Cả hai đầu đủ rộng, thẳng theo trục và có thân nối.
+                # Không ghép hai nắp dựng dọc thành một bút nằm ngang.
+                horizontal = abs(dx) > 2*abs(dy)
+                vertical = abs(dy) > 2*abs(dx)
+                if (min(a[2], b[2]) > .016*span2 and max(a[2], b[2]) < .082*span2
+                        and (horizontal and min(a[3]/a[4], b[3]/b[4]) > 1.12
+                             or vertical and min(a[4]/a[3], b[4]/b[3]) > 1.12)):
+                    points = np.array([a[:2], b[:2]], dtype=float)
+                    if self._body(frame, points):
+                        aligned.append(points)
+                for m in regions:
+                    if m is a or m is b or m[2] > 1.35*min(a[2], b[2]):
+                        continue
+                    x, y = m[0]-a[0], m[1]-a[1]
+                    t = (x*dx + y*dy)/span2
+                    if abs(min(t, 1-t)-self.band_ratio) > .095 or abs(x*dy-y*dx) > .065*span2:
+                        continue
+                    points = np.array([a[:2], b[:2]], dtype=float)
+                    if self._body(frame, points):
+                        pairs.append(points)
+                    break
+        return pairs or aligned
+
     def _measure(self, frame, hsv, now, model_box):
         dt = now - self.seen_at if self.seen_at is not None else 0.
         recent = self.last is not None and 0 <= dt <= self.pair_interval
@@ -585,7 +637,29 @@ class PenEnds:
         choices_from_faint = False
         moving = recent and self.hits >= 3 and np.linalg.norm(self.velocity) > .32*length
         singles = []
+        if self.band_ratio is not None:
+            regions = self._regions(hsv, 0, True, zoom=True)
+            if len(regions) < 3:
+                normal = self._regions(hsv, 0, True)
+                if len(normal) > len(regions):
+                    regions = normal
+            if len(regions) > 10:
+                return None, 'ends_ambiguous'
+            choices = self._band_pairs(frame, regions)
+            if len(choices) > 1:
+                return None, 'ends_ambiguous'
+            if choices:
+                if recent and np.linalg.norm(choices[0][::-1]-predicted) < np.linalg.norm(choices[0]-predicted):
+                    choices[0] = choices[0][::-1]
+            elif self.band_at is None or now-self.band_at > .32:
+                # Sau khi mất cặp, chỉ cho phép nối mốc nắp đã xác minh gần đây.
+                if self.band_at is not None and self.cap_track is not None and 0 <= now-self.cap_track[0] <= .14:
+                    return None, 'ends_follow_cap'
+                return None, 'ends_unverified'
+        matched_band = bool(choices)
         for index in range(3):
+            if matched_band:
+                break
             # Chỉ thử dải màu nhạt khi còn mốc gần. Không dùng nó để
             # khởi tạo, nối một đầu hoặc tìm lại vật sau khi mất dấu lâu.
             if index == 2 and (choices or not recent or self.strong_at is None or now-self.strong_at > (.58 if moving else .2)):
@@ -684,6 +758,8 @@ class PenEnds:
             if choices_from_faint:
                 self.faint_pan = moving
                 return points, 'ends_faint'
+            if matched_band:
+                self.band_at = now
             self.strong_at = now
             self.anchor = points
             self.tip_at = None
@@ -742,6 +818,7 @@ class PenEnds:
 
     def update(self, frame, now, fresh, blocked, model_box=None):
         if blocked:
+            self.band_at = None
             self.cap_count = 0
             self.cap_candidate = self.cap_memory = None
             self.cap_track = self.cap_box = None
@@ -768,7 +845,7 @@ class PenEnds:
                 if recovered is not None:
                     self.cached, self.reason = recovered, 'ends_pan'
             self.cap_box = None
-            if self.reason in ('ends_missing', 'ends_no_body', 'ends_partial', 'ends_tip'):
+            if self.reason in ('ends_missing', 'ends_no_body', 'ends_partial', 'ends_tip', 'ends_follow_cap'):
                 self.cap_box = self._visible_cap(hsv, now)
             if self.cap_box is not None:
                 self.cap_pending = self.cached = self.pan = self.pan_at = None
