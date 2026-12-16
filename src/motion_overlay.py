@@ -92,6 +92,7 @@ class MotionOverlay:
         self.marker = None
         self.panel = None
         self.backlit = None
+        self.case = None
         self.ends = None
         self.rates = MotionRates()
         self.slender = None
@@ -126,6 +127,10 @@ class MotionOverlay:
                         self.panel = CalibratedPanel.create(frame, self.selection)
                         if self.panel is not None:
                             print("[motion] Đã căn bảng phím và hiệu chỉnh màu theo ô chọn", flush=True)
+
+            if all(t is None for t in (self.panel, self.ends, self.slender, self.backlit)):
+                from src.compact_case import CompactCase
+                self.case = CompactCase.create(patch, self.selection)
 
     def observe(self, seq, frame):
         if not self.history or self.history[-1][0] != seq:
@@ -207,6 +212,16 @@ class MotionOverlay:
                 return replace(shown, bbox=(0, 0, 0, 0), mask=None)
             self.reason = 'panel_switch' if model_switch else 'panel_match'
             return replace(shown, bbox=hit[0], mask=hit[1])
+        if self.case is not None:
+            box = self.case.update(frame, now, fresh, blocked or face_block or self.reason == 'stale')
+            self.reason = self.case.reason
+            if box is None:
+                return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+            x, y, r, b = box
+            mask = np.zeros(frame.shape[:2], bool)
+            hsv = cv2.cvtColor(frame[y:b, x:r], cv2.COLOR_BGR2HSV)
+            mask[y:b, x:r] = cv2.inRange(hsv, (0, 0, 170), (180, 48, 255)) > 0
+            return replace(shown, bbox=box, mask=mask)
         if self.ends is not None:
             self.model_missing = shown.mask is None
             model_box = shown.bbox if shown.mask is not None and shown.score > 1 else None
