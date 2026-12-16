@@ -75,11 +75,13 @@ class CompactCase:
                     continue
                 if near and max(w, h)*2 < .56*self.span:
                     continue
+                fast = False
                 if (recent and not near and now - self.seen < .48
-                        and .70*self.span < max(w,h)*2 < 1.45*self.span
-                        and np.hypot(x*2+w-(self.last[0]+self.last[2])/2,
-                                     y*2+h-(self.last[1]+self.last[3])/2) < 1.4*self.span):
-                    near = True
+                        and .70*self.span < max(w,h)*2 < 1.45*self.span):
+                    distance = np.hypot(x*2+w-(self.last[0]+self.last[2])/2,
+                                        y*2+h-(self.last[1]+self.last[3])/2)
+                    fast = continuous and 1.4*self.span <= distance < 1.95*self.span
+                    near = fast or distance < 1.4*self.span
                 if not self.started and not self._near(self.last, box):
                     continue
                 if level in (173, 189) and not near:
@@ -110,6 +112,8 @@ class CompactCase:
                 if cv2.Canny(cv2.resize(roi, (48, 40)), 55, 115)[6:-6, 7:-7].mean() > (47 if near and continuous else 34):
                     continue
                 seam = _seam(roi) or _seam(roi.T)
+                if fast and not seam:
+                    continue
                 if not near and (not .81 <= w/h <= 1.65 or not seam):
                     continue
                 if near and not continuous and not seam and .92 <= w/h < 1.65 and fill < .50:
@@ -138,16 +142,74 @@ class CompactCase:
             self.lid_ready = _seam(gray[y:b, x:r])
             if verified:
                 self.verified = now
-            return self._shell(hsv, box)
+            return self._shell(hsv, self._trim_streak(hsv, box))
         if panel_nearby:
             self.verified = None
             return None
+        edge = self._edge_return(hsv, gray, now)
+        if edge is not None:
+            self.lid_ready = True
+            self.verified = now
+            return edge
         if continuous and self.verified is not None and now - self.verified <= .5:
             partial = self._partial(hsv)
             if partial is not None:
                 return partial
         if continuous and self.verified is not None and now - self.verified <= 1.6:
             return self._lid(gray, hsv)
+
+    def _edge_return(self, hsv, gray, now):
+        # Chỉ tìm quanh mép bên vừa rời. Nắp thường sáng hơn thân.
+        if self.seen is None or not 0 <= now-self.seen <= 3 or self.span < 32:
+            return None
+        x, y, r, b = self.last
+        height, width = gray.shape
+        if min(x, width*2-r) > .45*self.span:
+            return None
+        span = self.span/2
+        left = x < width*2-r
+        u = 0 if left else max(0, width-round(2.5*span))
+        end = min(width, round(2.5*span)) if left else width
+        mid = (y+b)//4
+        top = max(0, mid-round(1.4*span))
+        patch = hsv[top:mid+round(1.4*span), u:end]
+        mask = cv2.inRange(patch, (0, 0, 189), (180, 39, 255))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        found = []
+        for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            a, c, w, h = cv2.boundingRect(contour)
+            if (c == 0 or c+h == len(mask) or (a == 0 and u > 0)
+                    or (a+w == end-u and end < width)
+                    or not .55*span < h < 1.55*span or not .65 <= w/h <= 1.65
+                    or cv2.contourArea(contour) < .60*w*h):
+                continue
+            a += u
+            c += top
+            roi = gray[c:c+h, a:a+w]
+            # LCD của điều khiển bị cắt mép rộng hơn rãnh nắp.
+            inner = roi[:, w//5:w-w//5]
+            if ((inner < 150).mean(axis=1) > .8).sum() > .10*h:
+                continue
+            if (roi > 210).mean() < .12 or (roi < 150).mean() > .25 or not _seam(roi):
+                continue
+            if cv2.Canny(cv2.resize(roi, (48, 40)), 55, 115)[6:-6, 7:-7].mean() > 34:
+                continue
+            found.append((2*a, 2*c, 2*(a+w), 2*(c+h)))
+        if len(found) == 1:
+            return found[0]
+
+    @staticmethod
+    def _trim_streak(hsv, box):
+        # Mờ chuyển động nối vỏ với vệt sáng dài. Đo bề rộng phần đặc.
+        x, y, r, b = (i//2 for i in box)
+        if b-y >= .50*(r-x):
+            return box
+        roi = hsv[y:b, x:r]
+        cols = cv2.inRange(roi, (0, 0, 175), (180, 45, 255)).mean(axis=0)
+        strong = np.flatnonzero(cols > 125)
+        if len(strong) >= .45*(r-x) and strong[-1]-strong[0] < .88*(r-x):
+            return 2*int(x+strong[0]), box[1], 2*int(x+strong[-1]+1), box[3]
+        return box
 
     def _partial(self, hsv):
         # Các ngón tay chia vỏ thành nhiều mảnh sáng. Chỉ ghép sát vị trí vừa thấy.
@@ -182,7 +244,16 @@ class CompactCase:
         extent = round(1.12*w)
         start = max(0, bottom-extent)
         roi = hsv[start:top+extent, left+w//6:right-w//6]
-        light = cv2.inRange(roi, (0, 0, 163), (180, 50, 255))
+        # Ưu tiên thân sáng trước để tránh ghép nhầm tường xám sát nắp.
+        for level in (184, 163):
+            expanded = CompactCase._shell_rows(roi, level, start, top, h, w, box)
+            if expanded is not None:
+                return expanded
+        return box
+
+    @staticmethod
+    def _shell_rows(roi, level, start, top, h, w, box):
+        light = cv2.inRange(roi, (0, 0, level), (180, 50, 255))
         rows = (light.mean(axis=1) > 125).astype(np.uint8)
         k = max(3, round(w*.18) | 1)
         filled = cv2.morphologyEx(rows[:, None], cv2.MORPH_CLOSE, np.ones((k, 1), np.uint8),
@@ -192,7 +263,7 @@ class CompactCase:
             for y, end in changes.reshape(-1, 2):
                 if y+start <= top+h//2 < end+start and .60*w <= end-y <= 1.15*w:
                     return box[0], min(box[1], 2*int(y+start)), box[2], max(box[3], 2*int(end+start))
-        return box
+        return None
 
     def _lid(self, gray, hsv):
         # Hai vật chạm nhau: tách theo đường nắp có hai phía sáng.
@@ -286,6 +357,10 @@ class CompactCase:
         # Sau che ngắn chỉ mở rộng tìm kiếm gần vị trí cũ. Không giữ
         # nguyên hộp trên ảnh mới khi không có bằng chứng trực tiếp.
         recent = self.seen is not None and 0 <= now - self.seen <= .85
+        # Sau ảnh trống ở mép, không áp dụng đặc quyền bám liên tục
+        # cho vật vừa đi vào, kể cả khi hai ảnh chỉ cách nhau vài ms.
+        if self.hit is None and min(self.last[0], frame.shape[1]-self.last[2]) <= .45*self.span:
+            recent = False
         box = self._find(frame, recent, recent and now - self.seen <= .17, now)
         if (recent and now-self.seen < .16 and self.verified is not None
                 and now-self.verified < .55 and (box is None or
