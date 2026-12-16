@@ -93,6 +93,7 @@ class MotionOverlay:
         self.panel = None
         self.backlit = None
         self.case = None
+        self.shaded = None
         self.ends = None
         self.rates = MotionRates()
         self.slender = None
@@ -114,7 +115,7 @@ class MotionOverlay:
                 mode = 'dựa vào bàn phím khi LCD sáng' if self.panel.glared else 'mẫu màn hình và bàn phím'
                 # Dùng chung phục hồi cục bộ, giữ nguyên màu và kích thước ảnh gốc.
                 self.panel = CalibratedPanel(self.panel, (0, 0, 0), 1.0)
-                print(f'[motion] Điều khiển nhiều phím — {mode}', flush=True)
+                print(f'[motion] tracker={self.tracker_name} Điều khiển nhiều phím — {mode}', flush=True)
                 return
             self.ends = PenEnds.create(patch, self.selection)
             if self.ends is None:
@@ -131,6 +132,18 @@ class MotionOverlay:
             if all(t is None for t in (self.panel, self.ends, self.slender, self.backlit)):
                 from src.compact_case import CompactCase
                 self.case = CompactCase.create(patch, self.selection)
+
+                if self.case is None:
+                    from src.shaded_case import ShadedCase
+                    self.shaded = ShadedCase.create(patch, self.selection)
+        print(f'[motion] tracker={self.tracker_name}', flush=True)
+
+    @property
+    def tracker_name(self):
+        for tracker in (self.panel, self.ends, self.slender, self.backlit, self.case, self.shaded):
+            if tracker is not None:
+                return type(tracker).__name__
+        return 'generic'
 
     def observe(self, seq, frame):
         if not self.history or self.history[-1][0] != seq:
@@ -212,6 +225,21 @@ class MotionOverlay:
                 return replace(shown, bbox=(0, 0, 0, 0), mask=None)
             self.reason = 'panel_switch' if model_switch else 'panel_match'
             return replace(shown, bbox=hit[0], mask=hit[1])
+        if self.shaded is not None:
+            projected = shown.bbox if shown.mask is not None else None
+            box = self.shaded.update(frame, now, fresh, blocked or face_block or self.reason == 'stale',
+                                     projected, stamp.result.bbox)
+            self.reason = self.shaded.reason
+            if box is None:
+                return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+            if box == projected:
+                return shown
+            x, y, right, bottom = box
+            hsv = cv2.cvtColor(frame[y:bottom, x:right], cv2.COLOR_BGR2HSV)
+            level = self.shaded.level
+            mask = np.zeros(frame.shape[:2], bool)
+            mask[y:bottom, x:right] = cv2.inRange(hsv, (0, 0, level-32), (180, 60, level+49)) > 0
+            return replace(shown, bbox=box, mask=mask)
         if self.case is not None:
             box = self.case.update(frame, now, fresh, blocked or face_block or self.reason == 'stale')
             self.reason = self.case.reason
@@ -317,7 +345,7 @@ class MotionOverlay:
                         self.views.append((small, colors))
                         self.last_learned = stamp.seq
             return shown
-        if self.reason in ("blocked", "stale", "border"):
+        if self.reason in ("blocked", "stale", "border", "geometry"):
             self.trusted_at = None
             self.views.clear()
         # Chỉ định vị lại theo màu khi còn gần mốc đã kiểm. Không tự gia hạn
@@ -338,6 +366,21 @@ class MotionOverlay:
                 # Chỉ vẽ ô, không dán mask cũ lên hình mới.
                 return replace(shown, bbox=box)
         return shown
+
+    def _implausible_box(self, box, shape):
+        # Chặn bước nhảy phủ gần hết ảnh hoặc dải áo ở đáy sau khi mất vật gọn.
+        x, y, r, b = self.last_seen or self.selection
+        w, h = max(1, r-x), max(1, b-y)
+        left, top, right, bottom = box
+        width, height = right-left, bottom-top
+        if width > .90*shape[1] and width > 2.4*w and width*height > 4*w*h:
+            return True
+        a, c, u, v = self.selection
+        compact = .65 <= (u-a)/max(1, v-c) <= 1.65
+        if compact and bottom >= shape[0]-2:
+            return (width > 2.2*height or
+                    (self.guard.missing and width > 1.45*height))
+        return False
 
     def _project(self, stamp, frame, blocked):
         result = stamp.result
@@ -363,6 +406,8 @@ class MotionOverlay:
                         and self.reference is not None
                         and self.reference @ _colors(source[max(0, y):b, max(0, x):r]) >= 0.7):
                     self.guard = UploadIdentityGuard(source, result.mask, self.selection)
+            if self.tracker_name == 'generic' and self._implausible_box(result.bbox, gray.shape):
+                return self._hide(result, 'geometry')
             _, _, reason = self.guard.filter(source, result)
             if reason:
                 return self._hide(result, reason)

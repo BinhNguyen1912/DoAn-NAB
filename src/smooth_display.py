@@ -1054,6 +1054,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         bbox_model=tuple(stamped.result.bbox),
                         bbox_draw=(tuple(ve.bbox) if _co_o else None),
                         motion_reason=motion.reason if motion is not None else None,
+                        motion_tracker=getattr(motion, "tracker_name", None),
                         **motion.rates.values if motion is not None else {},
                         **motion.slender.trace_fields() if motion is not None and motion.slender is not None else {},
                         overlay_ms=ms(draw_start_ns - overlay_start_ns),
