@@ -14,7 +14,8 @@ from src.light_tracker import LkBoxTracker
 from src.live_pipeline import UploadIdentityGuard
 from src.motion_search import _colors
 from src.panel_tracker import PanelTracker
-from src.panel_backlit import BacklitPanel, CalibratedPanel
+from src.panel_backlit import CalibratedPanel
+from src.adaptive_panel import AdaptivePanel
 from src.pen_ends import MotionRates, PenEnds
 from src.slender_target import SlenderTarget
 
@@ -92,6 +93,8 @@ class MotionOverlay:
         self.marker = None
         self.panel = None
         self.backlit = None
+        self.keypad = None
+        self.panel_probe = None
         self.case = None
         self.shaded = None
         self.ends = None
@@ -121,7 +124,7 @@ class MotionOverlay:
             if self.ends is None:
                 self.slender = SlenderTarget.create(patch, hue)
                 if self.slender is None:
-                    self.backlit = BacklitPanel.create(patch, self.selection)
+                    self.backlit = AdaptivePanel.create(patch, self.selection)
                     if self.backlit is not None:
                         self.backlit.seed(frame)
                     else:
@@ -136,10 +139,17 @@ class MotionOverlay:
                 if self.case is None:
                     from src.shaded_case import ShadedCase
                     self.shaded = ShadedCase.create(patch, self.selection)
+                    if self.shaded is None:
+                        self.panel_probe = AdaptivePanel.probe_selection(frame, patch, self.selection)
+                        if self.panel_probe is None:
+                            from src.panel_keypad import Keypad
+                            self.keypad = Keypad.create(patch)
         print(f'[motion] tracker={self.tracker_name}', flush=True)
 
     @property
     def tracker_name(self):
+        if self.keypad is not None:
+            return "Keypad" if self.keypad.active else "KeypadPending"
         for tracker in (self.panel, self.ends, self.slender, self.backlit, self.case, self.shaded):
             if tracker is not None:
                 return type(tracker).__name__
@@ -205,6 +215,14 @@ class MotionOverlay:
                 best = score, box
         return best[1] if best else None
 
+    @staticmethod
+    def _recent_model(stamp, now):
+        # Webcam ghi perf_counter ở đầu suy luận. Upload dùng thời gian video.
+        started = getattr(stamp, "started_at_ms", None)
+        if started is not None:
+            return 0 <= time.perf_counter() * 1000 - started <= 150
+        return 0 <= now - stamp.computed_at <= .15
+
     def project(self, stamp, frame, blocked=False, now=None, *, model_switch=False):
         now = time.monotonic() if now is None else now
         if self.reference is None and stamp.input_frame is not None:
@@ -214,7 +232,31 @@ class MotionOverlay:
         shown = self._project(stamp, frame, blocked or face_block)
         self.reason = None if shown.mask is not None else self.failure
         fresh = self.rates.update(frame, stamp.seq, now)
+        if self.keypad is not None:
+            paused = blocked or face_block or model_switch or self.reason == 'stale'
+            active = self.keypad.active
+            pts = self.keypad.update(frame, now, fresh, paused)
+            if not active and self.keypad.active:
+                print("[motion] KeypadPending -> Keypad sau xác minh nút và hàng phím", flush=True)
+            if pts is not None:
+                mask = np.zeros(frame.shape[:2], np.uint8)
+                cv2.fillConvexPoly(mask, np.rint(pts).astype(np.int32), 1)
+                x, y, w, h = cv2.boundingRect(mask)
+                if w and h:
+                    self.reason = "keypad_match"
+                    return replace(shown, bbox=(x, y, x+w, y+h), mask=mask.astype(bool))
+            # Không lấy ô SAM2 chưa xác minh khi bàn phím đã khuất.
+            self.reason = "blocked" if paused else "keypad_missing"
+            return replace(shown, bbox=(0, 0, 0, 0), mask=None)
         if self.panel is not None:
+            if isinstance(self.panel, CalibratedPanel):
+                tracker = self.panel.tracker
+                tracker.model_hint = None
+                if (fresh and not (blocked or face_block or model_switch)
+                        and self.reason != 'stale' and self.panel.scale == 1
+                        and not any(self.panel.offset) and stamp.result.score > 1
+                        and self._recent_model(stamp, now)):
+                    tracker.model_hint = stamp.result.bbox
             hit = self.panel.update(frame, now, fresh, blocked or face_block or self.reason == 'stale')
             if model_switch and not self.panel.independent:
                 self.reason = 'blocked'
@@ -308,13 +350,19 @@ class MotionOverlay:
                 reason = "slender_off_face"
             self.reason = reason
             return refined
+        if self.backlit is not None or self.panel_probe is not None:
+            paused = blocked or face_block or model_switch or self.reason in ("stale", "blocked")
+            if self.panel_probe is not None:
+                pts = self.panel_probe.probe(frame, now, fresh, paused)
+                if pts is not None and self.panel_probe.template is not None:
+                    self.backlit, self.panel_probe = self.panel_probe, None
+                    print(f"[motion] generic -> {self.tracker_name} sau xác minh bàn phím", flush=True)
+            else:
+                untrained = self.backlit.template is None
+                pts = self.backlit.update(frame, now, fresh, paused)
+                if untrained and self.backlit.template is not None:
+                    print("[motion] Đã xác nhận điều khiển ngược sáng trên hai ảnh", flush=True)
         if self.backlit is not None:
-            # Không dùng ô tìm lại để cập nhật mẫu gốc, LK hoặc bộ nhớ SAM2.
-            untrained = self.backlit.template is None
-            pts = self.backlit.update(frame, now, fresh, blocked or face_block or model_switch
-                                      or self.reason in ("stale", "blocked"))
-            if untrained and self.backlit.template is not None:
-                print("[motion] Đã xác nhận điều khiển ngược sáng trên hai ảnh", flush=True)
             # Sau xác nhận, ô SAM2 có thể nằm trên chiếc khác dù điểm cao.
             # Không dùng nhánh màu hoặc ô cũ khi bàn phím đã mất.
             if (self.backlit.template is not None or self.backlit.initial is not None) and pts is None:
@@ -391,6 +439,10 @@ class MotionOverlay:
                 or seq < stamp.input_seq or seq - stamp.input_seq > 30):
             self.step = stamp.seq
             return self._hide(result, "blocked" if blocked else "stale")
+        # Bộ phím dùng ảnh hiện tại và mẫu chọn, không cập nhật bộ nhớ
+        # màu hoặc chạy thêm luồng quang học của ô SAM2 đã trôi sang nền.
+        if self.keypad is not None:
+            return result
         if self.step != stamp.seq:
             first = self.step is None
             self.step = stamp.seq

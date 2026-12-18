@@ -8,14 +8,14 @@ import cv2
 import numpy as np
 
 
-def _screens(f):
+def _screens(f, small_only=False):
     small = cv2.resize(f, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    for level in (70, 95, 120, 145, 165):
+    for level in ((120, 145, 165, 185) if small_only else (70, 95, 120, 145, 165)):
         mask = cv2.threshold(gray, level, 255, cv2.THRESH_BINARY_INV)[1]
         for c in cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
             area = cv2.contourArea(c)
-            if area < 140 or area > 5400:
+            if not (65 <= area < 140 if small_only else 140 <= area <= 5400):
                 continue
             rect = cv2.minAreaRect(c)
             w, h = sorted(rect[1])
@@ -24,9 +24,11 @@ def _screens(f):
             yield rect
 
 
-def locate_screen(frame, ref, keys):
+def locate_screen(frame, ref, keys, *, verify=None):
     best = None
-    for index, rect in enumerate(_screens(frame)):
+    # Khi LCD nhỏ, không dùng riêng độ sáng của viền để quyết định.
+    screens = _screens(frame, True) if verify is not None else _screens(frame)
+    for index, rect in enumerate(screens):
         if index >= 32:
             break
         corners = cv2.boxPoints(rect) * 2
@@ -72,7 +74,7 @@ def locate_screen(frame, ref, keys):
             flank = min(sides[:, 3:12].std(), sides[:, 28:37].std())
             if (
                 match < 0.67
-                or gray[4:10, 8:32].mean() > 215
+                or (verify is None and gray[4:10, 8:32].mean() > 215)
                 or (r - b)[40:57, 3:12].mean() > 12
                 or (r - b)[40:57, 28:37].mean() > 12
                 or (r - g)[41:58, 12:28].max() < 24
@@ -112,6 +114,10 @@ def locate_screen(frame, ref, keys):
                     for px, py in across
                 )
             if gray[89:104, 8:32].std() < 3:
+                continue
+            # LCD nhỏ chỉ dùng để nhận lại khi còn đủ thân, không bỏ qua
+            # tay hoặc vật sáng chắn ngang dù một phần phím vẫn trùng.
+            if verify is not None and (partial or not verify(panel)):
                 continue
             if partial:
                 if len(xs) < 40 or (lower.std() < 10 and sim < 0.21):
