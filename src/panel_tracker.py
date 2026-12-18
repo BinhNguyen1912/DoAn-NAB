@@ -549,6 +549,34 @@ class PanelTracker:
         self.body_size = now, width, length
         return pts
 
+    def _clipped_body(self, frame, pts, panel, now):
+        """Dùng các hàng phím còn trong ảnh để nối tới mép, không học phần khuất."""
+        if self.anchor is None or not 0 < now-self.anchor[0] < .28:
+            return None
+        prior = self.anchor[1]
+        axis = pts[1]-pts[0]
+        width = np.linalg.norm(axis)
+        length = np.linalg.norm(prior[3]-prior[0])
+        if (axis[0] < .94*width or not 2.2*width < length < 3.5*width
+                or np.linalg.norm(pts[:2].mean(0)-prior[:2].mean(0)) > .52*length):
+            return None
+        body = pts.copy()
+        body[2:] = pts[[1, 0]] + np.float32([-axis[1], axis[0]]) * (length/width)
+        height, cols = frame.shape[:2]
+        if (body[:, 0].min() > 2 and body[:, 0].max() < cols-3
+                and body[2:, 1].max() < height-3):
+            return None
+        if (not _key_cluster(panel) or not _red_key(panel)
+                or min(panel[55:79, j:j+7, 1].std() for j in (6,27)) < 5
+                or not -25 < _warm(panel[55:79, 6:34]) < 7):
+            return None
+        # Không xem phần ngoài ảnh là bằng chứng, kể cả khi viền được lặp.
+        for corner, base in zip(body[2:], body[[1,0]]):
+            probe = base + .66 * (corner-base)
+            if not (-.12*width <= probe[0] <= cols+.12*width and 0 <= probe[1] < height):
+                return None
+        return body
+
     def _restore_body(self, frame, pts, now, *, tail=False):
         """Khôi phục thân từ LCD chỉ khi phím và hai cột còn thấy trên ảnh mới."""
         if self.anchor is None or not 0 < now - self.anchor[0] <= (.25 if tail else .18):
@@ -1043,6 +1071,8 @@ class PanelTracker:
                 center = pts.mean(axis=0)
         if (screen_hit or (self.check_return and not part and not followed)) and best[4]:
             restored = self._restore_body(frame, pts, now) if self.check_return else None
+            if restored is None and self.check_return and screen_hit:
+                restored = self._clipped_body(frame, pts, best[3], now)
             if restored is None:
                 if screen_hit:
                     self.covered_until = now + 0.48

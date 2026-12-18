@@ -14,6 +14,7 @@ from src.light_tracker import LkBoxTracker
 from src.live_pipeline import UploadIdentityGuard
 from src.motion_search import _colors
 from src.panel_tracker import PanelTracker
+from src.panel_visible import VisibleKeys
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
 from src.pen_ends import MotionRates, PenEnds
@@ -91,6 +92,7 @@ class MotionOverlay:
         self.last_seen = None
         self.reference = None
         self.marker = None
+        self.visible_keys = VisibleKeys()
         self.panel = None
         self.backlit = None
         self.keypad = None
@@ -257,7 +259,17 @@ class MotionOverlay:
                         and not any(self.panel.offset) and stamp.result.score > 1
                         and self._recent_model(stamp, now)):
                     tracker.model_hint = stamp.result.bbox
+            if isinstance(self.panel, CalibratedPanel) and self.panel.shape != frame.shape:
+                self.visible_keys.reset()
             hit = self.panel.update(frame, now, fresh, blocked or face_block or self.reason == 'stale')
+            if isinstance(self.panel, CalibratedPanel) and self.panel.scale == 1 and tracker.check_return:
+                partial = self.visible_keys.update(
+                    frame, tracker, now, fresh,
+                    blocked or face_block or model_switch or self.reason == 'stale'
+                    or self.panel.detail.split_since is not None, hit)
+                if partial is not None:
+                    self.reason = 'visible_keys'
+                    return replace(shown, bbox=partial[0], mask=partial[1])
             if model_switch and not self.panel.independent:
                 self.reason = 'blocked'
                 return replace(shown, bbox=(0, 0, 0, 0), mask=None)
