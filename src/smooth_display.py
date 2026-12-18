@@ -956,8 +956,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     fresh = motion.step != stamped.seq
                     if search is None and reid_session is None:
                         search = MotionSearch(stamped.input_frame, motion.selection)
-                    if switch and motion.panel is not None and reid_session is None:
-                        # Chỉ cho vẽ nét đứt từ bàn phím đã kiểm độc lập.
+                    if switch and (motion.panel is not None or motion.ends is not None) and reid_session is None:
+                        # Chỉ cho vẽ nét đứt từ bút hoặc bàn phím đã kiểm độc lập.
                         # Giữ cảnh báo, không đặt lại cổng hoặc bộ nhớ SAM2.
                         ve = motion.project(stamped, frame, model_switch=True)
                     else:
@@ -992,7 +992,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # Chỉ xác nhận cho lần vẽ này, không thay số liệu mất dấu SAM2.
                     extra = {}
                     if (motion is not None and motion.reason in ("ends_pair", "ends_cap", "panel_match", "backlit_panel",
-                                                                    "label_match") and ve.mask is not None
+                                                                    "label_match", "pen_edge") and ve.mask is not None
                             and not switch and not dang_bam_mat and not watch.chua_xac_minh):
                         extra["motion_confirmed"] = True
                     if (motion is not None and motion.slender is not None
@@ -1000,7 +1000,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                             and motion.reason in ("slender_return", "slender_refine", "slender_off_face")
                             and not switch and not dang_bam_mat and not watch.chua_xac_minh):
                         extra["motion_confirmed"] = True
-                    if switch and motion is not None and motion.reason == "panel_switch" and ve.mask is not None:
+                    if switch and motion is not None and motion.reason in ("panel_switch", "pen_warning") and ve.mask is not None:
                         extra["panel_warning"] = True
                     img = visualizer.render(frame, ve, **extra,
                                             overlay_age_ms=stamped.age_ms,

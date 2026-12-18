@@ -19,6 +19,7 @@ from src.label_bottle import LabelBottle
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
 from src.pen_ends import MotionRates, PenEnds
+from src.pen_edge import PenEdge
 from src.slender_target import SlenderTarget
 
 
@@ -101,7 +102,7 @@ class MotionOverlay:
         self.panel_probe = None
         self.case = None
         self.shaded = None
-        self.ends = None
+        self.edge = self.ends = None
         self.rates = MotionRates()
         self.slender = None
         self._last_image = None
@@ -129,6 +130,8 @@ class MotionOverlay:
                 print(f'[motion] tracker={self.tracker_name} Điều khiển nhiều phím — {mode}', flush=True)
                 return
             self.ends = PenEnds.create(patch, self.selection)
+            if self.ends is not None:
+                self.edge = PenEdge(self.ends)
             if self.ends is None:
                 self.slender = SlenderTarget.create(patch, hue)
                 if self.slender is None:
@@ -247,7 +250,7 @@ class MotionOverlay:
             mask = self.bottle.evidence(frame, box) if box else None
             return replace(stamp.result, bbox=box or (0, 0, 0, 0), mask=mask)
         # Không mượn mask hay vị trí của mô hình khi mô hình bám mặt.
-        shown = self._project(stamp, frame, blocked or face_block)
+        shown = self._project(stamp, frame, blocked or face_block or (model_switch and self.ends is not None))
         self.reason = None if shown.mask is not None else self.failure
         fresh = self.rates.update(frame, stamp.seq, now)
         if self.keypad is not None:
@@ -323,15 +326,33 @@ class MotionOverlay:
         if self.ends is not None:
             self.model_missing = shown.mask is None
             model_box = shown.bbox if shown.mask is not None and shown.score > 1 else None
+            if (model_switch and not face_block and not blocked and stamp.input_frame is not None
+                    and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
+                self.ends.during_switch(frame, now, fresh)
+                hit = self.edge.check(frame, now, fresh, True)
+                self.reason = 'pen_warning' if hit else 'blocked'
+                return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
+            if blocked or face_block or model_switch or self.reason == 'stale':
+                self.edge.reset()
             if (blocked and not face_block and stamp.input_frame is not None
                     and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
                 self.ends.during_switch(frame, now, fresh)
                 self.reason = 'blocked'
                 return replace(shown, bbox=(0, 0, 0, 0), mask=None)
             self.ends.switch_at = None
-            box = self.ends.update(frame, now, fresh, blocked or face_block or self.reason == "stale",
+            paused = blocked or face_block or model_switch or self.reason == "stale"
+            box = self.ends.update(frame, now, fresh, paused,
                                    model_box=model_box)
             self.reason = self.ends.reason
+            if not paused and self.reason in ('ends_missing', 'ends_cap', 'ends_no_body', 'ends_confirm'):
+                hit = self.edge.check(frame, now, fresh, False)
+                if hit is not None:
+                    self.reason = 'pen_edge'
+                    return replace(shown, bbox=hit[0], mask=hit[1])
+            elif not paused and fresh and self.reason == 'ends_pair':
+                self.edge.observe_pair(box, now)
+            elif paused or fresh:
+                self.edge.reset()
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
         if self.slender is not None:
