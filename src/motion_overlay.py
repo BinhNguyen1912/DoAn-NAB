@@ -15,6 +15,7 @@ from src.live_pipeline import UploadIdentityGuard
 from src.motion_search import _colors
 from src.panel_tracker import PanelTracker
 from src.panel_visible import VisibleKeys
+from src.label_bottle import LabelBottle
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
 from src.pen_ends import MotionRates, PenEnds
@@ -93,6 +94,7 @@ class MotionOverlay:
         self.reference = None
         self.marker = None
         self.visible_keys = VisibleKeys()
+        self.bottle = None
         self.panel = None
         self.backlit = None
         self.keypad = None
@@ -115,6 +117,10 @@ class MotionOverlay:
             self.reference = _colors(patch)
             self.marker = ColorPatch(patch)
             hue = self.marker.hue if self.marker.anchor is not None else None
+            self.bottle = LabelBottle.create(patch, self.selection)
+            if self.bottle is not None:
+                print(f'[motion] tracker={self.tracker_name}', flush=True)
+                return
             self.panel = PanelTracker.create(patch)
             if self.panel is not None:
                 mode = 'dựa vào bàn phím khi LCD sáng' if self.panel.glared else 'mẫu màn hình và bàn phím'
@@ -152,7 +158,7 @@ class MotionOverlay:
     def tracker_name(self):
         if self.keypad is not None:
             return "Keypad" if self.keypad.active else "KeypadPending"
-        for tracker in (self.panel, self.ends, self.slender, self.backlit, self.case, self.shaded):
+        for tracker in (self.bottle, self.panel, self.ends, self.slender, self.backlit, self.case, self.shaded):
             if tracker is not None:
                 return type(tracker).__name__
         return 'generic'
@@ -230,6 +236,16 @@ class MotionOverlay:
         if self.reference is None and stamp.input_frame is not None:
             self._reference(stamp.input_frame)
         face_block = getattr(stamp, "bam_mat", False)
+        if self.bottle is not None:
+            fresh = self.rates.update(frame, stamp.seq, now)
+            self.step = stamp.seq
+            paused = (blocked or face_block or model_switch or stamp.input_frame is None
+                      or stamp.input_frame.shape != frame.shape or not self.history
+                      or not 0 <= self.history[-1][0] - stamp.input_seq <= 30)
+            box = self.bottle.update(frame, now, fresh, paused)
+            self.reason = 'blocked' if paused else 'label_match' if box else 'label_missing'
+            mask = self.bottle.evidence(frame, box) if box else None
+            return replace(stamp.result, bbox=box or (0, 0, 0, 0), mask=mask)
         # Không mượn mask hay vị trí của mô hình khi mô hình bám mặt.
         shown = self._project(stamp, frame, blocked or face_block)
         self.reason = None if shown.mask is not None else self.failure
