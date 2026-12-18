@@ -6,8 +6,12 @@ import numpy as np
 class LabelBottle:
     def __init__(self, hue, box):
         self.hue = hue
+        self.min_value = 45
         self.size = box[3] - box[1]
         self.last = ((box[0]+box[2])/2, box[3], self.size)
+        self.ambiguous = False
+        self.fragment = None
+        self.full_at = self.label_anchor = None
         self.started = False
         self.seen = None
         self.pending = None
@@ -34,7 +38,9 @@ class LabelBottle:
         match = ink & (np.abs(hue.astype(int)-tone) <= 20)
         if min(part.mean() for part in np.array_split(match[band], 2)) < .30:
             return None
-        return cls(tone, box)
+        obj = cls(tone, box)
+        obj.min_value = max(45, .65*np.median(val[band][match[band]]))
+        return obj
 
     def _find(self, frame, near):
         small = cv2.resize(frame, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
@@ -72,6 +78,7 @@ class LabelBottle:
             if any(side.size and side.mean() > .85*label.mean() for side in sides):
                 continue
             candidates.append(point)
+        self.ambiguous = len(candidates) > 1
         return candidates[0] if len(candidates) == 1 else None
 
     @staticmethod
@@ -86,18 +93,73 @@ class LabelBottle:
         mask[y:b, x:r] = cv2.inRange(hsv, (self.hue-21, 43, 24), (self.hue+21, 255, 160)) > 0
         return mask
 
+    def _visible_label(self, frame, now):
+        """Chỉ nối từ một chai đã xác minh, không dùng mảnh nhãn để khởi tạo."""
+        if self.full_at is None or not 0 <= now-self.full_at < 7:
+            return None
+        stamp, cx, cy, length = self.label_anchor
+        if not 0 <= now-stamp < .60:
+            return None
+        small = cv2.resize(frame, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        ink = cv2.inRange(hsv, (self.hue-19, 48, 40), (self.hue+19, 255, 160))
+        merged = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((7, 9), np.uint8))
+        matches = []
+        for contour in cv2.findContours(merged, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x, y, w, h = cv2.boundingRect(contour)
+            if not (.14*length < h < .49*length and .21*h < w < .92*h):
+                continue
+            px, py = 2*x+w, 2*y+h
+            if np.hypot(px-cx, py-cy) > .57*length:
+                continue
+            crop = ink[y:y+h, x:x+w]
+            if min(part.mean() for part in np.array_split(crop, 2)) < 54:
+                continue
+            rows, cols = np.nonzero(crop)
+            samples = hsv[y:y+h, x:x+w][crop > 0]
+            if np.median(samples[:, 2]) < self.min_value or np.median(samples[:, 1]) < 55:
+                continue
+            if (rows.std() < .21*h or cols.std() < .15*w
+                    or hsv[y:y+h, x:x+w, 2].std() < 12):
+                continue
+            if (x == 0 or x+w == ink.shape[1]) and now-stamp > .22:
+                continue
+            matches.append((px, py, w, h))
+        if len(matches) != 1:
+            self.fragment = None
+            if matches:
+                self.full_at = self.label_anchor = None
+            return None
+        px, py, w, h = matches[0]
+        if now-stamp > .16:
+            old = self.fragment
+            self.fragment = now, px, py
+            if old is None or not 0 < now-old[0] < .16 or np.hypot(px-old[1], py-old[2]) > .25*length:
+                return None
+        self.fragment = None
+        self.label_anchor = now, px, py, length
+        return (max(0, px-w-4), max(0, py-h-4), min(frame.shape[1], px+w+4), min(frame.shape[0], py+h+4))
+
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.fragment = None
+            self.full_at = self.label_anchor = None
             self.pending = self.box = self.seen = None
             return None
         near = self.seen is not None and 0 <= now-self.seen < .24
         if not fresh:
-            return self.box if near else None
+            visible = self.label_anchor and 0 <= now-self.label_anchor[0] < .14
+            return self.box if near or visible else None
         p = self._find(frame, near)
         self.box = None
+        if self.ambiguous:
+            self.fragment = self.label_anchor = self.full_at = self.pending = self.seen = None
+            return None
         if p is None or (not self.started and not self._close(p, self.last)):
             self.pending = self.seen = None
-            return None
+            self.box = self._visible_label(frame, now)
+            return self.box
+        self.fragment = None
         local = near and self._close(p, self.last)
         if not local and not (self.pending and 0 < now-self.pending[0] < .24
                               and self._close(p, self.pending[1])):
@@ -107,6 +169,8 @@ class LabelBottle:
         cx, bottom, height = p
         if local:
             height = .68*self.last[2] + .32*height
+        self.full_at = now
+        self.label_anchor = now, cx, bottom-.31*height, height
         self.started = True
         self.seen = now
         self.last = cx, bottom, height

@@ -682,6 +682,65 @@ class PenEnds:
         high = np.ceil(points+size/2).max(axis=0)
         return tuple(map(int, (*low, *high)))
 
+    def _aligned_pair(self, frame, hsv):
+        """Hai mảng màu phải dài dọc trục bút, kể cả khi xoay hoặc ở xa."""
+        if self.band_ratio is not None or self.cap_color is None or not 12 <= self.hue < 168:
+            return None
+        level = int(max(64, .68*self.sat))
+        mask = cv2.inRange(hsv, (int(self.hue)-12, level, 65), (int(self.hue)+12, 255, 255))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        parts = []
+        for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            area = cv2.contourArea(contour)
+            if area < max(32, .0009*self.length**2):
+                continue
+            center, (w, h), angle = cv2.minAreaRect(contour)
+            long, short = max(w, h), min(w, h)
+            if short < 3 or long < 1.45*short or area < .30*w*h:
+                continue
+            left, top, width, height = cv2.boundingRect(contour)
+            saturation = hsv[top:top+height, left:left+width, 1]
+            if np.count_nonzero(saturation >= self.sat) < .09*area:
+                continue
+            theta = np.deg2rad(angle + (90 if h > w else 0))
+            parts.append((np.array(center), long, short, np.array([np.cos(theta), np.sin(theta)])))
+        if len(parts) > 10:
+            return None
+        pairs = []
+        for i, (p, a, u, axis) in enumerate(parts):
+            for j, (q, b, v, other) in enumerate(parts[i+1:], i+1):
+                span = np.linalg.norm(p-q)
+                if not (.20*self.length < span < 1.32*self.length and
+                        .16*span < min(a, b) and max(a, b) < 1.10*span and
+                        .045*span < min(u, v) and max(u, v) < .21*span and
+                        max(u, v) < 2.45*min(u, v) and a+b < 1.8*span):
+                    continue
+                direction = (q-p)/span
+                if min(abs(axis @ direction), abs(other @ direction)) < .88:
+                    continue
+                # Hai đầu phải cùng thuộc một thân, không nối hai đốm rời.
+                if not self._body(frame, np.array([p, q])):
+                    continue
+                start = p - direction*a*.5
+                end = q + direction*b*.5
+                mid = (start+end)/2
+                half = (end-start)*.37
+                pairs.append((i, j, np.array([mid-half, mid+half])))
+        if len(pairs) == 2:
+            # Một dải màu ở giữa thân có thể tạo cặp ngắn với cùng một đầu.
+            i, j, outer = max(pairs, key=lambda item: np.linalg.norm(item[2][1]-item[2][0]))
+            indices = set(pairs[0][:2]) | set(pairs[1][:2])
+            if len(indices) == 3:
+                k, = indices - {i, j}
+                start, end = parts[i][0], parts[j][0]
+                axis = end-start
+                offset = parts[k][0]-start
+                fraction = (offset @ axis) / (axis @ axis)
+                if (.17 < fraction < .83 and
+                        np.linalg.norm(offset-fraction*axis) < .055*np.linalg.norm(axis)):
+                    return [outer]
+        return [item[2] for item in pairs]
+
     def _measure(self, frame, hsv, now, model_box):
         dt = now - self.seen_at if self.seen_at is not None else 0.
         recent = self.last is not None and 0 <= dt <= self.pair_interval
@@ -718,8 +777,16 @@ class PenEnds:
                     return None, 'ends_follow_cap'
                 return None, 'ends_unverified'
         matched_band = bool(choices)
+        pairs = self._aligned_pair(frame, hsv)
+        if pairs and len(pairs) > 1:
+            return None, 'ends_ambiguous'
+        aligned = pairs[0] if pairs else None
+        if aligned is not None:
+            if recent and np.linalg.norm(aligned[::-1]-predicted) < np.linalg.norm(aligned-predicted):
+                aligned = aligned[::-1]
+            choices.append(aligned)
         for index in range(3):
-            if matched_band:
+            if matched_band or aligned is not None:
                 break
             # Chỉ thử dải màu nhạt khi còn mốc gần. Không dùng nó để
             # khởi tạo, nối một đầu hoặc tìm lại vật sau khi mất dấu lâu.
@@ -736,6 +803,11 @@ class PenEnds:
             for i, (x, y, a, w, h) in enumerate(regions):
                 for u, v, b, r, s in regions[i+1:]:
                     span = np.hypot(x-u, y-v)
+                    # Không nối một mảng dọc với nền nằm ngang bên cạnh.
+                    if (self.cap_color is not None and self.band_ratio is None
+                            and ((abs(x-u) > .68*span and (h > 1.85*w or s > 1.85*r))
+                                 or (abs(y-v) > .68*span and (w > 1.85*h or r > 1.85*s)))):
+                        continue
                     # Đuôi mảnh phải cùng trục với nắp và có thân nối.
                     thin = (len(regions) == 2 and not choices and index < 2
                             and max(a, b) >= 4*min(a, b)
