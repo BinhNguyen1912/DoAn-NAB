@@ -18,13 +18,19 @@ class CappedPen:
             white = (body[..., 1] < 48) & (body[..., 2] > 120)
             if color.mean() > .50 and min(part.mean() for part in np.array_split(white, 2)) > .55:
                 obj = cls(h, np.median(tip[color], axis=0), np.median(body[white, 2]))
+                profile = np.median(body[..., 2], axis=0)
+                obj.profile = np.interp(np.linspace(0, 1, 7), np.linspace(0, 1, len(profile)), profile)
                 if selection is not None:
                     obj.origin = np.array(selection).reshape(2, 2)
                 return obj
         return None
 
     def __init__(self, length, color, brightness):
-        self.origin = self.confirmed = None
+        self.anchor = self.origin = self.confirmed = None
+        self.value = float(brightness)
+        self.profile = None
+        self.cap_seen = None
+        self.bridged = False
         self.length = length
         self.hue = int(color[0])
         self.sat = int(max(72, color[1]*.48))
@@ -66,11 +72,127 @@ class CappedPen:
         end = along[rows[-1]]
         return rays[side], end
 
+    def _split(self, hsv, center, size, width, axis, now):
+        """Tay chắn giữa bút. Kiểm tra đoạn trắng sát nắp hoặc đuôi cùng trục."""
+        if self.anchor is None or not 0 < now-self.confirmed <= 1.6 or not 0 < now-self.last[0] <= .15:
+            return None
+        origin, ref, span, direction = self.anchor
+        if (abs(axis @ direction) < .94 or np.linalg.norm(center-origin) > ref
+                or not .48*ref < size < 1.25*ref or not .7*span < width < 1.4*span):
+            return None
+        if axis @ direction < 0:
+            axis = -axis
+        center = center + .5*(ref-size)*axis
+        normal = np.array([-axis[1], axis[0]])
+        along = np.linspace(.6, 2.65, 25)
+        rays = np.array([axis, direction, direction+.10*normal, direction-.10*normal])
+        grid = (center + rays[:, None, None]*along[None, :, None, None]*ref
+                + np.array([-.84, 0, .84])[None, None, :, None]*normal*span)
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(axis=2)
+        samples = hsv[y.clip(0, h-1), x.clip(0, w-1)].astype(int)
+        hue, sat, val = samples[:, :, 1].transpose(2, 0, 1)
+        hand = valid & ((hue < 23) | (hue > 165)) & (sat > 32) & (val > 50)
+        tail = (valid & (sat < 52) & (val >= .84*self.value)
+                & (val-samples[:, :, [0, 2], 2].max(axis=2) > 10))
+        for ray, skin, white in zip(rays, hand, tail):
+            if (now-self.confirmed < .82 and skin[:14].sum() >= 8
+                    and .88*ref < size < 1.12*ref and np.linalg.norm(center-origin) < .75*ref
+                    and np.linalg.norm(center-self.last[1]) < .38*ref):
+                return center, ref, width, ray, .5, True
+            if skin[:14].sum() >= 5 and white[:3].all():
+                return center, ref, width, ray, 1., True
+            rows = np.flatnonzero(white & (along > 1.6))
+            if (skin[:14].sum() >= 5 and len(rows) >= 4 and rows[-1] >= 19
+                    and np.diff(rows).max() <= 2):
+                return center, ref, width, ray, along[rows[-1]], True
+        return None
+
+    def _same_profile(self, hsv, line, normal, span):
+        # Mẫu ngang cố định từ ô chọn. Thân trơn không đủ bằng chứng nối dài.
+        if self.profile is None or np.ptp(self.profile) < 9:
+            return False
+        grid = line[:, None] + np.linspace(-.28, .28, 7)[None, :, None]*span*normal
+        x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+        sample = np.median(hsv[y, x, 2], axis=0)
+        if np.ptp(sample) < 7 or abs(sample.mean()-self.profile.mean()) > 32:
+            return False
+        # Một mép có thể lẫn nền khi bút nghiêng.
+        for idx in (slice(None), slice(1, None), slice(None, -1)):
+            a = self.profile[idx]-self.profile[idx].mean()
+            b = sample[idx]-sample[idx].mean()
+            if np.ptp(b) >= 7 and abs(a @ b) > .65*np.linalg.norm(a)*np.linalg.norm(b):
+                return True
+        return False
+
+    def _covered(self, hsv, now, exclude=None):
+        """Chỉ nối thân gần nắp vừa xác nhận, không tự học từ vùng trắng."""
+        if (self.anchor is None or not 0 < now-self.confirmed <= 1.6
+                or not 0 < now-self.last[0] <= .15):
+            return None
+        origin, size, width, axis = self.anchor
+        recent = now-self.confirmed <= .15
+        h, w = hsv.shape[:2]
+        mid = origin + 1.5*size*axis
+        x, y = np.maximum(0, (mid-2.3*size).astype(int))
+        roi = hsv[y:int(mid[1]+2.3*size), x:int(mid[0]+2.3*size)]
+        if not roi.size:
+            return None
+        bright = cv2.inRange(roi, (0, 0, int(.82*self.value)), (180, 52, 255))
+        hits = []
+        for contour in cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            area = cv2.contourArea(contour)
+            if area < .46*size*width:
+                continue
+            pt, (u, v), angle = cv2.minAreaRect(contour)
+            length, span = max(u, v), min(u, v)
+            if not (.95*size < length < 2.6*size and .62*width < span < 1.65*width
+                    and length > 2.4*span and area > .62*length*span):
+                continue
+            theta = np.deg2rad(angle + (90 if v > u else 0))
+            ray = np.array([np.cos(theta), np.sin(theta)])
+            if ray @ axis < 0:
+                ray = -ray
+            if ray @ axis < .94:
+                continue
+            normal = np.array([-ray[1], ray[0]])
+            body = np.array(pt) + [x, y]
+            center = body - (2.4*size - .5*length)*ray
+            if exclude is not None and np.linalg.norm(center-exclude) < 1.6*width:
+                continue
+            delta = center-self.last[1]
+            if abs(delta @ ray) > .85*size or abs(delta @ normal) > 1.5*size:
+                continue
+            # Kiểm tra cạnh hai bên và vùng che ngay phía trên thân.
+            line = body + np.linspace(-.34, .34, 9)[:, None]*length*ray
+            samples = line[:, None] + np.array([-.8, 0, .8])[None, :, None]*span*normal
+            cap = center + np.linspace(-.25, .25, 9)[:, None]*size*ray
+            points = np.rint(np.vstack((samples.reshape(-1, 2), cap))).astype(int)
+            if (points < 0).any() or (points >= [w, h]).any():
+                continue
+            colors = hsv[points[:, 1], points[:, 0]]
+            vals = colors[:-9, 2].reshape(-1, 3).astype(float)
+            if (vals[:, 1]-vals[:, [0, 2]].max(axis=1) > 10).sum() < 6:
+                continue
+            hue, sat, val = colors[-9:].T.astype(int)
+            hand = ((hue < 23) | (hue > 165)) & (sat > 32) & (val > 50)
+            blue = (abs(hue-self.hue) <= 15) & (sat > self.sat*.42)
+            if now-self.cap_seen > .15 and blue.sum() < 3 and not self._same_profile(hsv, line, normal, span):
+                continue
+            if (hand.sum() >= 2 and (hand | blue).sum() >= 5 and abs(delta @ normal) < 1.6*width
+                    and np.linalg.norm(center-origin) < 1.2*size and .72*width < span < 1.4*width):
+                hits.append((center, size, span, ray, 2.4, True))
+            elif recent and blue.sum() >= 4:
+                hits.append((center, size, span, ray, 2.4, True))
+        return hits[0] if len(hits) == 1 else None
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         ink = cv2.inRange(hsv, (self.hue-15, self.sat, 50), (self.hue+15, 255, 255))
         ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         candidates = []
+        split = []
         for contour in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
             if cv2.contourArea(contour) < .003*self.length**2:
                 continue
@@ -92,8 +214,14 @@ class CappedPen:
             if cv2.contourArea(contour) < (.46 if near else .52)*size*width:
                 continue
             shaft = self._shaft(hsv, center, axis, size, width)
+            if near and (shaft is None or shaft[1] < 1.18):
+                parts = self._split(hsv, center, size, width, axis, now)
+                if parts:
+                    split.append(parts)
+                    continue
             if shaft is None:
-                if not near or now-self.confirmed > .25:
+                if (not near or now-self.confirmed > .25
+                        or np.linalg.norm(center-self.last[1]) > .95*self.last[2]):
                     continue
                 if axis @ self.last[3] < 0:
                     axis = -axis
@@ -103,29 +231,77 @@ class CappedPen:
                 if end < 1.18 and (not near or now-self.confirmed >= .25):
                     continue
             candidates.append((center, size, width, axis, end, near))
-        return candidates[0] if len(candidates) == 1 else None
+        if split:
+            self.cap_seen = now
+            self.bridged = True
+            return split[0] if len(split) == 1 and not candidates else None
+        if len(candidates) > 1:
+            return None
+        if candidates:
+            if self._covered(hsv, now, candidates[0][0]) is not None:
+                return None
+            return candidates[0]
+        self.bridged = True
+        return self._blurred(hsv, now)
+
+    def _blurred(self, hsv, now):
+        candidates = []
+        if (self.anchor is not None and 0 < now-self.confirmed <= .32
+                and 0 < now-self.last[0] <= .15):
+            # Vệt xanh nhòe khi lia. Bắt buộc thấy cả thân theo trục vừa đo.
+            _, size, width, axis = self.anchor
+            faint = cv2.inRange(hsv, (self.hue-15, int(self.sat*.5), 50), (self.hue+15, 255, 255))
+            faint = cv2.morphologyEx(faint, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            for contour in cv2.findContours(faint, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+                if cv2.contourArea(contour) < .35*size*width:
+                    continue
+                points = contour[:, 0].astype(float)
+                u = points @ axis
+                v = points @ np.array([-axis[1], axis[0]])
+                if not (.45*size < np.ptp(u) < 1.35*size and .55*width < np.ptp(v) < 2.4*width):
+                    continue
+                center = np.array(cv2.minAreaRect(contour)[0])
+                if np.linalg.norm(center-self.last[1]) > 2.55*size:
+                    continue
+                # Nắp sát mép có thể bị cắt ngắn.
+                center += axis*(np.ptp(u)-size)*.5
+                span = max(width, np.ptp(v))
+                shaft = self._shaft(hsv, center, axis, size, span)
+                if shaft is None:
+                    # Thử dịch dọc trục khi mép nắp bị nhòe.
+                    center += .10*size*axis
+                    shaft = self._shaft(hsv, center, axis, size, span)
+                if shaft and shaft[1] >= 1.38 and shaft[0] @ axis > .9:
+                    candidates.append((center, size, span, *shaft, True))
+        if not candidates:
+            return self._covered(hsv, now)
+        if len(candidates) != 1 or self._covered(hsv, now, candidates[0][0]) is not None:
+            return None
+        return candidates[0]
 
     def update(self, frame, now, fresh, blocked):
         if blocked:
-            self.pending = self.last = self.hit = None
+            self.anchor = self.pending = self.last = self.hit = None
             return None
         if not fresh:
             return (self.hit if self.last and 0 <= now-self.last[0] < .12
-                    and now-self.confirmed < .25 else None)
+                    and now-self.confirmed < (1.6 if self.bridged else .25) else None)
+        self.bridged = False
         p = self._locate(frame, now)
         self.hit = None
         if p is None:
-            self.pending = self.last = None
+            self.anchor = self.pending = self.last = None
             return None
         center, size, width, axis, end, near = p
         old, self.pending = self.pending, None
         if not near and not (old and 0 < now-old[0] < .18 and np.linalg.norm(center-old[1]) < size
                              and .65 < size/old[2] < 1.45):
-            self.last = None
+            self.anchor = self.last = None
             self.pending = now, center, size
             return None
-        if end >= 1.18:
-            self.confirmed = now
+        if end >= 1.18 and not self.bridged:
+            self.cap_seen = self.confirmed = now
+            self.anchor = center, size, width, axis
         if near and axis @ self.last[3] > .90 and now-self.confirmed < .22:
             # Giảm co giãn theo trục, giữ tâm nắp đo được ở ảnh hiện tại.
             end = max(end, self.last[4]-.29)
