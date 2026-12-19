@@ -97,6 +97,7 @@ class MotionOverlay:
         self.marker = None
         self.visible_keys = VisibleKeys()
         self.capped = self.bottle = None
+        self.pen_probe = self.pen_probe_start = None
         self.panel = None
         self.backlit = None
         self.keypad = None
@@ -162,6 +163,8 @@ class MotionOverlay:
                         if self.panel_probe is None:
                             from src.panel_keypad import Keypad
                             self.keypad = Keypad.create(patch)
+            if self.tracker_name == "generic" and self.panel_probe is None:
+                self.pen_probe = CappedPen.probe_selection(patch, self.selection)
         print(f'[motion] tracker={self.tracker_name}', flush=True)
 
     @property
@@ -362,6 +365,20 @@ class MotionOverlay:
                 self.edge.reset()
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
+        if self.pen_probe is not None:
+            if self.pen_probe_start is None:
+                self.pen_probe_start = now
+            paused = blocked or model_switch or face_block or self.reason in ("blocked", "stale")
+            if paused or not 0 <= now-self.pen_probe_start <= .6:
+                self.pen_probe = None
+            elif fresh:
+                hit = self.pen_probe.update(frame, now, True, False)
+                if hit is not None:
+                    self.capped, self.pen_probe = self.pen_probe, None
+                    self.model_missing = shown.mask is None
+                    self.reason = "capped_match"
+                    print("[motion] generic -> CappedPen sau xác minh nắp và thân", flush=True)
+                    return replace(shown, bbox=hit[0], mask=hit[1])
         if self.capped is not None:
             self.model_missing = shown.mask is None
             paused = blocked or model_switch or face_block or self.reason in ("blocked", "stale")

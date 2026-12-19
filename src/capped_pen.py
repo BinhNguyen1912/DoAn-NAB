@@ -25,10 +25,41 @@ class CappedPen:
                 return obj
         return None
 
+    @classmethod
+    def probe_selection(cls, patch, selection):
+        """Tìm nắp lệch khỏi giữa ô. Chưa chuyển bộ bám trước khi đo được thân."""
+        upright = patch if patch.shape[0] > patch.shape[1] else patch.transpose(1, 0, 2)
+        h, w = upright.shape[:2]
+        if h < 75 or w < 9 or h < 3.5*w:
+            return None
+        hsv = cv2.cvtColor(upright, cv2.COLOR_BGR2HSV)
+        choices = []
+        for strip in (hsv, hsv[::-1]):
+            tip = strip[:h//3]
+            blue = ((tip[..., 0] >= 97) & (tip[..., 0] <= 130)
+                    & (tip[..., 1] > 95) & (tip[..., 2] > 35))
+            columns = np.flatnonzero(blue.mean(axis=0) > .52)
+            if len(columns) < max(5, .22*w) or np.diff(columns).max() > 2:
+                continue
+            # Đo độ sáng ngay dưới nắp, không lấy nền trong phần dư của ô chọn.
+            body = strip[h//2:9*h//10, columns]
+            neutral = (body[..., 1] < 48) & (body[..., 2] > 64)
+            if min(part.mean() for part in np.array_split(neutral, 2)) < .65:
+                continue
+            value = np.median(body[neutral, 2])
+            obj = cls(h, np.median(tip[:, columns][blue[:, columns]], axis=0), value)
+            obj.backlit = True
+            obj.brightness = float(np.clip(.9*value, 66, obj.brightness))
+            obj.origin = np.array(selection).reshape(2, 2)
+            choices.append(obj)
+        return choices[0] if len(choices) == 1 else None
+
     def __init__(self, length, color, brightness):
         self.anchor = self.origin = self.confirmed = None
         self.value = float(brightness)
         self.profile = None
+        self.backlit = False
+        self.conflict = self.pose = None
         self.cap_seen = None
         self.bridged = False
         self.length = length
@@ -56,6 +87,10 @@ class CappedPen:
         values = samples[..., 2].astype(float)
         mid = values[:, :, 1:4].mean(axis=2)
         edges = ((mid[:, :, None]-values[:, :, [0, 4]] > 9) | ~white[:, :, [0, 4]]).all(axis=2)
+        if self.backlit:
+            # Trước cửa sổ, thân trắng có thể tối hơn nền ở một hoặc cả hai phía.
+            contrast = np.abs(mid[:, :, None]-values[:, :, [0, 4]])
+            edges |= ((contrast > 12) & valid[:, :, [0, 4]]).all(axis=2)
         good = core & edges
         scores = good.sum(axis=1)
         side = int(scores.argmax())
@@ -189,7 +224,8 @@ class CappedPen:
 
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        ink = cv2.inRange(hsv, (self.hue-15, self.sat, 50), (self.hue+15, 255, 255))
+        minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
+        ink = cv2.inRange(hsv, (self.hue-15, self.sat, minimum), (self.hue+15, 255, 255))
         ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         candidates = []
         split = []
@@ -202,7 +238,7 @@ class CappedPen:
                 continue
             theta = np.deg2rad(angle + (90 if v > u else 0))
             center = np.array(pt)
-            if self.confirmed is None and self.origin is not None:
+            if not self.backlit and self.confirmed is None and self.origin is not None:
                 low, high = self.origin
                 if np.any(center < low) or np.any(center > high):
                     continue
@@ -231,6 +267,33 @@ class CappedPen:
                 if end < 1.18 and (not near or now-self.confirmed >= .25):
                     continue
             candidates.append((center, size, width, axis, end, near))
+        if self.backlit:
+            # Xét cả bút ngoài ô trước khi chốt. Sau va chạm chỉ nhận lại ở
+            # vùng vừa xác minh, tránh đổi sang cây bút còn sót lại.
+            if len(candidates) + len(split) > 1:
+                if self.pose is not None and self.conflict is None:
+                    radius, _, previous = self.pose
+                    points = [item[0] for item in candidates + split]
+                    nearest = min(points, key=lambda pt: np.linalg.norm(pt-previous))
+                    others = [pt for pt in points if pt is not nearest]
+                    self.conflict = previous, radius, others
+                return None
+            if candidates:
+                point = candidates[0][0]
+                if self.confirmed is None:
+                    low, high = self.origin
+                    if np.any(point < low) or np.any(point > high):
+                        return None
+                if self.conflict is not None:
+                    previous, radius, others = self.conflict
+                    distance = np.linalg.norm(point-previous)
+                    if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
+                        return None
+                if self.pose is not None and not candidates[0][-1] and 0 <= now-self.confirmed < .4:
+                    # Vệt xanh nhỏ quay ngang đột ngột dễ ghép nhầm với cạnh cửa sổ.
+                    old_size, old_axis, _ = self.pose
+                    if candidates[0][1] < .72*old_size and abs(candidates[0][3] @ old_axis) < .6:
+                        return None
         if split:
             self.cap_seen = now
             self.bridged = True
@@ -260,9 +323,23 @@ class CappedPen:
                 v = points @ np.array([-axis[1], axis[0]])
                 if not (.45*size < np.ptp(u) < 1.35*size and .55*width < np.ptp(v) < 2.4*width):
                     continue
-                center = np.array(cv2.minAreaRect(contour)[0])
+                pt, (a, b), angle = cv2.minAreaRect(contour)
+                center = np.array(pt)
                 if np.linalg.norm(center-self.last[1]) > 2.55*size:
                     continue
+                # Khi lia, trục đo trên vệt mới chính xác hơn trục cũ nếu
+                # vẫn còn lõi màu đậm và chiều dài nắp gần như không đổi.
+                x, y = map(round, pt)
+                if (self.backlit and .8*size < max(a, b) < 1.2*size and 1.6*min(a, b) < max(a, b)
+                        and 0 <= y < hsv.shape[0] and 0 <= x < hsv.shape[1]
+                        and abs(int(hsv[y, x, 0])-self.hue) <= 15 and hsv[y, x, 1] >= self.sat):
+                    theta = np.deg2rad(angle + (90 if b > a else 0))
+                    ray = np.array([np.cos(theta), np.sin(theta)])
+                    if abs(ray @ axis) > .94:
+                        shaft = self._shaft(hsv, center, ray, max(a, b), min(a, b))
+                        if shaft and shaft[1] >= 1.65 and shaft[0] @ axis > .9:
+                            candidates.append((center, max(a, b), min(a, b), *shaft, True))
+                            continue
                 # Nắp sát mép có thể bị cắt ngắn.
                 center += axis*(np.ptp(u)-size)*.5
                 span = max(width, np.ptp(v))
@@ -300,6 +377,8 @@ class CappedPen:
             self.pending = now, center, size
             return None
         if end >= 1.18 and not self.bridged:
+            self.conflict = None
+            self.pose = size, axis, center
             self.cap_seen = self.confirmed = now
             self.anchor = center, size, width, axis
         if near and axis @ self.last[3] > .90 and now-self.confirmed < .22:
