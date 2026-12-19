@@ -992,7 +992,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # Chỉ xác nhận cho lần vẽ này, không thay số liệu mất dấu SAM2.
                     extra = {}
                     if (motion is not None and motion.reason in ("ends_pair", "ends_cap", "panel_match", "backlit_panel",
-                                                                    "label_match", "pen_edge") and ve.mask is not None
+                                                                    "label_match", "pen_edge", "capped_match") and ve.mask is not None
                             and not switch and not dang_bam_mat and not watch.chua_xac_minh):
                         extra["motion_confirmed"] = True
                     if (motion is not None and motion.slender is not None

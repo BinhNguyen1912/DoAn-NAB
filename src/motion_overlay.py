@@ -16,6 +16,7 @@ from src.motion_search import _colors
 from src.panel_tracker import PanelTracker
 from src.panel_visible import VisibleKeys
 from src.label_bottle import LabelBottle
+from src.capped_pen import CappedPen
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
 from src.pen_ends import MotionRates, PenEnds
@@ -95,7 +96,7 @@ class MotionOverlay:
         self.reference = None
         self.marker = None
         self.visible_keys = VisibleKeys()
-        self.bottle = None
+        self.capped = self.bottle = None
         self.panel = None
         self.backlit = None
         self.keypad = None
@@ -134,6 +135,12 @@ class MotionOverlay:
                 self.edge = PenEdge(self.ends)
             if self.ends is None:
                 self.slender = SlenderTarget.create(patch, hue)
+                if self.slender is None or (self.slender.hue is None and self.slender.cap_color is None):
+                    self.capped = CappedPen.create(patch, self.selection)
+                    if self.capped is not None:
+                        self.slender = None
+                        print(f'[motion] tracker={self.tracker_name}', flush=True)
+                        return
                 if self.slender is None:
                     self.backlit = AdaptivePanel.create(patch, self.selection)
                     if self.backlit is not None:
@@ -161,7 +168,7 @@ class MotionOverlay:
     def tracker_name(self):
         if self.keypad is not None:
             return "Keypad" if self.keypad.active else "KeypadPending"
-        for tracker in (self.bottle, self.panel, self.ends, self.slender, self.backlit, self.case, self.shaded):
+        for tracker in (self.capped, self.bottle, self.panel, self.ends, self.slender, self.backlit, self.case, self.shaded):
             if tracker is not None:
                 return type(tracker).__name__
         return 'generic'
@@ -355,6 +362,12 @@ class MotionOverlay:
                 self.edge.reset()
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
+        if self.capped is not None:
+            self.model_missing = shown.mask is None
+            paused = blocked or model_switch or face_block or self.reason in ("blocked", "stale")
+            hit = self.capped.update(frame, now, fresh, paused)
+            self.reason = "blocked" if paused else "capped_match" if hit else "capped_missing"
+            return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
         if self.slender is not None:
             self.model_missing = shown.mask is None
             seq = self.history[-1][0]
