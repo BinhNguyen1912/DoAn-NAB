@@ -956,7 +956,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     fresh = motion.step != stamped.seq
                     if search is None and reid_session is None:
                         search = MotionSearch(stamped.input_frame, motion.selection)
-                    if switch and (motion.panel is not None or motion.ends is not None) and reid_session is None:
+                    if (switch and reid_session is None and
+                            (motion.panel is not None or motion.ends is not None or motion.capped is not None)):
                         # Chỉ cho vẽ nét đứt từ bút hoặc bàn phím đã kiểm độc lập.
                         # Giữ cảnh báo, không đặt lại cổng hoặc bộ nhớ SAM2.
                         ve = motion.project(stamped, frame, model_switch=True)

@@ -59,7 +59,9 @@ class CappedPen:
         self.value = float(brightness)
         self.profile = None
         self.backlit = False
-        self.conflict = self.pose = None
+        self.body_ref = self.body_hit = None
+        self.warning_ok = False
+        self.conflict = self.pose = self.veto_pair = None
         self.cap_seen = None
         self.bridged = False
         self.length = length
@@ -222,6 +224,70 @@ class CappedPen:
                 hits.append((center, size, span, ray, 2.4, True))
         return hits[0] if len(hits) == 1 else None
 
+    def _visible_body(self, hsv, now):
+        """Đo riêng đoạn thân dưới tay. Không kéo dài ô qua phần bị che."""
+        if self.body_ref is None or not 0 < now-self.confirmed < 6:
+            return None
+        stamp, mid, axis, size, width = self.body_ref
+        # Cho phép tìm lại sau một lần đổi cách cầm. Không vẽ trong khoảng trống.
+        grace = .58 if stamp-self.confirmed > .8 and np.ptp(self.profile) >= 50 else .36
+        if not 0 < now-stamp <= grace:
+            return None
+        h, w = hsv.shape[:2]
+        x, y = np.maximum(0, (mid-2*size).astype(int))
+        roi = hsv[y:int(mid[1]+2*size), x:int(mid[0]+2*size)]
+        if not roi.size:
+            return None
+        bright = cv2.inRange(roi, (0, 0, int(.90*self.value)), (180, 52, 255))
+        hits = []
+        for contour in cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            area = cv2.contourArea(contour)
+            if area < .32*size*width:
+                continue
+            pt, (u, v), angle = cv2.minAreaRect(contour)
+            length, span = max(u, v), min(u, v)
+            if not (.82*size < length < 2.65*size and .48*width < span < 1.48*width
+                    and length > 2.9*span and area > .62*length*span):
+                continue
+            theta = np.deg2rad(angle + (90 if v > u else 0))
+            ray = np.array([np.cos(theta), np.sin(theta)])
+            if ray @ axis < 0:
+                ray = -ray
+            body = np.array(pt) + [x, y]
+            normal = np.array([-ray[1], ray[0]])
+            delta = body-mid
+            if (ray @ axis < .90 or abs(delta @ normal) > 1.65*width
+                    or abs(delta @ ray) > 1.22*size):
+                continue
+            line = body + np.linspace(-.33, .33, 9)[:, None]*length*ray
+            grid = line[:, None] + np.array([-1., 0., 1.])[None, :, None]*span*normal
+            cover = body - (.5*length + np.linspace(.10, .58, 9)[:, None]*size)*ray
+            pts = np.rint(np.vstack([grid.reshape(-1, 2), cover])).astype(int)
+            if (pts < 0).any() or (pts >= [w, h]).any():
+                continue
+            colors = hsv[pts[:, 1], pts[:, 0]]
+            hue, sat, val = colors[-9:].T
+            if (((hue < 23) | (hue > 165)) & (sat > 32) & (val > 55)).sum() < 5:
+                continue
+            values = colors[:-9, 2].reshape(9, 3).astype(int)
+            if (values[:, 1]-values[:, [0, 2]].max(axis=1) > 18).sum() < 7:
+                continue
+            if not self._same_profile(hsv, line, -normal, span*1.35):
+                continue
+            hits.append((body, ray, length, span))
+        if len(hits) != 1:
+            return None
+        body, ray, length, span = hits[0]
+        self.body_ref = now, body, ray, size, width
+        normal = np.array([-ray[1], ray[0]])
+        corners = [body + a*length*ray + b*span*normal for a, b in
+                   [(-.5, -.7), (-.5, .7), (.5, .7), (.5, -.7)]]
+        mask = np.zeros((h, w), np.uint8)
+        cv2.fillConvexPoly(mask, np.rint(corners).astype(np.int32), 1)
+        x, y, w, h = cv2.boundingRect(mask)
+        self.body_hit = now
+        return (x, y, x+w, y+h), mask.view(bool)
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
@@ -267,27 +333,30 @@ class CappedPen:
                 if end < 1.18 and (not near or now-self.confirmed >= .25):
                     continue
             candidates.append((center, size, width, axis, end, near))
-        if self.backlit:
-            # Xét cả bút ngoài ô trước khi chốt. Sau va chạm chỉ nhận lại ở
-            # vùng vừa xác minh, tránh đổi sang cây bút còn sót lại.
-            if len(candidates) + len(split) > 1:
-                if self.pose is not None and self.conflict is None:
-                    radius, _, previous = self.pose
-                    points = [item[0] for item in candidates + split]
-                    nearest = min(points, key=lambda pt: np.linalg.norm(pt-previous))
-                    others = [pt for pt in points if pt is not nearest]
-                    self.conflict = previous, radius, others
+        if len(candidates) + len(split) > 1:
+            self.body_ref = None
+            if self.pose is not None and self.conflict is None:
+                radius, _, previous = self.pose
+                points = [item[0] for item in candidates + split]
+                nearest = min(points, key=lambda pt: np.linalg.norm(pt-previous))
+                others = [pt for pt in points if pt is not nearest]
+                self.conflict = previous, radius, others
+                self.veto_pair = self.conflict
+            return None
+        if self.conflict is not None:
+            if not candidates:
                 return None
+            point = candidates[0][0]
+            previous, radius, others = self.conflict
+            distance = np.linalg.norm(point-previous)
+            if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
+                return None
+        if self.backlit:
             if candidates:
                 point = candidates[0][0]
                 if self.confirmed is None:
                     low, high = self.origin
                     if np.any(point < low) or np.any(point > high):
-                        return None
-                if self.conflict is not None:
-                    previous, radius, others = self.conflict
-                    distance = np.linalg.norm(point-previous)
-                    if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
                         return None
                 if self.pose is not None and not candidates[0][-1] and 0 <= now-self.confirmed < .4:
                     # Vệt xanh nhỏ quay ngang đột ngột dễ ghép nhầm với cạnh cửa sổ.
@@ -297,15 +366,55 @@ class CappedPen:
         if split:
             self.cap_seen = now
             self.bridged = True
-            return split[0] if len(split) == 1 and not candidates else None
-        if len(candidates) > 1:
-            return None
+            return split[0]
         if candidates:
             if self._covered(hsv, now, candidates[0][0]) is not None:
+                self.body_ref = None
                 return None
             return candidates[0]
         self.bridged = True
-        return self._blurred(hsv, now)
+        hit = self._blurred(hsv, now)
+        if hit is None and self.body_ref is not None:
+            hit = self._sweep(hsv, now)
+        return hit
+
+    def _sweep(self, hsv, now):
+        """Vệt nhòe ngang có thể rộng hơn nắp. Đo thân dọc trục đã xác minh."""
+        if self.pose is None or self.conflict is not None or not 0 < now-self.confirmed <= .42:
+            return None
+        size, axis, previous = self.pose
+        if size < .21*self.length:
+            return None
+        faint = cv2.inRange(hsv, (self.hue-17, 40, 65), (self.hue+17, 255, 255))
+        blobs = [g for g in cv2.findContours(faint, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+                 if cv2.contourArea(g) >= .25*size**2]
+        if len(blobs) != 1:
+            return None
+        blob = blobs[0]
+        x, y, w, h = cv2.boundingRect(blob)
+        if not (.48*size < min(w, h) and max(w, h) < 2.35*size and cv2.contourArea(blob) > .35*w*h):
+            return None
+        m = cv2.moments(blob)
+        center = np.array([m['m10'], m['m01']])/m['m00']
+        if np.linalg.norm(center-previous) > 3.1*size:
+            return None
+        patch = hsv[y:y+h, x:x+w]
+        strong = cv2.inRange(patch, (self.hue-15, self.sat, 50), (self.hue+15, 255, 255))
+        if cv2.countNonZero(strong) < .045*size**2:
+            return None
+        span = np.clip(min(w, h)*.76, .42*size, .92*size)
+        best = None
+        for angle in (0., .36, -.36):
+            a, b = np.cos(angle), np.sin(angle)
+            ray = np.array([[a, -b], [b, a]]) @ axis
+            shaft = self._shaft(hsv, center, ray, size, span)
+            if shaft and shaft[0] @ axis > .75 and shaft[1] >= 1.6:
+                if best is None or shaft[1] > best[1]:
+                    best = shaft
+        if best is None:
+            return None
+        self.warning_ok = True
+        return center, size, span, *best, True
 
     def _blurred(self, hsv, now):
         candidates = []
@@ -353,22 +462,32 @@ class CappedPen:
         if not candidates:
             return self._covered(hsv, now)
         if len(candidates) != 1 or self._covered(hsv, now, candidates[0][0]) is not None:
+            self.body_ref = None
             return None
         return candidates[0]
 
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.body_ref = self.body_hit = None
+            self.warning_ok = False
             self.anchor = self.pending = self.last = self.hit = None
             return None
         if not fresh:
+            if self.body_hit is not None:
+                return self.hit if 0 <= now-self.body_hit < .09 else None
             return (self.hit if self.last and 0 <= now-self.last[0] < .12
                     and now-self.confirmed < (1.6 if self.bridged else .25) else None)
+        self.body_hit = None
+        self.warning_ok = False
         self.bridged = False
         p = self._locate(frame, now)
         self.hit = None
         if p is None:
             self.anchor = self.pending = self.last = None
-            return None
+            if self.conflict is None and self.body_ref is not None and 0 < now-self.body_ref[0] <= .58:
+                self.hit = self._visible_body(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), now)
+                self.warning_ok = self.hit is not None
+            return self.hit
         center, size, width, axis, end, near = p
         old, self.pending = self.pending, None
         if not near and not (old and 0 < now-old[0] < .18 and np.linalg.norm(center-old[1]) < size
@@ -381,7 +500,14 @@ class CappedPen:
             self.pose = size, axis, center
             self.cap_seen = self.confirmed = now
             self.anchor = center, size, width, axis
-        if near and axis @ self.last[3] > .90 and now-self.confirmed < .22:
+            self.warning_ok = end >= 1.65
+            if self.profile is not None and np.ptp(self.profile) >= 24:
+                self.body_ref = now, center+1.55*size*axis, axis, size, width
+        elif self.bridged and self.body_ref is not None and end >= 1.65 and self.conflict is None:
+            # Có đo được thân dài, chỉ dịch vùng tìm. Mốc xác nhận vẫn giữ nguyên.
+            _, _, _, ref, span = self.body_ref
+            self.body_ref = now, center+1.55*size*axis, axis, ref, span
+        if near and self.last is not None and axis @ self.last[3] > .90 and now-self.confirmed < .22:
             # Giảm co giãn theo trục, giữ tâm nắp đo được ở ảnh hiện tại.
             end = max(end, self.last[4]-.29)
             size = .7*size + .3*self.last[2]

@@ -4,6 +4,7 @@ Output: bản sao kết quả đã dịch hoặc ẩn.
 Lưu ý: không ghi ngược dự đoán vào bộ nhớ mô hình.
 """
 from collections import deque
+from copy import copy
 from dataclasses import replace
 import time
 
@@ -96,7 +97,7 @@ class MotionOverlay:
         self.reference = None
         self.marker = None
         self.visible_keys = VisibleKeys()
-        self.capped = self.bottle = None
+        self.capped = self.bottle = self.pen_warning = None
         self.pen_probe = self.pen_probe_start = None
         self.panel = None
         self.backlit = None
@@ -381,7 +382,28 @@ class MotionOverlay:
                     return replace(shown, bbox=hit[0], mask=hit[1])
         if self.capped is not None:
             self.model_missing = shown.mask is None
-            paused = blocked or model_switch or face_block or self.reason in ("blocked", "stale")
+            paused = blocked or face_block or self.reason in ("blocked", "stale")
+            if model_switch and not paused:
+                # Không ghi bằng chứng chưa xác minh vào bộ bám chính.
+                if self.pen_warning is None:
+                    self.pen_warning = copy(self.capped)
+                    self.pen_warning.veto_pair = None
+                hit = self.pen_warning.update(frame, now, fresh, False)
+                if not self.pen_warning.warning_ok:
+                    hit = None
+                self.reason = "pen_warning" if hit else "blocked"
+                return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
+            if self.pen_warning is not None:
+                if not fresh and not paused:
+                    self.reason = "blocked"
+                    return replace(shown, bbox=(0, 0, 0, 0), mask=None)
+                # Chỉ dùng vị trí thân để giới hạn vùng đo lại trên ảnh mới.
+                if self.pen_warning.veto_pair is not None:
+                    self.capped.update(frame, now, False, True)
+                    self.capped.conflict = self.pen_warning.veto_pair
+                elif self.pen_warning.body_hit is not None and self.pen_warning.conflict is None:
+                    self.capped.body_ref = self.pen_warning.body_ref
+                self.pen_warning = None
             hit = self.capped.update(frame, now, fresh, paused)
             self.reason = "blocked" if paused else "capped_match" if hit else "capped_missing"
             return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
