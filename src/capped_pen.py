@@ -70,6 +70,10 @@ class CappedPen:
         self.brightness = max(105, brightness*.68)
         self.last = self.pending = self.hit = None
 
+    @property
+    def dual_contrast(self):
+        return self.backlit or self.value < 155
+
     def _shaft(self, hsv, center, axis, size, width):
         # Quét hai hướng vì nắp có thể ở bất cứ đầu nào của trục.
         normal = np.array([-axis[1], axis[0]])
@@ -89,7 +93,7 @@ class CappedPen:
         values = samples[..., 2].astype(float)
         mid = values[:, :, 1:4].mean(axis=2)
         edges = ((mid[:, :, None]-values[:, :, [0, 4]] > 9) | ~white[:, :, [0, 4]]).all(axis=2)
-        if self.backlit:
+        if self.dual_contrast:
             # Trước cửa sổ, thân trắng có thể tối hơn nền ở một hoặc cả hai phía.
             contrast = np.abs(mid[:, :, None]-values[:, :, [0, 4]])
             edges |= ((contrast > 12) & valid[:, :, [0, 4]]).all(axis=2)
@@ -288,6 +292,26 @@ class CappedPen:
         self.body_hit = now
         return (x, y, x+w, y+h), mask.view(bool)
 
+    def _identity(self, hsv, candidate):
+        center, size, width, axis, end, _ = candidate
+        if end < 1.65 or not 1.8 < size/width < 4.5:
+            return False
+        normal = np.array([-axis[1], axis[0]])
+        line = center + np.linspace(.72, min(1.72, end), 9)[:, None]*size*axis
+        grid = line[:, None] + np.array([-.9, 0, .9])[None, :, None]*width*normal
+        points = np.rint(grid).astype(int)
+        if (points < 0).any() or (points >= hsv.shape[1::-1]).any():
+            return False
+        colors = hsv[points[..., 1], points[..., 0]]
+        values = colors[..., 2].astype(int)
+        edges = np.abs(values[:, 1:2]-values[:, [0, 2]]) > 10
+        if (edges.all(axis=1) & (colors[:, 1, 1] < 50)).sum() < 5:
+            return False
+        if self.profile is None or np.ptp(self.profile) < 9:
+            # Thân trơn chỉ dùng được để kiểm tra tại vị trí cũ.
+            return abs(np.median(values[:, 1])-self.value) < 25
+        return self._same_profile(hsv, line, normal, width) or self._same_profile(hsv, line, -normal, width)
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
@@ -316,6 +340,15 @@ class CappedPen:
             if cv2.contourArea(contour) < (.46 if near else .52)*size*width:
                 continue
             shaft = self._shaft(hsv, center, axis, size, width)
+            bounds = np.array(hsv.shape[1::-1])
+            margin = min(*center, *(bounds-center))
+            if (self.dual_contrast and not near and shaft is not None and self.pose is not None
+                    and shaft[0] @ self.pose[1] < -.8 and shaft[1] < 1.8
+                    and margin < size):
+                continue
+            if self.dual_contrast and near and shaft is not None and shaft[0] @ self.last[3] < -.85:
+                # Nắp vừa đi qua một dải sáng. Không lật thân sang phía đối diện.
+                shaft = None
             if near and (shaft is None or shaft[1] < 1.18):
                 parts = self._split(hsv, center, size, width, axis, now)
                 if parts:
@@ -331,6 +364,14 @@ class CappedPen:
             else:
                 axis, end = shaft
                 if end < 1.18 and (not near or now-self.confirmed >= .25):
+                    continue
+            if self.confirmed is not None:
+                # Mảnh xanh bị cắt ở mép dễ ghép nhầm với cạnh sáng phía trong.
+                tip = center - .65*size*axis
+                cropped = (tip < 0).any() or (tip >= bounds).any()
+                if cropped and size < .26*self.length:
+                    continue
+                if not near and size < .20*self.length and margin < size:
                     continue
             candidates.append((center, size, width, axis, end, near))
         if len(candidates) + len(split) > 1:
@@ -349,8 +390,12 @@ class CappedPen:
             point = candidates[0][0]
             previous, radius, others = self.conflict
             distance = np.linalg.norm(point-previous)
-            if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
+            if not self._identity(hsv, candidates[0]):
                 return None
+            if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
+                if (now-self.confirmed < .20 or self.profile is None or np.ptp(self.profile) < 9
+                        or any(np.linalg.norm(point-pt) < radius for pt in others)):
+                    return None
         if self.backlit:
             if candidates:
                 point = candidates[0][0]
