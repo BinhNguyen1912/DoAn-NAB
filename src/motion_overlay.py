@@ -166,6 +166,8 @@ class MotionOverlay:
                             self.keypad = Keypad.create(patch)
             if self.tracker_name == "generic" and self.panel_probe is None:
                 self.pen_probe = CappedPen.probe_selection(patch, self.selection)
+                if self.pen_probe is None:
+                    self.bottle = LabelBottle.off_center(patch, self.selection)
         print(f'[motion] tracker={self.tracker_name}', flush=True)
 
     @property
