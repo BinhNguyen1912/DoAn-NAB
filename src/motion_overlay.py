@@ -369,6 +369,13 @@ class MotionOverlay:
                 if verified is not None:
                     self.reason = 'ends_glare'
                     return replace(shown, bbox=verified, mask=None)
+                proposal = model_box
+                if shown.mask is None and self.failure in ('flow', 'color') and stamp.result.score > 1:
+                    proposal = stamp.result.bbox
+                supported = self.ends.supported_box(frame, proposal, now)
+                if supported is not None:
+                    self.reason = 'ends_supported'
+                    return replace(shown, bbox=supported, mask=None)
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
         if self.pen_probe is not None:

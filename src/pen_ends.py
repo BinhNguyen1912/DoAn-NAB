@@ -747,6 +747,112 @@ class PenEnds:
                     return [outer]
         return [item[2] for item in pairs]
 
+    def supported_box(self, frame, proposal, now):
+        """Đo lại thân trên ảnh hiện tại. SAM2 chỉ khoanh vùng và gợi ý độ dài."""
+        if (proposal is None or self.cap_color is None or self.band_ratio is not None
+                or not 12 <= self.hue < 168 or self.reason == 'ends_confirm'):
+            return None
+        x, y, r, b = proposal
+        length = max(r-x, b-y)
+        if not .56*self.length < length < 1.55*self.length or min(r-x, b-y) > .36*length:
+            return None
+        center = np.array([x+r, y+b])*.5
+        initial = self.strong_at is None
+        if initial:
+            if self.seen_at is not None or np.linalg.norm(center-self.origin) > .12*length:
+                return None
+        elif not 0 <= now-self.strong_at <= .85:
+            return None
+        vertical = b-y > r-x
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        ink = cv2.inRange(hsv, (self.hue-10, int(self.sat*.72), 55), (self.hue+10, 255, 255))
+        ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, self.kernels[0])
+        caps = []
+        for u, v, w, h, area in cv2.connectedComponentsWithStats(ink)[2][1:].tolist():
+            size, width = (h, w) if vertical else (w, h)
+            if not (.15*length < size < .64*length and .035*length < width < .23*length
+                    and size > 1.28*width and area > .38*w*h):
+                continue
+            patch = hsv[v:v+h, u:u+w]
+            core = (np.abs(patch[..., 0].astype(int)-self.hue) <= 9) & (patch[..., 1] >= self.sat)
+            if core.sum() < .006*length**2:
+                continue
+            caps.append(np.array([u+w/2, v+h/2]))
+        if not caps or len(caps) > 4:
+            return None
+        # Không nối hai bút song song. Không dùng vị trí cũ để vẽ khi đảo hướng.
+        p = max(caps, key=lambda pt: abs(pt[int(vertical)]-center[int(vertical)]))
+        if np.linalg.norm(p-center) > .78*length:
+            return None
+        sign = np.sign(center[int(vertical)]-p[int(vertical)])
+        dimension = frame.shape[0 if vertical else 1]
+        along_cap = p[int(vertical)]
+        if not initial and abs(along_cap-center[int(vertical)]) < .12*length:
+            if .54*length < dimension-along_cap < .82*length:
+                sign = 1
+            elif .54*length < along_cap < .82*length:
+                sign = -1
+        if not sign:
+            return None
+        angles = np.linspace(-.32, .32, 17)
+        axes = sign*np.stack((np.sin(angles), np.cos(angles)), axis=1)
+        if not vertical:
+            axes = axes[:, ::-1]
+        normals = axes[:, ::-1]*[-1, 1]
+        # Tìm vệt màu mờ ở đầu xa và kiểm tra cạnh hai bên trên cùng một trục.
+        along = np.linspace(.20, 1., 41)
+        offsets = np.array([-.085, -.023, 0, .023, .085])
+        samples = p+length*(along[None, :, None, None]*axes[:, None, None]
+                            + offsets[None, None, :, None]*normals[:, None, None])
+        ix, iy = np.rint(samples).astype(int).transpose(3, 0, 1, 2)
+        valid = (ix >= 0) & (iy >= 0) & (ix < frame.shape[1]) & (iy < frame.shape[0])
+        pixels = hsv[iy.clip(0, frame.shape[0]-1), ix.clip(0, frame.shape[1]-1)].astype(int)
+        hue, sat, val = pixels.transpose(3, 0, 1, 2)
+        colored = (abs(hue-self.hue) <= 11) & (sat >= .42*self.sat) & (val >= 55) & valid
+        middle = colored[:, :, 1:4].sum(axis=2) >= 2
+        ends = middle & ((along >= .57) & (along <= .90))
+        far = np.max(ends*along, axis=1)
+        contrast = abs(val[:, :, 1:4].mean(axis=2, keepdims=True)-val[:, :, [0, 4]])
+        edge = (contrast.min(axis=2) >= 10) & valid.all(axis=2)
+        shaft = edge & (along < .57)
+        scores = shaft.sum(axis=1)+ends.sum(axis=1)+middle[:, :18].sum(axis=1)
+        # Đầu sát mép bị cắt ngắn. Chỉ nới kiểm tra cạnh khi vẫn thấy màu ở mép.
+        tip = along_cap+length*far*axes[:, int(vertical)]
+        clipped = (np.minimum(tip, dimension-tip) < .055*length) & (far > .56) & (not initial)
+        scores[(ends.sum(axis=1) < 2) | (shaft.sum(axis=1) < np.where(clipped, 5, 9))] = 0
+        best = int(scores.argmax())
+        if not scores[best] or np.max(abs((np.array(caps)-p) @ normals[best])) > .085*length:
+            return None
+        axis = axes[best]
+        q = p+length*far[best]*axis
+        points = np.array([p, q])
+        if initial:
+            # Đề xuất trùng tâm ô kéo chưa đủ nếu lõi màu thuộc bút bên cạnh.
+            if (abs((self.origin-p) @ normals[best]) > .07*length
+                    or np.linalg.norm(points.mean(axis=0)-self.origin) > .17*length):
+                return None
+        elif abs((center-p) @ normals[best]) > (.72 if self.reason == 'ends_cap' else .48)*length:
+            return None
+        # Đuôi lóa còn vệt màu đậm hoặc tối. Quầng đèn chỉ có màu nhạt, sáng.
+        tx, ty = np.rint(q).astype(int)
+        radius = max(4, round(.10*length))
+        patch = hsv[max(0, ty-radius):ty+radius, max(0, tx-radius):tx+radius]
+        tint = (abs(patch[..., 0].astype(int)-self.hue) <= 10) & (patch[..., 1] >= .55*self.sat)
+        if np.count_nonzero(tint & ((patch[..., 1] >= .70*self.sat) | (patch[..., 2] < 185))) < .002*length**2:
+            return None
+        # Khi ô lớn hơn mẫu ban đầu, không kéo dài thân đến quầng sáng
+        # chỉ có màu xanh rất nhạt. Đầu xa phải còn một lõi màu rõ.
+        if length > self.length and np.count_nonzero(tint & (patch[..., 1] >= self.sat)) < .001*length**2:
+            return None
+        if not self._body(frame, points, pale_only=True) and not self._shaft_tint(hsv, points):
+            return None
+        start = p-.13*length*axis
+        end = q+.04*length*axis
+        pad = .052*length
+        lo = np.maximum(0, np.minimum(start, end)-pad)
+        hi = np.minimum(np.array(frame.shape[1::-1])-1, np.maximum(start, end)+pad)
+        return tuple(map(int, (*lo, *hi)))
+
     def glare_box(self, frame, model_box, now):
         """Xác minh hai đầu ngay trên ảnh mới, không cập nhật mẫu từ vùng lóa."""
         if (self.anchor is None or self.reason == 'ends_confirm'
