@@ -364,6 +364,11 @@ class MotionOverlay:
                 self.edge.observe_pair(box, now)
             elif paused or fresh:
                 self.edge.reset()
+            if not paused and fresh and self.reason in ('ends_ambiguous', 'ends_cap', 'ends_missing', 'ends_confirm'):
+                verified = self.ends.glare_box(frame, model_box, now)
+                if verified is not None:
+                    self.reason = 'ends_glare'
+                    return replace(shown, bbox=verified, mask=None)
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
         if self.pen_probe is not None:

@@ -488,6 +488,12 @@ class PenEnds:
         x, y, area, w, h = caps[0]
         if max(w, h) < .18*length or max(w, h) < 1.65*min(w, h):
             return None
+        # Sau gián đoạn, tránh ghép hai điểm ở rìa dải màu của bút khác.
+        if self.cap_color is not None and self.strong_at is not None and now-self.strong_at > .4:
+            patch = hsv[int(y-h/2):int(y+h/2), int(x-w/2):int(x+w/2)]
+            hues = patch[..., 0][patch[..., 1] >= self.sat].astype(int)
+            if not len(hues) or np.median(abs((hues-self.hue+90) % 180-90)) > 10:
+                return None
         tip = np.array([x, y])
         margin = round(length*1.35)
         left, top = max(0, int(x)-margin), max(0, int(y)-margin)
@@ -740,6 +746,61 @@ class PenEnds:
                         np.linalg.norm(offset-fraction*axis) < .055*np.linalg.norm(axis)):
                     return [outer]
         return [item[2] for item in pairs]
+
+    def glare_box(self, frame, model_box, now):
+        """Xác minh hai đầu ngay trên ảnh mới, không cập nhật mẫu từ vùng lóa."""
+        if (self.anchor is None or self.reason == 'ends_confirm'
+                or model_box is None or self.cap_color is None or self.band_ratio is not None
+                or self.strong_at is None or not 0 <= now-self.strong_at <= 2.
+                or not 12 <= self.hue < 168):
+            return None
+        x, y, r, b = map(int, model_box)
+        length, width = max(r-x, b-y), min(r-x, b-y)
+        if not (.72*self.length < length < 1.65*self.length and .045*length < width < .24*length):
+            return None
+        roi = frame[y:b, x:r]
+        horizontal = r-x > b-y
+        if horizontal:
+            roi = roi.transpose(1, 0, 2)
+        if roi.shape[:2] != (length, width):
+            return None
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        # Chỉ giảm ngưỡng ở đầu bị rửa màu. Đầu kia vẫn cần lõi màu đậm.
+        tips = []
+        strong = False
+        for start in (0, length-length//4):
+            patch = hsv[start:start+length//4]
+            level = int(self.sat * (.55 if patch[..., 2].max() >= 220 else .72))
+            ink = cv2.inRange(patch, (int(self.hue)-10, level, 55), (int(self.hue)+10, 255, 255))
+            ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, self.kernels[0])
+            parts = cv2.connectedComponentsWithStats(ink)
+            ids = np.flatnonzero(parts[2][1:, 4] > .006*length*width)+1
+            if not len(ids) or np.ptp(parts[3][ids, 0]) > .30*width:
+                return None
+            idx = ids[np.argmax(parts[2][ids, 4])]
+            u, v = parts[3][idx]
+            strong |= np.count_nonzero((parts[1] == idx) & (patch[..., 1] >= self.sat)) > .025*length*width
+            tips.append((u, v+start))
+        if not strong:
+            return None
+        points = np.array(tips)
+        if points[1, 1]-points[0, 1] < .6*length:
+            return None
+        tinted = self._shaft_tint(hsv, points)
+        if horizontal:
+            points = points[:, ::-1]
+        points += [x, y]
+        if not self._body(frame, points, pale_only=True) and not (tinted and self._ridge(frame, points)):
+            return None
+        # Phân biệt các vệt thẳng hàng trên một thân với đầu bút thứ hai.
+        # Một lõi màu cùng mẫu lệch hẳn trục là lý do để chờ ảnh rõ hơn.
+        full = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        axis = points[1]-points[0]
+        normal = np.array([-axis[1], axis[0]]) / np.linalg.norm(axis)
+        for u, v, *_ in self._regions(full, 0, True):
+            if abs((np.array([u, v])-points[0]) @ normal) > .075*length:
+                return None
+        return x, y, r, b
 
     def _measure(self, frame, hsv, now, model_box):
         dt = now - self.seen_at if self.seen_at is not None else 0.
