@@ -10,6 +10,7 @@ class LabelBottle:
         self.size = box[3] - box[1]
         self.last = ((box[0]+box[2])/2, box[3], self.size)
         self.ambiguous = False
+        self.oriented_at = None
         self.fragment = None
         self.full_at = self.label_anchor = None
         self.initial_strip = None
@@ -185,6 +186,78 @@ class LabelBottle:
         base = hsv[y:y+5, x:x+w]
         return base.size and cv2.inRange(base, (0, 0, 155), (180, 55, 255)).mean() > 70
 
+    def _oriented(self, frame, now):
+        """Đo trục nhãn trên ảnh mới và xác minh đầu xịt ở một trong hai phía."""
+        if self.full_at is None or not 0 <= now-self.full_at < 7:
+            return None
+        stamp, cx, cy, length = self.label_anchor
+        if not 0 <= now-stamp < .48:
+            return None
+        small = cv2.resize(frame, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        ink = cv2.inRange(hsv, (self.hue-20, 40, 32), (self.hue+20, 255, 160))
+        blobs = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        hits = []
+        for contour in cv2.findContours(blobs, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            if cv2.contourArea(contour) < max(65, .005*length**2):
+                continue
+            # Nhãn bị cắt làm sai cả góc lẫn chiều dài. Để bộ xử lý mép
+            # dùng kích thước lần thấy trọn chai thay vì học từ phần cụt.
+            x, y, bw, bh = cv2.boundingRect(contour)
+            if not x or not y or x+bw == ink.shape[1] or y+bh == ink.shape[0]:
+                continue
+            center, (w, h), angle = cv2.minAreaRect(contour)
+            size, width = max(w, h), min(w, h)
+            if not (.17*length < size < .44*length and .24*size < width < .83*size):
+                continue
+            center = np.array(center)
+            if np.linalg.norm(2*center-[cx, cy]) > .65*length:
+                continue
+            theta = np.deg2rad(angle + (90 if h > w else 0))
+            axis = np.array([np.cos(theta), np.sin(theta)])
+            normal = np.array([-axis[1], axis[0]])
+            # Lấy mẫu dọc và ngang trục thay vì xoay cả ảnh.
+            grid = (center + np.linspace(-1., 1., 41)[:, None, None]*size*axis
+                    + np.linspace(-.8, .8, 17)[None, :, None]*width*normal)
+            points = np.rint(grid).astype(int)
+            valid = ((points >= 0) & (points < hsv.shape[1::-1])).all(axis=2)
+            ix, iy = np.clip(points, 0, np.array(hsv.shape[1::-1])-1).transpose(2, 0, 1)
+            label = (ink[iy, ix] > 0) & valid
+            body = label[12:29, 4:13]
+            if min(half.mean() for half in np.array_split(body, 2)) < .25:
+                continue
+            if label[12:29, [0, 1, -2, -1]].mean() > .35:
+                continue
+            pixels = hsv[iy, ix]
+            colors = pixels[12:29, 4:13][body]
+            if np.median(colors[:, 2]) < self.min_value or np.median(colors[:, 1]) < 51:
+                continue
+            light = (pixels[..., 1] < 52) & (pixels[..., 2] > 166) & valid
+            ends = [part[:, 5:12].mean() for part in (light[1:10], light[31:40])]
+            if max(ends) < .30 or abs(ends[0]-ends[1]) < .16:
+                continue
+            # Đầu xịt hẹp hơn nhãn. Không ghép nhãn với cả mảng tường sáng.
+            cap = light[31:40] if ends[1] > ends[0] else light[1:10]
+            if cap[:, [0, 1, -2, -1]].mean() > .60*max(ends):
+                continue
+            direction = axis if ends[1] > ends[0] else -axis
+            if direction[1] < -.90 and size < .235*length:
+                continue
+            hits.append((center*2, direction, size))
+        if len(hits) != 1:
+            if hits:
+                self.ambiguous = True
+            return None
+        center, direction, size = hits[0]
+        height = .60*length + .40*np.clip(size*3.45, .72*length, 1.35*length)
+        mid = center + direction*.18*height
+        extent = abs(direction)*.51*height + abs(direction[::-1])*.18*height
+        lo = np.maximum(0, np.floor(mid-extent))
+        hi = np.minimum(frame.shape[1::-1], np.ceil(mid+extent))
+        self.oriented_at = now
+        self.label_anchor = now, *center, height
+        return tuple(map(int, (*lo, *hi)))
+
     def _partial(self, frame, now):
         """Nối nhãn còn lộ dưới đầu chai, không tự gia hạn mốc toàn thân."""
         if self.full_at is None or not 0 <= now-self.full_at < 4:
@@ -235,6 +308,7 @@ class LabelBottle:
 
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.oriented_at = None
             self.fragment = None
             self.full_at = self.label_anchor = None
             self.pending = self.box = self.seen = None
@@ -250,18 +324,32 @@ class LabelBottle:
             return None
         if p is None or (not self.started and not self._close(p, self.last)):
             self.pending = self.seen = None
-            self.box = self._partial(frame, now) or self._visible_label(frame, now)
+            # Ưu tiên đầu xịt đứng còn rõ khi lia, tránh nhầm đáy chai
+            # với đầu xịt trên phần nhãn nhòe.
+            self.box = self._partial(frame, now)
+            if self.box is None:
+                self.box = self._oriented(frame, now)
+            if self.ambiguous:
+                self.fragment = self.label_anchor = self.full_at = None
+            elif self.box is None:
+                self.box = self._visible_label(frame, now)
             return self.box
         self.fragment = None
         local = near and self._close(p, self.last)
         if not local and not (self.pending and 0 < now-self.pending[0] < .24
                               and self._close(p, self.pending[1])):
             self.pending = now, p
-            return None
+            # Khi trở lại tư thế đứng, chỉ nối bằng phép đo trên ảnh mới.
+            if self.oriented_at is not None and 0 < now-self.oriented_at < .14:
+                self.box = self._oriented(frame, now)
+                if self.ambiguous:
+                    self.pending = self.label_anchor = self.full_at = None
+            return self.box
         self.pending = None
         cx, bottom, height = p
         if local:
             height = .68*self.last[2] + .32*height
+        self.oriented_at = None
         self.full_at = now
         self.label_anchor = now, cx, bottom-.31*height, height
         self.started = True
