@@ -18,6 +18,12 @@ class CappedPen:
             white = (body[..., 1] < 48) & (body[..., 2] > 120)
             if color.mean() > .50 and min(part.mean() for part in np.array_split(white, 2)) > .55:
                 obj = cls(h, np.median(tip[color], axis=0), np.median(body[white, 2]))
+                # Chỉ dùng độ chênh hai đầu nếu nắp trong ô chọn có hai tông rõ.
+                n = len(tip)//3
+                ends = [part[mask, 2] for part, mask in
+                        ((tip[:n], color[:n]), (tip[-n:], color[-n:]))]
+                if obj.dual_contrast and obj.sat > 72 and min(map(len, ends)) >= .4*n*tip.shape[1]:
+                    obj.cap_delta = float(np.median(ends[1])-np.median(ends[0]))
                 profile = np.median(body[..., 2], axis=0)
                 obj.profile = np.interp(np.linspace(0, 1, 7), np.linspace(0, 1, len(profile)), profile)
                 if selection is not None:
@@ -64,6 +70,7 @@ class CappedPen:
         self.conflict = self.pose = self.veto_pair = None
         self.cap_seen = None
         self.bridged = False
+        self.cap_delta = 0.
         self.model_hint = None
         self.length = length
         self.hue = int(color[0])
@@ -74,6 +81,62 @@ class CappedPen:
     @property
     def dual_contrast(self):
         return self.backlit or self.value < 155
+
+    def _cap_direction(self, hsv, center, axis, size, width):
+        """Đối chiếu hai dải trên nắp với mẫu gốc, không học từ nền."""
+        if abs(self.cap_delta) < 20 or not 1.65*width < size < 4.6*width:
+            return None
+        normal = np.array([-axis[1], axis[0]])
+        offsets = np.array([.19, .26, .33])[:, None]*axis*size
+        cross = np.array([-.19, 0, .19])[:, None]*normal*width
+        grid = center + np.array([-1, 1])[:, None, None, None]*offsets[:, None] + cross
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        if x.min() < 0 or x.max() >= w or y.min() < 0 or y.max() >= h:
+            return None
+        sample = hsv[y, x].astype(float)
+        blue = (abs(sample[..., 0]-self.hue) <= 15) & (sample[..., 1] >= self.sat)
+        if blue.sum(axis=(1, 2)).min() < 7:
+            return None
+        diff = sample[1, ..., 2] - sample[0, ..., 2]
+        delta = np.median(diff)
+        if abs(delta) < max(13, .32*abs(self.cap_delta)) or (diff*delta > 0).sum() < 7:
+            return None
+        return axis if delta*self.cap_delta > 0 else -axis
+
+    def _edge_body(self, hsv, center, axis, size, width, now):
+        """Chỉ đo đến mép khi SAM2 cũng bị cắt và vẫn thấy thân nối với nắp."""
+        if (self.conflict is not None or self.model_hint is None or self.pose is None
+                or not 0 <= now-self.confirmed < 1.25):
+            return None
+        low, high = np.reshape(self.model_hint, (2, 2))
+        if np.any(high <= low) or np.any(center < low-width) or np.any(center > high+width):
+            return None
+        direction = self._cap_direction(hsv, center, axis, size, width)
+        if direction is None or direction @ self.pose[1] < .85:
+            return None
+        major = int(np.argmax(abs(direction)))
+        bounds = np.array(hsv.shape[1::-1])
+        positive = direction[major] > 0
+        if (bounds[major]-high[major] if positive else low[major]) > 2:
+            return None
+        limit = bounds[major]-1 if positive else 0
+        end = (limit-center[major]) / (direction[major]*size)
+        if not .82 <= end <= 1.55 or high[1-major]-low[1-major] > 3*width:
+            return None
+        normal = np.array([-direction[1], direction[0]])
+        line = center + np.linspace(.62, end-.04, 6)[:, None]*size*direction
+        grid = line[:, None] + np.array([-.2, 0, .2])[:, None]*width*normal
+        points = np.rint(grid).astype(int)
+        if (points < 0).any() or (points >= bounds).any():
+            return None
+        sample = hsv[points[..., 1], points[..., 0]]
+        neutral = (sample[..., 1] < 48) & (sample[..., 2] > max(75, .63*self.value))
+        # Nền tường xám phẳng cũng trung tính nhưng thiếu vân sáng ngang.
+        variation = np.ptp(sample[..., 2], axis=1)
+        if (neutral.sum(axis=1) >= 2).sum() >= 5 and np.median(variation) >= 7:
+            return direction, end
+        return None
 
     def _supported(self, center, size, width, axis):
         """Ô SAM2 chỉ xác nhận hướng và tỷ lệ, không cấp vị trí vẽ."""
@@ -147,6 +210,30 @@ class CappedPen:
             if (scores[best] >= 12 and aligned[best] and
                     self._identity(hsv, (center, size, width, rays[best], 1.7, True))):
                 scores[~aligned] = 0
+        direction = self._cap_direction(hsv, center, axis, size, width)
+        if direction is not None:
+            # Khi bút đi qua tranh hoặc sát mép, đo đến hết phần thân
+            # trung tính liên tục. Không kéo qua khoảng đứt lên nền.
+            aligned = rays @ direction > .9
+            visible = valid[:, :, 1:4] & (samples[:, :, 1:4, 1] < 48)
+            visible &= values[:, :, 1:4] >= max(75, .63*self.value)
+            strip = visible.sum(axis=2) >= 2
+            strip &= (abs(mid - mid[:, 2:3]) < 40)
+            runs = np.cumprod(strip[:, 1:], axis=1).sum(axis=1)
+            # Không tính vùng phẳng sau đoạn thân bị che vào chiều dài.
+            # Chỉ chấp nhận đến lát cắt còn thấy biên hoặc vân ngang.
+            texture = np.ptp(values[:, :, 1:4], axis=2) >= 7
+            index = np.arange(len(along))
+            measured = (good | texture) & (index <= runs[:, None])
+            runs = (measured * index).max(axis=1)
+            eligible = aligned & (runs >= 5)
+            if eligible.any() and self.conflict is None:
+                best = int(np.argmax(eligible * (runs + .3*good.sum(axis=1))))
+                count = int(runs[best])
+                edge_count = good[best, :count+1].sum()
+                if edge_count >= 4 or (continuity and count >= 10 and edge_count >= 2):
+                    return rays[best], along[count]
+            scores[~aligned] = 0
         side = int(scores.argmax())
         opposite = scores[3:] if side < 3 else scores[:3]
         if scores[side] < 4 or opposite.max() >= .7*scores[side] or not core[side, :6].any():
@@ -384,6 +471,7 @@ class CappedPen:
         ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         candidates = []
         split = []
+        edge_candidate = None
         for contour in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
             if cv2.contourArea(contour) < .003*self.length**2:
                 continue
@@ -416,7 +504,12 @@ class CappedPen:
             if self.dual_contrast and near and shaft is not None and shaft[0] @ self.last[3] < -.85:
                 # Nắp vừa đi qua một dải sáng. Không lật thân sang phía đối diện.
                 shaft = None
+            clipped = False
             if near and (shaft is None or shaft[1] < 1.18):
+                edge = self._edge_body(hsv, center, axis, size, width, now)
+                if edge is not None:
+                    shaft, clipped = edge, True
+            if near and not clipped and (shaft is None or shaft[1] < 1.18):
                 parts = self._split(hsv, center, size, width, axis, now)
                 if parts:
                     split.append(parts)
@@ -430,7 +523,7 @@ class CappedPen:
                 end = .5
             else:
                 axis, end = shaft
-                if end < 1.18 and (not near or now-self.confirmed >= .25):
+                if not clipped and end < 1.18 and (not near or now-self.confirmed >= .25):
                     continue
             if self.confirmed is not None:
                 # Mảnh xanh bị cắt ở mép dễ ghép nhầm với cạnh sáng phía trong.
@@ -448,6 +541,8 @@ class CappedPen:
                 toward = self._supported(center, size, width, axis)
                 if (toward is None or axis @ toward < .45*size) and not self._identity(hsv, candidate):
                     continue
+            if clipped:
+                edge_candidate = candidate
             candidates.append(candidate)
         if len(candidates) + len(split) > 1:
             self.body_ref = None
@@ -491,6 +586,8 @@ class CappedPen:
             if self._covered(hsv, now, candidates[0][0]) is not None:
                 self.body_ref = None
                 return None
+            # Không gia hạn thời gian xác nhận chỉ bằng đoạn thân cụt.
+            self.bridged = candidates[0] is edge_candidate
             return candidates[0]
         self.bridged = True
         hit = self._blurred(hsv, now)
@@ -629,6 +726,11 @@ class CappedPen:
             self.body_ref = now, center+1.55*size*axis, axis, ref, span
         if near and self.last is not None and axis @ self.last[3] > .90 and now-self.confirmed < .22:
             # Giảm co giãn theo trục, giữ tâm nắp đo được ở ảnh hiện tại.
+            if abs(self.cap_delta) >= 20 and end >= 1.18 and self.last[4] >= 1.18:
+                # Giới hạn biến động chiều dài dọc thân, không làm trễ tâm nắp.
+                length = np.clip(end*size, .87*self.last[4]*self.last[2],
+                                 1.13*self.last[4]*self.last[2])
+                end = length/(.7*size + .3*self.last[2])
             end = max(end, self.last[4]-.29)
             size = .7*size + .3*self.last[2]
         self.last = now, center, size, axis, end
