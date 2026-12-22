@@ -36,7 +36,7 @@ class CappedPen:
         """Tìm nắp lệch khỏi giữa ô. Chưa chuyển bộ bám trước khi đo được thân."""
         upright = patch if patch.shape[0] > patch.shape[1] else patch.transpose(1, 0, 2)
         h, w = upright.shape[:2]
-        if h < 75 or w < 9 or h < 3.5*w:
+        if h < 75 or w < 9 or h < 2.5*w:
             return None
         hsv = cv2.cvtColor(upright, cv2.COLOR_BGR2HSV)
         choices = []
@@ -52,6 +52,22 @@ class CappedPen:
             neutral = (body[..., 1] < 48) & (body[..., 2] > 64)
             if min(part.mean() for part in np.array_split(neutral, 2)) < .65:
                 continue
+            # Ô chọn có thể dư nền về một phía. Học lại mẫu đầy đủ trên
+            # các cột có nắp và thân, giữ tọa độ theo ảnh gốc kể cả khi xoay.
+            left, right = int(columns[0]), int(columns[-1])+1
+            if h < 4*w or left >= w//4 or right <= 3*w//4:
+                x, y, r, b = selection
+                if patch.shape[0] > patch.shape[1]:
+                    box = (x+left, y, x+right, b)
+                else:
+                    box = (x, y+left, r, y+right)
+                fitted = cls.create(upright[:, left:right], box)
+                if fitted is not None:
+                    fitted.fitted = True
+                    choices.append(fitted)
+                    continue
+            if h < 3.5*w:
+                continue
             value = np.median(body[neutral, 2])
             obj = cls(h, np.median(tip[:, columns][blue[:, columns]], axis=0), value)
             obj.backlit = True
@@ -60,10 +76,22 @@ class CappedPen:
             choices.append(obj)
         return choices[0] if len(choices) == 1 else None
 
+    def supported_by_seed(self, mask, score):
+        """Mặt nạ SAM2 phải phủ cả hai đầu và giữa vùng bút vừa căn."""
+        if mask is None or not score > 1 or self.origin is None:
+            return False
+        (x, y), (r, b) = self.origin.astype(int)
+        if not (0 <= x < r <= mask.shape[1] and 0 <= y < b <= mask.shape[0]):
+            return False
+        axis = 0 if b-y > r-x else 1
+        parts = np.array_split(mask[y:b, x:r], 3, axis)
+        return all(part.size and np.count_nonzero(part) >= .25*part.size for part in parts)
+
     def __init__(self, length, color, brightness):
         self.anchor = self.origin = self.confirmed = None
         self.value = float(brightness)
         self.profile = None
+        self.fitted = False
         self.backlit = False
         self.body_ref = self.body_hit = None
         self.warning_ok = False

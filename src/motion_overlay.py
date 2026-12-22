@@ -381,9 +381,13 @@ class MotionOverlay:
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
         if self.pen_probe is not None:
+            paused = blocked or model_switch or face_block or self.reason in ("blocked", "stale")
             if self.pen_probe_start is None:
                 self.pen_probe_start = now
-            paused = blocked or model_switch or face_block or self.reason in ("blocked", "stale")
+                # Kiểm tra mẫu một lần trên mặt nạ ban đầu, tránh dùng
+                # mặt nạ trễ khi bút đã chạy khỏi ô người dùng chọn.
+                if self.pen_probe.fitted and not paused:
+                    paused = not self.pen_probe.supported_by_seed(stamp.result.mask, stamp.result.score)
             if paused or not 0 <= now-self.pen_probe_start <= .6:
                 self.pen_probe = None
             elif fresh:
