@@ -240,12 +240,12 @@ class MotionOverlay:
         return best[1] if best else None
 
     @staticmethod
-    def _recent_model(stamp, now):
+    def _recent_model(stamp, now, limit=.15):
         # Webcam ghi perf_counter ở đầu suy luận. Upload dùng thời gian video.
         started = getattr(stamp, "started_at_ms", None)
         if started is not None:
-            return 0 <= time.perf_counter() * 1000 - started <= 150
-        return 0 <= now - stamp.computed_at <= .15
+            return 0 <= time.perf_counter() * 1000 - started <= limit*1000
+        return 0 <= now - stamp.computed_at <= limit
 
     def project(self, stamp, frame, blocked=False, now=None, *, model_switch=False):
         now = time.monotonic() if now is None else now
@@ -418,7 +418,12 @@ class MotionOverlay:
                 elif self.pen_warning.body_hit is not None and self.pen_warning.conflict is None:
                     self.capped.body_ref = self.pen_warning.body_ref
                 self.pen_warning = None
+            self.capped.model_hint = None
+            if (fresh and not paused and not model_switch and stamp.result.score > 1
+                    and self._recent_model(stamp, now, .30)):
+                self.capped.model_hint = stamp.result.bbox
             hit = self.capped.update(frame, now, fresh, paused)
+            self.capped.model_hint = None
             self.reason = "blocked" if paused else "capped_match" if hit else "capped_missing"
             return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
         if self.slender is not None:

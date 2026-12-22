@@ -64,6 +64,7 @@ class CappedPen:
         self.conflict = self.pose = self.veto_pair = None
         self.cap_seen = None
         self.bridged = False
+        self.model_hint = None
         self.length = length
         self.hue = int(color[0])
         self.sat = int(max(72, color[1]*.48))
@@ -74,7 +75,30 @@ class CappedPen:
     def dual_contrast(self):
         return self.backlit or self.value < 155
 
-    def _shaft(self, hsv, center, axis, size, width):
+    def _supported(self, center, size, width, axis):
+        """Ô SAM2 chỉ xác nhận hướng và tỷ lệ, không cấp vị trí vẽ."""
+        if not self.dual_contrast or self.profile is None:
+            return None
+        hint = self.model_hint
+        if self.confirmed is None and self.origin is not None:
+            hint = self.origin.ravel()
+        if hint is None or self.conflict is not None:
+            return None
+        x, y, r, b = hint
+        span = np.array([r-x, b-y])
+        if min(span) <= 0 or max(span) < 3*min(span):
+            return None
+        major = int(span.argmax())
+        if abs(axis[major]) < .9 or not 1.85*size < max(span) < 3.8*size:
+            return None
+        if not .55*width < min(span) < 2.8*width:
+            return None
+        offset = np.abs(center - [(x+r)/2, (y+b)/2])
+        if offset[major] < .61*max(span) and offset[1-major] < 1.6*width:
+            return np.array([(x+r)/2, (y+b)/2]) - center
+        return None
+
+    def _shaft(self, hsv, center, axis, size, width, *, continuity=False):
         # Quét hai hướng vì nắp có thể ở bất cứ đầu nào của trục.
         normal = np.array([-axis[1], axis[0]])
         along = np.linspace(.56, 2.52, 24)
@@ -97,8 +121,32 @@ class CappedPen:
             # Trước cửa sổ, thân trắng có thể tối hơn nền ở một hoặc cả hai phía.
             contrast = np.abs(mid[:, :, None]-values[:, :, [0, 4]])
             edges |= ((contrast > 12) & valid[:, :, [0, 4]]).all(axis=2)
+        # Nền sáng có thể làm thân tối đi. Chỉ nới độ sáng ở chỗ
+        # SAM2 đồng ý, vẫn cần thân trung tính, có biên ở cả hai phía.
+        toward = self._supported(center, size, width, axis)
+        if toward is not None:
+            neutral = valid & (samples[..., 1] <= 55)
+            neutral &= values >= max(64, .54*self.value)
+            contrast = np.abs(mid[:, :, None]-values[:, :, [0, 4]])
+            borders = ((contrast > 10) & valid[:, :, [0, 4]]).all(axis=2)
+            local = (neutral[:, :, 1:4].sum(axis=2) >= 2) & borders
+            local &= (local.sum(axis=1) >= 9)[:, None]
+            core |= local
+            edges |= local
         good = core & edges
         scores = good.sum(axis=1)
+        if toward is not None:
+            aligned = rays @ toward > .45*size
+            if np.any(aligned & (scores >= 9)):
+                scores[~aligned] = 0
+        elif continuity and self.conflict is None and self.pose is not None:
+            # Khi SAM2 lệch nền, chỉ ưu tiên hướng cũ nếu thân hiện tại
+            # còn khớp mẫu sáng ngang đã lấy lúc chọn.
+            aligned = rays @ self.pose[1] > .9
+            best = int(np.argmax(scores*aligned))
+            if (scores[best] >= 12 and aligned[best] and
+                    self._identity(hsv, (center, size, width, rays[best], 1.7, True))):
+                scores[~aligned] = 0
         side = int(scores.argmax())
         opposite = scores[3:] if side < 3 else scores[:3]
         if scores[side] < 4 or opposite.max() >= .7*scores[side] or not core[side, :6].any():
@@ -316,6 +364,23 @@ class CappedPen:
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
         ink = cv2.inRange(hsv, (self.hue-15, self.sat, minimum), (self.hue+15, 255, 255))
+        # Tách nền xanh nhạt dính vào nắp. Giữ vùng lóa cùng sắc độ
+        # và các nắp đậm khác để vẫn phát hiện xung đột giữa hai bút.
+        if self.dual_contrast and self.profile is not None and self.sat > 72:
+            close = cv2.inRange(hsv, (self.hue-6, self.sat, minimum),
+                                (self.hue+6, 255, 255))
+            strong = cv2.inRange(hsv, (self.hue-15, int(self.sat*1.38), minimum),
+                                 (self.hue+15, 255, 255))
+            refined = cv2.bitwise_or(close, strong)
+            # Không xóa nắp bị nhạt ở một bút riêng khi bút thứ hai đi vào.
+            # Đo trên vùng gốc để vệt phản sáng không chia nắp thành mảnh nhỏ.
+            for blob in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+                if cv2.contourArea(blob) < .003*self.length**2:
+                    continue
+                u, v = cv2.minAreaRect(blob)[1]
+                if max(u, v) > max(1.8*min(u, v), .25*self.length) and cv2.contourArea(blob) > .6*u*v:
+                    cv2.drawContours(refined, [blob], 0, 255, -1)
+            ink = cv2.bitwise_and(ink, refined)
         ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         candidates = []
         split = []
@@ -339,7 +404,9 @@ class CappedPen:
             # Nắp nhòe khi lia nhanh chỉ được nới ngưỡng ở gần mốc vừa thấy.
             if cv2.contourArea(contour) < (.46 if near else .52)*size*width:
                 continue
-            shaft = self._shaft(hsv, center, axis, size, width)
+            continuity = (near and self.dual_contrast and self.profile is not None
+                          and self.sat > 72 and 0 <= now-self.confirmed < .20)
+            shaft = self._shaft(hsv, center, axis, size, width, continuity=continuity)
             bounds = np.array(hsv.shape[1::-1])
             margin = min(*center, *(bounds-center))
             if (self.dual_contrast and not near and shaft is not None and self.pose is not None
@@ -373,7 +440,15 @@ class CappedPen:
                     continue
                 if not near and size < .20*self.length and margin < size:
                     continue
-            candidates.append((center, size, width, axis, end, near))
+            candidate = center, size, width, axis, end, near
+            # Khi bút trở lại từ mép, nền phía trên nắp có thể giống thân.
+            # Đảo hướng sau mất dấu cần khớp mẫu thân hoặc trục SAM2.
+            if (self.dual_contrast and self.profile is not None and self.pose is not None
+                    and not near and now-self.confirmed > .4 and axis @ self.pose[1] < -.8):
+                toward = self._supported(center, size, width, axis)
+                if (toward is None or axis @ toward < .45*size) and not self._identity(hsv, candidate):
+                    continue
+            candidates.append(candidate)
         if len(candidates) + len(split) > 1:
             self.body_ref = None
             if self.pose is not None and self.conflict is None:
