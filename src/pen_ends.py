@@ -76,6 +76,10 @@ class PenEnds:
         if len(sample):
             obj.cap_color = np.median(sample[:, 1:], axis=0)
         obj.band_ratio = obj._sample_band(hsv)
+        # Thân trong có vệt ruột cùng màu ở giữa mẫu người dùng chọn.
+        shaft = strength[2*length//5:3*length//5]
+        obj.ink_core = (obj.band_ratio is None and 15 <= hue <= 164
+                        and np.median((shaft >= 40).sum(axis=1)) >= .017*length)
         # Dải gần nắp có thể nằm vào phần giữa nếu người dùng cắt đuôi.
         if obj.band_ratio is None and np.percentile(strength[2*length//5:3*length//5], 75) > tips * .76:
             return None
@@ -84,6 +88,8 @@ class PenEnds:
     def __init__(self, length, hue, sat, selection):
         self.fragment = None
         self.fragment_box = None
+        self.ink_core = False
+        self.thin_at = self.thin_pending = None
         self.band_ratio = None
         self.band_at = None
         self.length = length
@@ -239,6 +245,120 @@ class PenEnds:
         # Vệt sáng/tối xuất hiện trên đa số lát cắt, cùng vị trí.
         peak = np.maximum(core-np.maximum(left, right), np.minimum(left, right)-core)
         return bool(np.any((peak >= 3).sum(axis=0) >= 7))
+
+    def _thin_pair(self, frame, hsv, now):
+        """Khi lóa hoặc nhòe, đo lại hai đầu và ruột màu trên ảnh mới."""
+        if (not self.ink_core or self.anchor is None or self.strong_at is None
+                or not 0 <= now-self.strong_at <= .85 or self.switch_at is not None):
+            return None
+        ref = self.anchor
+        axis = ref[1]-ref[0]
+        span = np.linalg.norm(axis)
+        normal = np.array([-axis[1], axis[0]])/span
+        mask = cv2.inRange(hsv, (int(self.hue)-15, int(.60*self.sat), 52),
+                           (int(self.hue)+15, 255, 255))
+        parts = []
+        for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x, y, w, h = cv2.boundingRect(contour)
+            if (.07*span < max(w, h) < .76*span and 3 <= min(w, h) < .34*span
+                    and cv2.contourArea(contour) > .0035*span**2):
+                parts.append(np.array([x+w/2, y+h/2]))
+        if not 1 <= len(parts) <= 2:
+            return None
+        p = parts[0]
+        if len(parts) == 2:
+            q = parts[1]
+        else:
+            # Khi chỉ còn một lõi đậm, dò đầu kia trên các trục gần trục cũ.
+            # Không nhận một vệt sáng trên nền làm thân bút.
+            along = np.linspace(.24, 1.26, 44)
+            angles = np.linspace(-.43, .43, 29)
+            rays = axis*np.cos(angles[:, None])+span*normal*np.sin(angles[:, None])
+            rays = np.vstack((rays, -rays))
+            grid = p+rays[:, None, :]*along[None, :, None]
+            h, w = hsv.shape[:2]
+            x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+            valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+            hue, sat, val = hsv[y.clip(0, h-1), x.clip(0, w-1)].astype(int).transpose(2, 0, 1)
+            ink = (abs(hue-self.hue) <= 16) & (val >= 48) & valid
+            body = (ink & (sat >= 25) & (along <= .69)).sum(axis=1)
+            tip = ink & (sat >= .34*self.sat) & (along >= .75)
+            score = (np.minimum(sat, self.sat)*tip).sum(axis=1)
+            score[(body < 5) | (tip.sum(axis=1) < 3)] = 0
+            best = int(score.argmax())
+            rivals = rays[score >= .84*score[best]]
+            if not score[best] or np.any(np.linalg.norm(rivals-rays[best], axis=1) > .20*span):
+                return None
+            q = p+rays[best]*np.mean(along[tip[best]])
+        # Ruột phải đậm màu hơn nền cạnh bút. Loại màn cửa và nền xanh
+        # có cùng sắc độ kéo dài từ nắp qua bàn tay.
+        dx, dy = q-p
+        centers = p+np.linspace(.30, .86, 18)[:, None]*(q-p)
+        across = np.array([-.16, -.04, -.02, 0., .02, .04, .16])[:, None]*[-dy, dx]
+        ix, iy = np.rint(centers[:, None]+across).astype(int).transpose(2, 0, 1)
+        hue, sat, _ = hsv[iy.clip(0, hsv.shape[0]-1), ix.clip(0, hsv.shape[1]-1)].astype(int).transpose(2, 0, 1)
+        tint = np.where(abs(hue-self.hue) <= 18, sat, 0)
+        core = tint[:, 1:-1].max(axis=1)
+        if (core > tint[:, [0, -1]].max(axis=1)+10).sum() < 7:
+            return None
+        points = np.array([p, q])
+        if (q-p) @ axis < 0:
+            points = points[::-1]
+        if (np.linalg.norm(points.mean(axis=0)-ref.mean(axis=0)) > min(2.4, .82+8*(now-self.strong_at))*span
+                or np.linalg.norm(points[1]-points[0]-axis) > .52*span
+                or not .72*span < np.linalg.norm(q-p) < 1.31*span
+                or (core > 29).sum() < 6
+                or self._white_shaft(hsv, points)
+                or not (self._body(frame, points) or self._ridge(frame, points))):
+            return None
+        return points
+
+    @staticmethod
+    def _white_shaft(hsv, points):
+        """Thân trắng đặc không có ruột màu dù phía sau có thêm đốm xanh."""
+        p, q = points
+        dx, dy = q-p
+        middle = p+np.linspace(.36, .64, 11)[:, None]*(q-p)
+        grid = middle[:, None]+np.linspace(-.034, .034, 5)[:, None]*[-dy, dx]
+        x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+        samples = hsv[y.clip(0, hsv.shape[0]-1), x.clip(0, hsv.shape[1]-1)]
+        white = (samples[..., 1] < 23) & (samples[..., 2] > 180)
+        return np.count_nonzero(white) >= 47
+
+    def _ink_extension(self, hsv, center, length, size):
+        """Chỉ nối ô đến phần ruột còn đo được, kể cả khi tay che đầu kia."""
+        angles = np.arange(96)*np.pi/48
+        axes = np.column_stack((np.cos(angles), np.sin(angles)))
+        along = np.linspace(.22, 1.14, 42)
+        offsets = np.array([-.15, -.024, 0, .024, .15])
+        normals = axes[:, ::-1]*[-1, 1]
+        grid = center+length*(axes[:, None, None]*along[None, :, None, None]
+                              + normals[:, None, None]*offsets[None, None, :, None])
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        hue, sat, val = hsv[y.clip(0, h-1), x.clip(0, w-1)].astype(int).transpose(3, 0, 1, 2)
+        ink = np.where(valid & (abs(hue-self.hue) < 17) & (val > 52), sat, 0)
+        core = np.median(ink[:, :, 1:4], axis=2)
+        ridge = (core >= 31) & (core > 11+ink[:, :, [0, 4]].max(axis=2))
+        shaft = ridge & (along > max(.30, .5*max(size)/length+.04))
+        scores = shaft.sum(axis=1)
+        best = scores.argmax()
+        if (scores[best] < 9 or not shaft[best, :16].any()
+                or np.any(axes[scores >= .80*scores[best]] @ axes[best] < .94)):
+            return None
+        distances = along[shaft[best]]
+        # Không bắc qua khoảng trống để ghép ruột với vật ở xa.
+        jumps = np.flatnonzero(np.diff(distances) > .15)
+        if jumps.size:
+            distances = distances[:jumps[0]+1]
+        if len(distances) < 8 or distances[-1] < .52:
+            return None
+        end = center+length*distances[-1]*axes[best]
+        pad = .065*length
+        lo = np.minimum(center-size/2, end-pad)
+        hi = np.maximum(center+size/2, end+pad)
+        return tuple(map(int, (*np.maximum(0, lo), *np.minimum([w-1, h-1], hi))))
 
     def _pan_pair(self, frame, hsv, now):
         """Tìm hai đầu trên ảnh hiện tại khi bộ lọc hình thái làm mất nắp nhòe."""
@@ -447,6 +567,11 @@ class PenEnds:
         if small < 4 or large < 1.55*small or small > (.32 if zoom else .24)*length:
             return None
         size = np.array([w, h], float)
+        extension = None
+        if self.ink_core:
+            extension = self._ink_extension(hsv, center, length, size)
+            if extension is None:
+                return None
         if recovering:
             if (abs(hue_delta) > 6 or large < 1.9*small
                     or not .50 < max(size)/max(previous[2]) < (2.95 if aligned else 1.85)):
@@ -472,6 +597,8 @@ class PenEnds:
         self.cap_count += 1
         if (self.cap_count >= 3 or recovering) and self.switch_at is None:
             self.cap_memory = self.cap_track
+        if extension is not None:
+            return extension
         radius = size/2 + max(3, round(length*.025))
         return tuple(map(int, (*np.maximum(0, np.floor(center-radius)),
                                *np.minimum(hsv.shape[1::-1], np.ceil(center+radius)))))
@@ -538,6 +665,8 @@ class PenEnds:
         if len(options) != 1:
             return None
         points = options[0]
+        if self.ink_core and not self._shaft_tint(hsv, points):
+            return None
         if self.cap_color is not None:
             # Không ghép nắp với mảng nền ở phía đối diện thân vừa thấy.
             near = np.linalg.norm(self.anchor-tip, axis=1).argmin()
@@ -1008,6 +1137,8 @@ class PenEnds:
                     choices_from_faint = index == 2
         if choices:
             points = choices[0]
+            if self.ink_core and self._white_shaft(hsv, points):
+                return None, 'ends_white'
             center = points.mean(axis=0)
             span = np.linalg.norm(points[1]-points[0])
             body = self._body(frame, points)
@@ -1040,6 +1171,16 @@ class PenEnds:
             if not recent or changed or np.linalg.norm(center-expected) > length * 0.95:
                 if (self.seen_at is not None or np.linalg.norm(center-self.origin) > length * 0.48):
                     prev = self.pending
+                    # Một cặp mảnh vừa xác minh có thể làm ảnh thứ nhất khi
+                    # hai đầu hiện rõ trở lại. Vẫn phải đo đủ thân ở ảnh mới.
+                    if (prev is None and self.thin_pending is not None
+                            and self.thin_at == self.thin_pending[0]
+                            and 0 < now-self.thin_at <= .10 and self.switch_at is None):
+                        prior = self.thin_pending[1]
+                        error = min(np.linalg.norm(order-prior, axis=1).max()
+                                    for order in (points, points[::-1]))
+                        if error < .34*span and self._shaft_tint(hsv, points):
+                            prev = prior.mean(axis=0), self.thin_at, np.linalg.norm(prior[1]-prior[0])
                     self.pending = (center, now, span)
                     if (prev is None or now-prev[1] > self.confirm_interval or np.linalg.norm(center-prev[0]) > length * 0.45
                             or abs(span-prev[2]) > .22*span):
@@ -1118,6 +1259,7 @@ class PenEnds:
 
     def update(self, frame, now, fresh, blocked, model_box=None):
         if blocked:
+            self.thin_pending = None
             self.fragment = self.fragment_box = None
             self.band_at = None
             self.cap_count = 0
@@ -1145,6 +1287,23 @@ class PenEnds:
                 recovered = self._pan_pair(frame, hsv, now)
                 if recovered is not None:
                     self.cached, self.reason = recovered, 'ends_pan'
+            if (self.ink_core and self.reason in ('ends_partial', 'ends_tip', 'ends_pan')
+                    and self._white_shaft(hsv, self.cached)):
+                self.cached, self.reason = None, 'ends_white'
+            prev, self.thin_pending = self.thin_pending, None
+            if (self.reason in ('ends_missing', 'ends_no_body', 'ends_partial', 'ends_tip')
+                    or (self.reason == 'ends_confirm' and prev is not None)):
+                pair = self._thin_pair(frame, hsv, now)
+                if pair is not None:
+                    # Sau gián đoạn hoặc nhảy xa, cần hai ảnh mới cùng chỉ một cặp.
+                    span = np.linalg.norm(pair[1]-pair[0])
+                    jump = np.linalg.norm((pair-self.anchor).mean(axis=0)) > .95*span
+                    self.thin_pending = now, pair
+                    continuous = (prev is not None and 0 < now-prev[0] <= .14
+                                  and np.linalg.norm(pair-prev[1], axis=1).max() < .48*span)
+                    if continuous or (self.hits and not jump and self.reason != 'ends_confirm'):
+                        self.cached, self.reason = pair, 'ends_thin'
+                        self.thin_at = now
             self.cap_box = None
             if self.reason in ('ends_missing', 'ends_no_body', 'ends_partial', 'ends_tip', 'ends_follow_cap'):
                 self.cap_box = self._visible_cap(hsv, now)
@@ -1170,7 +1329,7 @@ class PenEnds:
                 self.pan, self.pan_at = self.cached, now
             elif self.reason in ('ends_ambiguous', 'ends_confirm'):
                 self.pan = self.pan_at = None
-            if self.reason != 'ends_confirm':
+            if self.reason not in ('ends_confirm', 'ends_thin'):
                 self.pending = None
             if self.reason != 'ends_cap':
                 if self.cap_memory is not None:
@@ -1193,7 +1352,7 @@ class PenEnds:
         if self.reason == 'ends_cap':
             return self.cap_box if now-self.cap_track[0] <= .12 else None
         limit = 0.14 if self.reason in ('ends_partial', 'ends_occluded', 'ends_tip') else 0.25
-        if (self.cached is not None and self.reason not in ('ends_tip', 'ends_pan', 'ends_cap_tail')
+        if (self.cached is not None and self.reason not in ('ends_tip', 'ends_pan', 'ends_cap_tail', 'ends_thin')
                 and self.strong_at is not None
                 and self.strong_at < self.seen_at and now-self.strong_at > (.58 if self.reason == "ends_faint" and self.faint_pan else .2)):
             self.cached = None
@@ -1204,6 +1363,10 @@ class PenEnds:
         observed = self.tip_at if self.reason == 'ends_tip' else self.seen_at
         if self.reason == 'ends_cap_tail':
             observed, limit = self.cap_at, .1
+        if self.reason == 'ends_thin':
+            if not 0 <= now-self.strong_at <= .85:
+                return None
+            observed, limit = self.thin_at, .10
         if self.reason == 'ends_pan':
             observed, limit = self.pan_at, .1
             if now-self.strong_at > (.85 if self.pan_body else .14):
