@@ -262,6 +262,11 @@ class MotionOverlay:
             self.reason = 'blocked' if paused else 'label_match' if box else 'label_missing'
             mask = self.bottle.evidence(frame, box) if box else None
             return replace(stamp.result, bbox=box or (0, 0, 0, 0), mask=mask)
+        if (self.step is None and self.tracker_name == "generic" and self.pen_probe is None
+                and self.panel_probe is None and not (blocked or model_switch or face_block)
+                and stamp.input_frame is not None and stamp.input_frame.shape == frame.shape
+                and self._recent_model(stamp, now, .45)):
+            self.pen_probe = CappedPen.probe_motion(stamp.input_frame, self.selection, stamp.result)
         # Không mượn mask hay vị trí của mô hình khi mô hình bám mặt.
         shown = self._project(stamp, frame, blocked or face_block or (model_switch and self.ends is not None))
         self.reason = None if shown.mask is not None else self.failure
@@ -391,7 +396,10 @@ class MotionOverlay:
             if paused or not 0 <= now-self.pen_probe_start <= .6:
                 self.pen_probe = None
             elif fresh:
+                if self.pen_probe.fitted and stamp.result.score > 1 and self._recent_model(stamp, now, .30):
+                    self.pen_probe.model_hint = stamp.result.bbox
                 hit = self.pen_probe.update(frame, now, True, False)
+                self.pen_probe.model_hint = None
                 if hit is not None:
                     self.capped, self.pen_probe = self.pen_probe, None
                     self.model_missing = shown.mask is None

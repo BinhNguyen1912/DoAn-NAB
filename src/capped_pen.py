@@ -76,6 +76,58 @@ class CappedPen:
             choices.append(obj)
         return choices[0] if len(choices) == 1 else None
 
+    @classmethod
+    def probe_motion(cls, frame, selection, result):
+        """Khi ô chọn hụt nắp, chỉ thử vùng SAM2 còn giao với ô ban đầu."""
+        mask = result.mask
+        if mask is None or mask.shape != frame.shape[:2] or not result.score > 1:
+            return None
+        low, high = np.asarray(selection, int).reshape(2, 2)
+        start, stop = np.asarray(result.bbox, int).reshape(2, 2)
+        size, span = high-low, stop-start
+        major = int(size.argmax())
+        if (min(size) < 9 or max(size) < 4*min(size) or min(span) < 9
+                or span[major] < 3*span[1-major]
+                or not .75*max(size) <= max(span) <= 1.3*max(size)):
+            return None
+        limits = np.array(frame.shape[1::-1])
+        if (np.minimum(low, start) < 0).any() or (np.maximum(high, stop) > limits).any():
+            return None
+        overlap = np.minimum(high, stop)-np.maximum(low, start)
+        if overlap[major] < .65*max(size) or overlap[1-major] < .4*min(size):
+            return None
+        (x, y), (r, b) = low, high
+        if np.count_nonzero(mask[y:b, x:r]) < .12*np.prod(size):
+            return None
+        # Giữ đủ bề ngang để phát hiện hai nắp cạnh tranh.
+        cross = 1-major
+        pad = int(min(span)*.4)
+        start, stop = start.copy(), stop.copy()
+        start[cross] = max(0, min(low[cross], start[cross]-pad))
+        stop[cross] = min(limits[cross], max(high[cross], stop[cross]+pad))
+        x, y = start
+        r, b = stop
+        probe = cls.probe_selection(frame[y:b, x:r], (x, y, r, b))
+        if probe is None or not probe.fitted:
+            return None
+        # Một ô nhiễu có thể trùm nền và bút ở bên cạnh. Ô chọn gốc
+        # phải chứa nắp hoặc phần thân có biên nối sang đúng bút.
+        crop = frame[low[1]:high[1], low[0]:high[0]]
+        inside = mask[low[1]:high[1], low[0]:high[0]].astype(bool)
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        if major == 0:
+            hsv, inside = hsv.transpose(1, 0, 2), inside.T
+        ink = (abs(hsv[..., 0].astype(int)-probe.hue) <= 12) & (hsv[..., 1] > 95)
+        if (ink & inside).sum() < .025*inside.size:
+            if probe.origin[:, cross].mean() < (low[cross]+high[cross])/2:
+                hsv, inside = hsv[:, ::-1], inside[:, ::-1]
+            edge = hsv[:, -3:]
+            white = ((edge[..., 1] < 48) & (edge[..., 2] > 120) & inside[:, -3:]).all(axis=1)
+            contrast = edge[..., 2].mean(axis=1) - np.median(hsv[:, :hsv.shape[1]//2, 2], axis=1)
+            if (white & (contrast > 18)).mean() < .12:
+                return None
+        return probe
+
     def supported_by_seed(self, mask, score):
         """Mặt nạ SAM2 phải phủ cả hai đầu và giữa vùng bút vừa căn."""
         if mask is None or not score > 1 or self.origin is None:
@@ -100,6 +152,8 @@ class CappedPen:
         self.bridged = False
         self.cap_delta = 0.
         self.model_hint = None
+        self.first_image = None
+        self.start_ambiguous = False
         self.length = length
         self.hue = int(color[0])
         self.sat = int(max(72, color[1]*.48))
@@ -475,6 +529,32 @@ class CappedPen:
             return abs(np.median(values[:, 1])-self.value) < 25
         return self._same_profile(hsv, line, normal, width) or self._same_profile(hsv, line, -normal, width)
 
+    def _moving_start(self, candidate, now):
+        """Chỉ mở vùng chọn khi SAM2 và ảnh mới cùng chỉ về một bút gần đó."""
+        if self.model_hint is None or self.start_ambiguous or self.conflict is not None:
+            return False
+        center, size, width, axis, end, _ = candidate
+        if not (.23*self.length < size < .52*self.length and end >= 1.65):
+            return False
+        lo, hi = np.reshape(self.model_hint, (2, 2))
+        span = hi-lo
+        if (min(span) < .55*width or min(span) > 3*width
+                or not .65*self.length <= max(span) <= 1.4*self.length):
+            return False
+        low, high = self.origin
+        delta = np.linalg.norm(center - np.clip(center, low, high))
+        early = now-self.first_image <= 1.
+        if delta > self.length*(.7 if early else .4):
+            return False
+        # Đo cả nắp và đoạn thân trên cùng trục. Ô cũ không được dùng để vẽ.
+        if (np.linalg.norm(center-np.clip(center, lo, hi)) > width
+                or ((lo+hi)*.5-center) @ axis < .4*size):
+            return False
+        body = center + 1.35*size*axis
+        if np.linalg.norm(body-np.clip(body, lo, hi)) > width:
+            return False
+        return True
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
@@ -500,6 +580,7 @@ class CappedPen:
         candidates = []
         split = []
         edge_candidate = None
+        shifted = None
         for contour in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
             if cv2.contourArea(contour) < .003*self.length**2:
                 continue
@@ -509,10 +590,11 @@ class CappedPen:
                 continue
             theta = np.deg2rad(angle + (90 if v > u else 0))
             center = np.array(pt)
-            if not self.backlit and self.confirmed is None and self.origin is not None:
-                low, high = self.origin
-                if np.any(center < low) or np.any(center > high):
-                    continue
+            outside = (not self.backlit and self.confirmed is None and self.origin is not None
+                       and (np.any(center < self.origin[0]) or np.any(center > self.origin[1])))
+            if outside and (self.profile is None or np.linalg.norm(
+                    center-np.clip(center, *self.origin)) > .7*self.length):
+                continue
             axis = np.array([np.cos(theta), np.sin(theta)])
             near = (self.last is not None and 0 <= now-self.last[0] < .21
                     and np.linalg.norm(center-self.last[1]) < 1.35*max(size, self.last[2])
@@ -562,6 +644,10 @@ class CappedPen:
                 if not near and size < .20*self.length and margin < size:
                     continue
             candidate = center, size, width, axis, end, near
+            if outside:
+                if not self._identity(hsv, candidate):
+                    continue
+                shifted = candidate
             # Khi bút trở lại từ mép, nền phía trên nắp có thể giống thân.
             # Đảo hướng sau mất dấu cần khớp mẫu thân hoặc trục SAM2.
             if (self.dual_contrast and self.profile is not None and self.pose is not None
@@ -572,6 +658,13 @@ class CappedPen:
             if clipped:
                 edge_candidate = candidate
             candidates.append(candidate)
+        # Đếm cả bút không trùng gợi ý SAM2 trước khi chọn. Nếu có
+        # hai bút giống nhau, chờ xác nhận lại bên trong ô chọn gốc.
+        if shifted is not None:
+            if len(candidates) + len(split) > 1:
+                self.start_ambiguous = True
+            if not self._moving_start(shifted, now):
+                return None
         if len(candidates) + len(split) > 1:
             self.body_ref = None
             if self.pose is not None and self.conflict is None:
@@ -725,6 +818,8 @@ class CappedPen:
         self.body_hit = None
         self.warning_ok = False
         self.bridged = False
+        if self.first_image is None:
+            self.first_image = now
         p = self._locate(frame, now)
         self.hit = None
         if p is None:
