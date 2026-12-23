@@ -707,6 +707,91 @@ class CappedPen:
                 return True
         return False
 
+    def _blue_tail(self, hsv, center, axis, size, width):
+        """Tìm đầu xanh nhạt của bút bi dọc phần thân đang định nhận lại."""
+        normal = np.array([-axis[1], axis[0]])
+        line = center + np.linspace(1.85, 4.1, 23)[:, None]*size*axis
+        grid = line[:, None] + np.linspace(-1.25, 1.25, 13)[None, :, None]*width*normal
+        x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+        h, w = hsv.shape[:2]
+        valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        colors = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+        blue = valid & (abs(colors[..., 0].astype(int)-self.hue) <= 16)
+        blue &= (colors[..., 1] >= 55) & (colors[..., 2] >= 45)
+        dense = blue.sum(axis=1) >= 2
+        return bool(np.any(dense[:-2] & dense[1:-1] & dense[2:]))
+
+    def _small_cap(self, hsv, center, size):
+        # Chỉ tìm màu nhạt quanh lõi xanh đã thấy, tránh nới ngưỡng toàn ảnh.
+        x, y = np.rint(center).astype(int)
+        pad = int(size)
+        left, top = max(0, x-pad), max(0, y-pad)
+        roi = hsv[top:y+pad, left:x+pad]
+        mask = cv2.inRange(roi, (self.hue-15, max(52, int(.74*self.sat)), 50),
+                           (self.hue+15, 255, 255))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        for blob in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            if cv2.pointPolygonTest(blob, (float(x-left), float(y-top)), False) < 0:
+                continue
+            (cx, cy), (u, v), angle = cv2.minAreaRect(blob)
+            if (size <= max(u, v) <= 1.5*size and min(u, v) >= 5
+                    and max(u, v) > 1.5*min(u, v) and cv2.contourArea(blob) >= .55*u*v):
+                return (cx+left, cy+top), (u, v), angle, cv2.contourArea(blob)
+        return None
+
+    @staticmethod
+    def _full_shaft(hsv, center, axis, size, width, *, distant):
+        """Đo dọc thân trên ảnh hiện tại, kể cả khi mép nắp lệch trục bút."""
+        normal = np.array([-axis[1], axis[0]])
+        offsets = np.linspace(-.24, .24, 9) if distant else np.linspace(-.12, .12, 7)
+        rays = axis + offsets[:, None]*normal
+        if distant:
+            rays = np.vstack((rays, -rays))
+        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+        along = np.linspace(.62, 2.62, 21)
+        cross = np.array([-.84, -.21, 0., .21, .84])
+        grid = (center + rays[:, None, None]*along[None, :, None, None]*size
+                + normal*cross[None, None, :, None]*width)
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(axis=2)
+        samples = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+        values = samples[..., 2].astype(float)
+        inside = values[:, :, 1:4]
+        neutral = (samples[:, :, 1:4, 1] <= (40 if distant else 50))
+        neutral &= inside >= (120 if distant else 78)
+        core = valid & (neutral.sum(axis=2) >= 2)
+        delta = inside.mean(axis=2)[:, :, None] - values[:, :, [0, 4]]
+        # Khi ở xa, cần dải trắng sáng hơn nền cả hai bên. Không suy diễn
+        # từ riêng màu xanh vì nắp bút bi cũng có thể có cùng màu.
+        if distant:
+            # Khi thân chạm trắng tuyệt đối, hai mép vẫn phải phân biệt
+            # được với nền. Nền cũng cháy trắng thì bỏ qua.
+            margin = np.where(inside.mean(axis=2) >= 245, 7, 15)
+            edges = (delta > margin[:, :, None]).all(axis=2)
+        else:
+            edges = (np.abs(delta) > 10).all(axis=2)
+            edges |= np.ptp(inside, axis=2) >= 22
+        gaps = ~core[:, 1:] & ~core[:, :-1]
+        stop = np.where(gaps.any(axis=1), gaps.argmax(axis=1), len(along))
+        visible = core & (np.arange(len(along)) < stop[:, None])
+        good = edges & visible
+        count = good.sum(axis=1)
+        eligible = (visible[:, :6].sum(axis=1) >= 5) & (count >= (11 if distant else 12))
+        eligible &= good[:, 12:].sum(axis=1) >= 3
+        if not eligible.any():
+            return None
+        if distant and eligible[:len(offsets)].any() and eligible[len(offsets):].any():
+            return None
+        best = int(np.argmax(eligible * (count + .4*visible.sum(axis=1))))
+        rows = np.flatnonzero(good[best])
+        # Hai đốm sáng rời ở cuối không đủ để nối thân qua một khoảng trống.
+        if rows[-2]-rows[-3] > 2:
+            rows = rows[:-2]
+        elif rows[-1]-rows[-2] > 2:
+            rows = rows[:-1]
+        return rays[best], along[rows[-1]]
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
@@ -734,12 +819,27 @@ class CappedPen:
         edge_candidate = None
         shifted = None
         other_pen = False
+        # Chỉ tìm nắp nhỏ sau khi đã thấy đúng bút ở kích thước thường.
+        allow_small = self.confirmed is not None and self.profile is not None
+        area_min = .003*self.length**2
+        if allow_small:
+            area_min = min(area_min, max(40, .0008*self.length**2))
         blobs = [(cv2.minAreaRect(c), area)
                  for c in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
-                 if (area := cv2.contourArea(c)) >= .003*self.length**2]
+                 if (area := cv2.contourArea(c)) >= area_min]
         for (pt, (u, v), angle), area in blobs:
             size, width = max(u, v), min(u, v)
-            if not .12*self.length < size < 1.20*self.length or not 1.45*width < size < 5*width:
+            small = size <= .12*self.length or area < .003*self.length**2
+            if (small and allow_small and 13 <= size < .14*self.length
+                    and (width < 5 or size < .075*self.length or area < .55*size*width)):
+                refined = self._small_cap(hsv, pt, size)
+                if refined is not None:
+                    pt, (u, v), angle, area = refined
+                    size, width = max(u, v), min(u, v)
+            if small and not (allow_small and max(14, .075*self.length) <= size < .17*self.length
+                              and width >= 5 and area >= .55*size*width):
+                continue
+            if size >= 1.20*self.length or not 1.45*width < size < 5*width:
                 continue
             large = size >= .72*self.length
             if large and not (self.scale_delta and self.confirmed is not None
@@ -759,13 +859,31 @@ class CappedPen:
             # Nắp nhòe khi lia nhanh chỉ được nới ngưỡng ở gần mốc vừa thấy.
             if area < (.46 if near else .52)*size*width:
                 continue
-            if (self.scale_delta and len(blobs) > 1 and
+            if (len(blobs) > 1 and
                     self._second_tip(center, axis, size, width, (rect for rect, _ in blobs))):
                 other_pen = True
                 continue
             continuity = (near and self.dual_contrast and self.profile is not None
                           and self.sat > 72 and 0 <= now-self.confirmed < .20)
-            shaft = self._shaft(hsv, center, axis, size, width, continuity=continuity, near=near)
+            if small:
+                shaft = self._full_shaft(hsv, center, axis, size, width, distant=True)
+                if shaft is None:
+                    continue
+            else:
+                shaft = self._shaft(hsv, center, axis, size, width, continuity=continuity, near=near)
+                if (near and self.profile is not None and self.conflict is None and not large
+                        and (shaft is None or shaft[1] < 2.17)
+                        and 1.9*width < size < 4.3*width
+                        and abs(axis @ self.last[3]) > .91 and now-self.confirmed < .2
+                        and (shaft is None or shaft[0] @ self.last[3] > .85)):
+                    forward = axis if axis @ self.last[3] > 0 else -axis
+                    longer = self._full_shaft(hsv, center, forward, size, width, distant=False)
+                    if longer is not None and (shaft is None or longer[1] > shaft[1]):
+                        shaft = longer
+            if small and near and self._blue_tail(hsv, center, shaft[0], size, width):
+                # Đổi bút ngay tại chỗ vẫn phải kiểm tra đầu xanh bị lóa.
+                other_pen = True
+                continue
             if large and shaft is None:
                 continue
             bounds = np.array(hsv.shape[1::-1])
@@ -809,8 +927,10 @@ class CappedPen:
             candidate = center, size, width, axis, end, near
             # Khi bút lùi xa, vân thân mờ dần. Kiểm tra độ trung tính
             # ngay sau nắp để loại ruột xanh trong suốt trên nền sáng.
-            if (self.scale_delta and self.confirmed is not None and not near
-                    and size < .30*self.length and not self._white_neck(hsv, center, axis, size, width)):
+            if (self.confirmed is not None and not near and size < .30*self.length
+                    and (not self._white_neck(hsv, center, axis, size, width)
+                         or self._blue_tail(hsv, center, axis, size, width)
+                         or self._blue_tail(hsv, center, -axis, size, width))):
                 continue
             if outside:
                 if not self._identity(hsv, candidate):
@@ -825,6 +945,12 @@ class CappedPen:
                     continue
             if clipped:
                 edge_candidate = candidate
+            # Vệt lóa có thể chia một nắp thành hai lõi xanh. Hai lần
+            # đo lại trùng tâm và cùng trục chỉ là một ứng viên.
+            if small and any(np.linalg.norm(center-prev[0]) < .4*min(width, prev[2])
+                             and .8 < size/prev[1] < 1.25 and axis @ prev[3] > .92
+                             for prev in candidates):
+                continue
             candidates.append(candidate)
         # Không để nhánh chịu nhòe hoặc che khuất vẽ lại đúng cây bút
         # vừa bị loại. Vẫn nhận bút trắng riêng có đủ bằng chứng.
@@ -854,6 +980,9 @@ class CappedPen:
             point = candidates[0][0]
             previous, radius, others = self.conflict
             distance = np.linalg.norm(point-previous)
+            if (candidates[0][1] < .17*self.length
+                    and (distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others))):
+                return None
             if not self._identity(hsv, candidates[0]):
                 return None
             if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
