@@ -7,6 +7,50 @@ class CappedPen:
     @classmethod
     def create(cls, patch, selection=None):
         upright = patch if patch.shape[0] > patch.shape[1] else patch.transpose(1, 0, 2)
+        original = cls._from_patch(upright, selection)
+        if original is not None and (original.scale_delta or original.cap_delta):
+            return original
+        # Khi ô chọn dư nền, dải đầu tiên có thể nằm bên ngoài nắp.
+        # Chỉ căn mẫu một lần, không thay ô gốc dùng để xác minh vị trí.
+        h, w = upright.shape[:2]
+        if h < 75 or w < 9 or h < 2.5*w:
+            return original
+        hsv = cv2.cvtColor(upright, cv2.COLOR_BGR2HSV)
+        blue = cv2.inRange(hsv, (97, 96, 36), (130, 255, 255))
+        blue = cv2.morphologyEx(blue, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        contours = cv2.findContours(blue, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+        parts = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) >= .018*h*w]
+        if len(parts) != 1:
+            return original
+        x, y, width, length = parts[0]
+        if y+length/2 > h/2:
+            upright = upright[::-1]
+            hsv = hsv[::-1]
+            y = h-y-length
+        if not (.035*h <= y <= .22*h and .22*h <= length <= .4*h
+                and width >= .22*w and 1.65*width < length < 4.6*width):
+            return original
+        start = max(0, y-length//12)
+        stop = min(h, start+round(3.15*length))
+        body = hsv[start+(stop-start)//2:stop-(stop-start)//10, x:x+width]
+        white = (body[..., 1] < 48) & (body[..., 2] > 120)
+        columns = np.flatnonzero(white.mean(axis=0) > .55)
+        if len(columns) < .35*width:
+            return original
+        center = x+int(np.median(columns))
+        radius = min(round(.75*width), (stop-start)//8)
+        crop = upright[start:stop, max(0, center-radius):center+radius]
+        refined = cls._from_patch(crop, selection)
+        if refined is None or not refined.scale_delta:
+            return original
+        # Nền trắng phẳng sau một mảng xanh không phải là thân bút.
+        if np.ptp(refined.profile[1:-1]) < 16:
+            return original
+        refined.aligned_cap = True
+        return refined
+
+    @classmethod
+    def _from_patch(cls, upright, selection):
         h, w = upright.shape[:2]
         if h < 75 or w < 9 or h < 4*w:
             return None
@@ -65,7 +109,7 @@ class CappedPen:
                     box = (x+left, y, x+right, b)
                 else:
                     box = (x, y+left, r, y+right)
-                fitted = cls.create(upright[:, left:right], box)
+                fitted = cls._from_patch(upright[:, left:right], box)
                 if fitted is not None:
                     fitted.fitted = True
                     choices.append(fitted)
@@ -155,6 +199,7 @@ class CappedPen:
         self.cap_seen = None
         self.bridged = False
         self.cap_delta = 0.
+        self.aligned_cap = False
         self.scale_delta = 0.
         self.model_hint = None
         self.first_image = None
@@ -250,6 +295,29 @@ class CappedPen:
             return np.array([(x+r)/2, (y+b)/2]) - center
         return None
 
+    @staticmethod
+    def _shaded_body(rays, direction, along, samples, valid, values):
+        """Tay che giữa thân nhỏ. Hai phần lộ ra phải có cùng vệt sáng ngang."""
+        core = valid[:, :, 1:4] & (samples[:, :, 1:4, 1] < 40)
+        core &= values[:, :, 1:4] >= 58
+        slope = values[:, :, 3] - values[:, :, 1]
+        # Thử cả hai phía sáng khi xoay bút. Phải thấy thân ngay sau nắp
+        # và sát đuôi trên cùng một tia, không kéo dài theo ô cũ.
+        stripes = core.all(axis=2) & (np.abs(slope) >= 18)
+        stripes &= (rays @ direction > .9)[:, None]
+        for sign in (1, -1):
+            same = stripes & (sign*slope > 0)
+            good = (same[:, :6].sum(axis=1) >= 3) & (same[:, 13:].sum(axis=1) >= 5)
+            if good.any():
+                best = int(np.argmax(good * same.sum(axis=1)))
+                # Bỏ đốm sáng trên nền tách khỏi cụm đuôi bút.
+                tail = np.flatnonzero(same[best, 13:]) + 13
+                runs = np.split(tail, np.flatnonzero(np.diff(tail) > 2)+1)
+                cluster = max(runs, key=len)
+                if len(cluster) >= 4:
+                    return rays[best], along[cluster[-1]]
+        return None
+
     def _scale_body(self, direction, toward, rays, along, valid, samples, mid, values):
         """Đo thân tối trên nền sáng từ phía sáng của nắp hai tông."""
         # Tìm dải trung tính liên tục, hai biên tương phản với nền.
@@ -271,7 +339,11 @@ class CappedPen:
         if scores[best] < (8 if toward is not None else 10):
             return None
         rows = np.flatnonzero(good[best])
-        if rows[0] > 4 or along[rows[-1]] < 1.55:
+        # Độ sáng của phần thân sát nắp có thể trùng với nền. Chỉ bỏ qua biên
+        # đầu khi phần lõi liền mạch và hai biên phía sau đều rõ.
+        solid = (self.aligned_cap and rows[0] <= 7 and len(rows) >= 13
+                 and core[best, :rows[-1]+1].all())
+        if (rows[0] > 4 and not solid) or along[rows[-1]] < 1.55:
             return None
         return rays[best], along[rows[-1]]
 
@@ -312,6 +384,11 @@ class CappedPen:
                     measured = self._scale_body(direction, toward, rays, along, valid, samples, mid, values)
                     if measured is not None:
                         return measured
+                    if (self.aligned_cap and near and size < .30*self.length
+                            and (toward is None or toward @ direction > 0)):
+                        partial = self._shaded_body(rays, direction, along, samples, valid, values)
+                        if partial is not None:
+                            return partial
             if large:
                 return None
             toward = None
