@@ -200,6 +200,7 @@ class CappedPen:
         self.bridged = False
         self.cap_delta = 0.
         self.aligned_cap = False
+        self.far_ready = False
         self.after_block = False
         self.scale_delta = 0.
         self.model_hint = None
@@ -862,6 +863,84 @@ class CappedPen:
         end = along[rows[-1] if rows[-1]-rows[-2] <= 2 else rows[-2]]
         return ray, np.clip(end, span-.12, span+.12)
 
+    def _distant_body(self, hsv, now, blobs):
+        """Nắp nhỏ dễ mất trục khi lóa. Đo lại thân trên ảnh mới quanh nắp."""
+        if (not self.scale_delta or self.pose is None or self.profile is None
+                or self.conflict is not None or not self.far_ready or self.length < 150):
+            return None
+        size, _, previous = self.pose
+        if size > .17*self.length or not 0 < now-self.confirmed < 1.12:
+            return None
+        # Chỉ xét một cụm nắp. Lõi xanh có thể bị tách bởi vệt phản chiếu.
+        pieces = [(np.array(pt), max(dims), area) for (pt, dims, _), area in blobs
+                  if min(dims) >= 3 and min(pt) >= 11 and area >= .08*size**2]
+        if not pieces:
+            radius = min(.65*self.length, (3+5*(now-self.confirmed))*size)
+            x0, y0 = np.maximum(0, previous-radius).astype(int)
+            x1, y1 = np.minimum(hsv.shape[1::-1], previous+radius).astype(int)
+            mask = cv2.inRange(hsv[y0:y1, x0:x1], (self.hue-13, 56, 54), (self.hue+13, 255, 255))
+            for g in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+                area = cv2.contourArea(g)
+                if area < .055*size**2:
+                    continue
+                pt, dims, _ = cv2.minAreaRect(g)
+                if min(dims) >= 4 and min(pt[0]+x0, pt[1]+y0) > 10:
+                    pieces.append((np.array(pt)+[x0, y0], max(dims), area))
+        if not pieces or len(pieces) > 3:
+            return None
+        center = np.average([p for p, _, _ in pieces], axis=0, weights=[a for _, _, a in pieces])
+        cap = max(d for _, d, _ in pieces)
+        if (not .29*size < cap < 1.72*size or sum(a for _, _, a in pieces) < .061*size**2
+                or any(np.linalg.norm(p-center) > .7*size for p, _, _ in pieces)
+                or np.linalg.norm(center-previous) > (2.4 + 5*(now-self.confirmed))*size):
+            return None
+        ref = np.clip(.45*size+.55*cap, .087*self.length, .112*self.length)
+        angles = np.arange(48)*np.pi/24
+        rays = np.column_stack((np.cos(angles), np.sin(angles)))
+        side = np.column_stack((-rays[:, 1], rays[:, 0]))
+        along = np.linspace(.49, 2.69, 23)
+        grid = center + ref*(rays[:, None, None]*along[None, :, None, None]
+                             + side[:, None, None]*np.array([-.44, -.11, 0., .11, .44])[None, None, :, None])
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(axis=2)
+        samples = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+        value = samples[..., 2].astype(float)
+        core = value[:, :, 1:4]
+        white = (samples[:, :, 1:4, 1] < 51) & (core > 149)
+        visible = valid & (white.sum(axis=2) >= 2)
+        contrast = core.mean(axis=2)-value[:, :, [0, 4]].max(axis=2)
+        edge = visible & (contrast > 10)
+        eligible = ((visible[:, :7].sum(axis=1) >= 3) & (edge[:, :9].sum(axis=1) >= 2)
+                    & (edge[:, 9:].sum(axis=1) >= 2) & (edge.sum(axis=1) >= 6)
+                    & (visible.sum(axis=1) >= 8))
+        # Lúc ngón tay che đoạn sát nắp, đòi hỏi hai biên dài phía đuôi.
+        eligible |= ((edge.sum(axis=1) >= 11) & (edge[:, :10].sum(axis=1) >= 1)
+                     & (edge[:, 12:].sum(axis=1) >= 5))
+        if not eligible.any():
+            return None
+        score = eligible*(edge.sum(axis=1) + .5*visible.sum(axis=1))
+        best = score.argmax()
+        axis = rays[best]
+        if np.any((score >= .85*score[best]) & (rays @ axis < .80)):
+            return None
+        width = .48*ref
+        if (self._blue_tail(hsv, center, axis, ref, width)
+                or self._blue_tail(hsv, center, -axis, ref, width)):
+            return None
+        rows = np.flatnonzero(edge[best])
+        # Không nối hai mảng sáng nếu đoạn giữa trùng nền thấy cạnh thân.
+        missing = ~visible[best, rows[0]:rows[-1]+1]
+        if np.any(missing[:-2] & missing[1:-1] & missing[2:]):
+            gap = samples[best, rows[0]:rows[-1]+1, 2, 1:][missing].astype(float)
+            bg = samples[best, rows][:, [0, 4], 1:].mean(axis=(0, 1))
+            if (np.abs(gap-bg).max(axis=1) > 13).sum() < 2:
+                return None
+        end = along[rows[-1] if rows[-1]-rows[-2] <= 2 else rows[-2]]
+        if end < 1.36:
+            return None
+        return center, ref, width, axis, end, True
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
@@ -1109,6 +1188,8 @@ class CappedPen:
         hit = self._blurred(hsv, now)
         if hit is None and self.body_ref is not None:
             hit = self._sweep(hsv, now)
+        if hit is None:
+            hit = self._distant_body(hsv, now, blobs)
         return hit
 
     def _sweep(self, hsv, now):
@@ -1201,6 +1282,7 @@ class CappedPen:
 
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.far_ready = False
             self.after_block = True
             self.body_ref = self.body_hit = None
             self.warning_ok = False
@@ -1241,6 +1323,7 @@ class CappedPen:
             return None
         if end >= 1.18 and not self.bridged:
             self.conflict = None
+            self.far_ready = end >= 1.65
             self.pose = size, axis, center
             self.cap_seen = self.confirmed = now
             self.anchor = center, size, width, axis

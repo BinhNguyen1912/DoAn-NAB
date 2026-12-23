@@ -348,6 +348,16 @@ class MotionOverlay:
                     and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
                 self.ends.during_switch(frame, now, fresh)
                 hit = self.edge.check(frame, now, fresh, True)
+                if hit is None:
+                    box = self.ends.switch_box(frame, now, fresh)
+                    if box is not None:
+                        x, y, r, b = box
+                        hue = int(self.ends.hue)
+                        roi = cv2.cvtColor(frame[y:b, x:r], cv2.COLOR_BGR2HSV)
+                        mask = np.zeros(frame.shape[:2], bool)
+                        mask[y:b, x:r] = cv2.inRange(roi, (hue-16, 42, 45), (hue+16, 255, 255)) > 0
+                        if mask.any():
+                            hit = box, mask
                 self.reason = 'pen_warning' if hit else 'blocked'
                 return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
             if blocked or face_block or model_switch or self.reason == 'stale':
