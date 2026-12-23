@@ -200,6 +200,7 @@ class CappedPen:
         self.bridged = False
         self.cap_delta = 0.
         self.aligned_cap = False
+        self.after_block = False
         self.scale_delta = 0.
         self.model_hint = None
         self.first_image = None
@@ -740,7 +741,7 @@ class CappedPen:
         return None
 
     @staticmethod
-    def _full_shaft(hsv, center, axis, size, width, *, distant):
+    def _full_shaft(hsv, center, axis, size, width, *, distant, near=False):
         """Đo dọc thân trên ảnh hiện tại, kể cả khi mép nắp lệch trục bút."""
         normal = np.array([-axis[1], axis[0]])
         offsets = np.linspace(-.24, .24, 9) if distant else np.linspace(-.12, .12, 7)
@@ -779,6 +780,33 @@ class CappedPen:
         count = good.sum(axis=1)
         eligible = (visible[:, :6].sum(axis=1) >= 5) & (count >= (11 if distant else 12))
         eligible &= good[:, 12:].sum(axis=1) >= 3
+        if distant and not eligible.any():
+            # Ngón tay có thể cắt ngang thân nhỏ. Chỉ nối nếu thấy hai
+            # đoạn sáng có hai biên, cùng trục, ngăn bởi vùng tối ở giữa.
+            stripe = edges & core & (inside.mean(axis=2) >= 155)
+            pair = stripe[:, :-1] & stripe[:, 1:]
+            head = pair[:, :5].any(axis=1)
+            tail = pair[:, 13:] & pair[:, 12:-1]
+            shadow = valid[:, 4:14] & (inside[:, 4:14].mean(axis=2) < 145)
+            # Khoảng hở cùng màu với nền tối không chứng minh có tay che.
+            if not near:
+                # So với nền dọc hai bên phần thân sáng. Tay có thể
+                # rộng hơn cả lát cắt ngay tại nơi bị che.
+                sat = samples[:, :, :, 1].astype(float)
+                shade = sat[:, 4:14, 1:4].mean(axis=2)
+                bg_sat = sat[:, :, [0, 4]].mean(axis=2)
+                weight = stripe.sum(axis=1, keepdims=True).clip(min=1)
+                baseline = (bg_sat*stripe).sum(axis=1, keepdims=True)/weight
+                background = values[:, :, [0, 4]].mean(axis=2)
+                brightness = (background*stripe).sum(axis=1, keepdims=True)/weight
+                shadow &= (shade >= 22) & ((np.abs(shade-baseline) >= 12)
+                                           | (np.abs(inside[:, 4:14].mean(axis=2)-brightness) >= 12))
+            eligible = head & (tail.sum(axis=1) >= 2) & (stripe.sum(axis=1) >= 9)
+            eligible &= (shadow[:, :-1] & shadow[:, 1:]).any(axis=1)
+            if eligible.any():
+                good = stripe
+                count = stripe.sum(axis=1)
+                visible = core
         if not eligible.any():
             return None
         if distant and eligible[:len(offsets)].any() and eligible[len(offsets):].any():
@@ -791,6 +819,48 @@ class CappedPen:
         elif rows[-1]-rows[-2] > 2:
             rows = rows[:-1]
         return rays[best], along[rows[-1]]
+
+    def _turning(self, hsv, center, size, now):
+        """Khi nắp nhòe, đo hướng mới từ dải thân trắng thay vì trục vệt xanh."""
+        if self.last is None or self.conflict is not None or not 0 < now-self.confirmed < .16:
+            return None
+        _, previous, ref, axis, span = self.last
+        if (span < 1.65 or ref < .18*self.length or not .5*ref < size < 1.10*ref
+                or np.linalg.norm(center-previous) > 1.35*ref):
+            return None
+        normal = np.array([-axis[1], axis[0]])
+        angles = np.linspace(-1.25, 1.25, 31)[:, None]
+        rays = np.cos(angles)*axis + np.sin(angles)*normal
+        normals = np.column_stack((-rays[:, 1], rays[:, 0]))
+        along = np.linspace(.53, 2.58, 22)
+        across = np.array([-.38, -.08, 0., .08, .38])
+        grid = (center + rays[:, None, None]*along[None, :, None, None]*ref
+                + normals[:, None, None]*across[None, None, :, None]*ref)
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(axis=2)
+        samples = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+        values = samples[..., 2].astype(float)
+        core = values[:, :, 1:4]
+        white = (samples[:, :, 1:4, 1] < 46) & (core > 155)
+        visible = valid & (white.sum(axis=2) >= 2)
+        delta = core.mean(axis=2)[:, :, None] - values[:, :, [0, 4]]
+        good = visible & (delta.min(axis=2) > 12)
+        ok = (good[:, :7].sum(axis=1) >= 3) & (good[:, 11:].sum(axis=1) >= 3)
+        ok &= (good.sum(axis=1) >= 10) & (visible[:, :16].sum(axis=1) >= 12)
+        # Đuôi xòe quạt do nhòe. Cần lõi trắng sát nắp và thân sáng
+        # tiếp nối, chỉ dùng tạm trong cửa sổ xác nhận ngắn.
+        if not ok.any():
+            bright = visible[:, :7] & (core[:, :7].mean(axis=2) > 183)
+            ok = (bright.sum(axis=1) >= 5) & (good[:, :9].sum(axis=1) >= 6)
+            ok &= (visible[:, :14].sum(axis=1) >= 11) & visible[:, 11:14].any(axis=1)
+        if not ok.any():
+            return None
+        best = int(np.argmax(ok * (good.sum(axis=1) + .3*visible.sum(axis=1))))
+        ray = rays[best]
+        rows = np.flatnonzero(good[best])
+        end = along[rows[-1] if rows[-1]-rows[-2] <= 2 else rows[-2]]
+        return ray, np.clip(end, span-.12, span+.12)
 
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -839,6 +909,21 @@ class CappedPen:
             if small and not (allow_small and max(14, .075*self.length) <= size < .17*self.length
                               and width >= 5 and area >= .55*size*width):
                 continue
+            # Một nắp duy nhất còn gần vị trí cũ, bị nhòe khi xoay.
+            if (not small and self.last is not None and self.scale_delta
+                    and self.profile is not None and size < 1.95*width
+                    and area >= .55*size*width
+                    and sum(a >= .10*area for _, a in blobs) == 1):
+                turn = self._turning(hsv, np.array(pt), size, now)
+                if turn is not None:
+                    ref = self.last[2]
+                    if (self._blue_tail(hsv, np.array(pt), turn[0], ref, width)
+                            or self._blue_tail(hsv, np.array(pt), -turn[0], ref, width)):
+                        other_pen = True
+                        continue
+                    edge_candidate = np.array(pt), ref, min(width, .51*ref), *turn, True
+                    candidates.append(edge_candidate)
+                    continue
             if size >= 1.20*self.length or not 1.45*width < size < 5*width:
                 continue
             large = size >= .72*self.length
@@ -866,7 +951,7 @@ class CappedPen:
             continuity = (near and self.dual_contrast and self.profile is not None
                           and self.sat > 72 and 0 <= now-self.confirmed < .20)
             if small:
-                shaft = self._full_shaft(hsv, center, axis, size, width, distant=True)
+                shaft = self._full_shaft(hsv, center, axis, size, width, distant=True, near=near)
                 if shaft is None:
                     continue
             else:
@@ -880,7 +965,15 @@ class CappedPen:
                     longer = self._full_shaft(hsv, center, forward, size, width, distant=False)
                     if longer is not None and (shaft is None or longer[1] > shaft[1]):
                         shaft = longer
-            if small and near and self._blue_tail(hsv, center, shaft[0], size, width):
+            # Kiểm tra cả khi đo lại theo trục thông thường. Nắp bút bi
+            # có thể trùng vị trí cũ hoặc quay ngược lúc hai bút giao nhau.
+            if (not near and self.scale_delta and self.pose is not None and len(blobs) > 1
+                    and shaft and shaft[1] < 1.65 and shaft[0] @ self.pose[1] < -.8):
+                other_pen = True
+                continue
+            check_tip = ((small and near) or (self.scale_delta and self.confirmed is not None
+                         and (size < 1.95*width or (not near and size >= .30*self.length))))
+            if check_tip and shaft and self._blue_tail(hsv, center, shaft[0], size, width):
                 # Đổi bút ngay tại chỗ vẫn phải kiểm tra đầu xanh bị lóa.
                 other_pen = True
                 continue
@@ -1108,6 +1201,7 @@ class CappedPen:
 
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.after_block = True
             self.body_ref = self.body_hit = None
             self.warning_ok = False
             self.anchor = self.pending = self.last = self.hit = None
@@ -1122,6 +1216,7 @@ class CappedPen:
         self.bridged = False
         if self.first_image is None:
             self.first_image = now
+        resume, self.after_block = self.after_block, False
         p = self._locate(frame, now)
         self.hit = None
         if p is None:
@@ -1132,6 +1227,13 @@ class CappedPen:
             return self.hit
         center, size, width, axis, end, near = p
         old, self.pending = self.pending, None
+        # Sau một ảnh bị chặn, chỉ nhận ngay nếu ảnh mới tự xác nhận
+        # được nắp và cả thân rất gần tư thế đã đo. Không dùng ô cũ.
+        if (resume and not near and self.scale_delta and self.pose is not None and self.conflict is None
+                and not self.bridged and end >= 1.9 and size >= .2*self.length and 0 < now-self.confirmed < .1):
+            ref, direction, point = self.pose
+            near = (.85*ref < size < 1.16*ref and direction @ axis > .45
+                    and np.linalg.norm(point-center) < .85*ref)
         if not near and not (old and 0 < now-old[0] < .18 and np.linalg.norm(center-old[1]) < size
                              and .65 < size/old[2] < 1.45):
             self.anchor = self.last = None
@@ -1158,6 +1260,13 @@ class CappedPen:
                 end = length/(.7*size + .3*self.last[2])
             end = max(end, self.last[4]-.29)
             size = .7*size + .3*self.last[2]
+        if (near and self.last is not None and self.scale_delta and not self.bridged
+                and 0 < now-self.last[0] < .12 and .15 < axis @ self.last[3] < .98
+                and min(end, self.last[4]) >= 1.4 and .74 < size/self.last[2] < 1.30):
+            # Ổn định chiều dài dọc bút, không làm trễ góc xoay và tâm nắp.
+            previous = (self.last[4]+.58)*self.last[2]
+            length = np.clip((end+.58)*size, .92*previous, 1.08*previous)
+            end = np.clip(length/size-.58, end-.25, min(end+.32, 2.65))
         self.last = now, center, size, axis, end
         normal = np.array([-axis[1], axis[0]])
         corners = [center + a*axis*size + b*normal*width for a in (-.54, end+.04) for b in (-.54, .54)]
