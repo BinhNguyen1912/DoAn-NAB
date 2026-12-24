@@ -68,6 +68,7 @@ class CappedPen:
                         ((tip[:n], color[:n]), (tip[-n:], color[-n:]))]
                 if min(map(len, ends)) >= .4*n*tip.shape[1]:
                     delta = float(np.median(ends[1])-np.median(ends[0]))
+                    obj.dim_delta = delta
                     if obj.dual_contrast and obj.sat > 72:
                         obj.cap_delta = delta
                     elif not obj.dual_contrast and abs(delta) >= 20:
@@ -198,6 +199,8 @@ class CappedPen:
         self.conflict = self.pose = self.veto_pair = None
         self.cap_seen = None
         self.bridged = False
+        self.covered_conflict = self.other_tip_at = None
+        self.dim_delta = 0.
         self.cap_delta = 0.
         self.aligned_cap = False
         self.far_ready = False
@@ -941,6 +944,69 @@ class CappedPen:
             return None
         return center, ref, width, axis, end, True
 
+    def _dim_pen(self, hsv, now, blobs=()):
+        """Tìm lại thân tối bằng hai dải nắp và hai cạnh trên cùng ảnh."""
+        ink = cv2.inRange(hsv, (self.hue-15, self.sat, 24), (self.hue+15, 255, 255))
+        ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        parts = [c for c in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+                 if cv2.contourArea(c) >= .003*self.length**2]
+        if len(parts) != 1:
+            return None
+        if any(cv2.pointPolygonTest(parts[0], rect[0], False) < 0 for rect, _ in blobs):
+            return None
+        (x, y), (u, v), angle = cv2.minAreaRect(parts[0])
+        size, width = max(u, v), min(u, v)
+        # Nắp rất lớn vẫn phải qua bước xác minh cận cảnh của _locate.
+        if (not .16*self.length < size < .72*self.length or not 1.67*width < size < 4.55*width
+                or cv2.contourArea(parts[0]) < .46*size*width):
+            return None
+        center = np.array([x, y])
+        theta = np.deg2rad(angle + (90 if v > u else 0))
+        axis = self._cap_direction(hsv, center, np.array([np.cos(theta), np.sin(theta)]),
+                                   size, width, self.dim_delta)
+        if axis is None:
+            return None
+        near = (self.last is not None and 0 <= now-self.last[0] < .20
+                and np.linalg.norm(center-self.last[1]) < 1.35*size
+                and .58 < size/self.last[2] < 1.65)
+        # Tìm trục chịu được sai lệch góc của nắp bị nhòe khi xoay.
+        normal = np.array([-axis[1], axis[0]])
+        rays = axis + np.linspace(-.20, .20, 7)[:, None]*normal
+        along = np.linspace(.62, 2.64, 24)
+        cross = np.array([-.88, -.16, 0., .16, .88])[:, None]*normal*width
+        points = center + rays[:, None, None]*along[None, :, None, None]*size + cross
+        x, y = np.rint(points).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        samples = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+        val = samples[..., 2].astype(float)
+        core = val[:, :, 1:4].mean(axis=2)
+        # Mức sáng tham chiếu lấy ở phần thân ngay sau nắp, không học từ tay.
+        level = np.median(core[:, :5], axis=1, keepdims=True)
+        neutral = (samples[:, :, 1:4, 1] <= 45).sum(axis=2) >= 2
+        same = (np.abs(core-level) < .32*level) & (level >= 50) & (level < self.brightness+6)
+        borders = abs(core[..., None]-val[:, :, [0, 4]]) > 10
+        borders |= samples[:, :, [0, 4], 1] > 51
+        edges = borders.all(axis=2)
+        body = valid.all(axis=2) & neutral & same
+        good = body & edges
+        # Hai lát cắt mất liên tiếp kết thúc thân, không nối tiếp vào nền.
+        gap = ~body[:, 1:] & ~body[:, :-1]
+        good[:, 1:] &= ~np.maximum.accumulate(gap, axis=1)
+        # Nền xám có thể cùng độ sáng. Dừng khi mất cả hai mép kéo dài.
+        flat = ~borders.any(axis=2)
+        gap = flat[:, :-3] & flat[:, 1:-2] & flat[:, 2:-1] & flat[:, 3:]
+        good[:, 3:] &= ~np.maximum.accumulate(gap, axis=1)
+        counts = good.sum(axis=1) * (good[:, :7].sum(axis=1) >= 2)
+        best = int(np.argmax(counts))
+        if counts[best] < (8 if near else 11):
+            return None
+        axis = rays[best]
+        if self._blue_tail(hsv, center, axis, size, width):
+            return None
+        end = along[np.flatnonzero(good[best])[-1]]
+        return center, size, width, axis, end, near
+
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
@@ -1124,6 +1190,26 @@ class CappedPen:
                              for prev in candidates):
                 continue
             candidates.append(candidate)
+        dim = None
+        # Chỉ xét xung đột khi đã biết vị trí thân bút gốc dưới tay.
+        if (not split and not other_pen and self.conflict is self.covered_conflict
+                and self.confirmed is not None
+                and abs(self.dim_delta) >= 20 and not self.backlit
+                and (not candidates or len(candidates) == 1 and candidates[0][4] < 2.1)):
+            dim = self._dim_pen(hsv, now, blobs)
+            if dim is not None:
+                if not candidates or (np.linalg.norm(dim[0]-candidates[0][0]) < .55*dim[1]
+                                      and dim[1]*dim[4] > candidates[0][1]*candidates[0][4]):
+                    candidates = [dim]
+        # Khi đã thấy hai đầu xanh, một ảnh nhòe mất đầu thứ hai
+        # không đủ để nhận lại bằng một đoạn thân ngắn.
+        if other_pen:
+            self.other_tip_at = now
+        if (self.other_tip_at is not None and 0 <= now-self.other_tip_at < .18
+                and abs(self.dim_delta) >= 20 and len(candidates) == 1 and not split
+                and not candidates[0][-1] and candidates[0][4] < 1.65):
+            self.body_ref = None
+            return None
         # Không để nhánh chịu nhòe hoặc che khuất vẽ lại đúng cây bút
         # vừa bị loại. Vẫn nhận bút trắng riêng có đủ bằng chứng.
         if other_pen and not candidates:
@@ -1155,7 +1241,13 @@ class CappedPen:
             if (candidates[0][1] < .17*self.length
                     and (distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others))):
                 return None
-            if not self._identity(hsv, candidates[0]):
+            if candidates[0] is dim:
+                # Chỉ xác nhận lại sát tâm gốc và cách xa nắp vừa bị loại.
+                # update vẫn đòi hai ảnh liên tiếp sau khi mất mốc.
+                if (distance > .45*radius or not .72*radius < dim[1] < 1.35*radius
+                        or any(np.linalg.norm(point-pt) < .70*radius for pt in others)):
+                    return None
+            elif not self._identity(hsv, candidates[0]):
                 return None
             if distance > radius or any(np.linalg.norm(point-pt) <= distance for pt in others):
                 if (now-self.confirmed < .20 or self.profile is None or np.ptp(self.profile) < 9
@@ -1178,7 +1270,13 @@ class CappedPen:
             self.bridged = True
             return split[0]
         if candidates:
-            if self._covered(hsv, now, candidates[0][0]) is not None:
+            covered = self._covered(hsv, now, candidates[0][0])
+            if covered is not None:
+                if candidates[0] is dim:
+                    # Vẫn thấy thân của bút gốc. Không để nắp bên cạnh
+                    # tự xác nhận ở khung sau khi mốc theo dõi đã mất.
+                    self.conflict = self.covered_conflict = covered[0], covered[1], [dim[0]]
+                    self.veto_pair = self.conflict
                 self.body_ref = None
                 return None
             # Không gia hạn thời gian xác nhận chỉ bằng đoạn thân cụt.
@@ -1322,7 +1420,7 @@ class CappedPen:
             self.pending = now, center, size
             return None
         if end >= 1.18 and not self.bridged:
-            self.conflict = None
+            self.conflict = self.covered_conflict = None
             self.far_ready = end >= 1.65
             self.pose = size, axis, center
             self.cap_seen = self.confirmed = now
