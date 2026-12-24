@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 
 from src.pen_occlusion import exposed_shaft, hand_over_body, skin_pixels
+from src.pen_support import support
 
 
 class CappedPen:
@@ -199,6 +200,7 @@ class CappedPen:
         return all(part.size and np.count_nonzero(part) >= .25*part.size for part in parts)
 
     def __init__(self, length, color, brightness):
+        self.assist = None
         self.hand_pose = None
         self.anchor = self.origin = self.confirmed = None
         self.value = float(brightness)
@@ -1259,7 +1261,7 @@ class CappedPen:
             return None
         return center, size, width, *shaft, True
 
-    def _locate(self, frame, now):
+    def _locate(self, frame, now, evidence=None):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         minimum = int(np.clip(.5*self.value, 35, 50)) if self.backlit else 50
         ink = cv2.inRange(hsv, (self.hue-15, self.sat, minimum), (self.hue+15, 255, 255))
@@ -1291,8 +1293,11 @@ class CappedPen:
         area_min = .003*self.length**2
         if allow_small:
             area_min = min(area_min, max(40, .0008*self.length**2))
+        contours = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+        if evidence is not None and self.model_hint is not None:
+            evidence.append((hsv, contours))
         blobs = [(cv2.minAreaRect(c), area)
-                 for c in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+                 for c in contours
                  if (area := cv2.contourArea(c)) >= area_min]
         for (pt, (u, v), angle), area in blobs:
             size, width = max(u, v), min(u, v)
@@ -1719,6 +1724,22 @@ class CappedPen:
         return max(0, x), max(0, y), min(frame.shape[1], x+w), min(frame.shape[0], y+h)
 
     def update(self, frame, now, fresh, blocked):
+        evidence = []
+        hit = self._track(frame, now, fresh, blocked, evidence)
+        if blocked:
+            self.assist = None
+        elif fresh:
+            extra = support(self, frame, now, hit, self.assist, *evidence[0]) if evidence else None
+            if (extra is None and evidence and self.assist is not None and self.conflict is None
+                    and 0 < now-self.assist[0] < .19):
+                # Chỉ lưu vị trí để tìm tiếp, tuyệt đối không vẽ lại ô đã mất.
+                extra = (*self.assist[:-1], None)
+            self.assist = extra
+        if self.assist is not None and self.assist[-1] is not None and 0 <= now-self.assist[0] < .09:
+            return self.assist[-1]
+        return hit
+
+    def _track(self, frame, now, fresh, blocked, evidence):
         if blocked:
             self.hand_pose = None
             self.tip_since = None
@@ -1744,7 +1765,7 @@ class CappedPen:
         resume, self.after_block = self.after_block, False
         if self.tip_since is not None and now-self.tip_since >= .28:
             self.tip_since = None
-        p = self._locate(frame, now)
+        p = self._locate(frame, now, evidence)
         self.hit = None
         if p is None:
             self.contrast_sample = None
