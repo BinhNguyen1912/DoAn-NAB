@@ -461,7 +461,10 @@ class Visualizer:
             # `pha` tính theo SỐ BƯỚC VOS (không theo frame hiển thị) — xem `ve_nhip_bam`.
             # 12-12: ô đổi sang 4 GÓC nên chấm phải chạy trong 4 đoạn góc (`bon_goc=True` mặc định)
             # — nếu không nó bay lơ lửng giữa cạnh trống (đã đo bằng ảnh: 15/40 pha).
-            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, self._pha_nhip)
+            # Khi Motion đã xác nhận, giữ bốn góc xanh tĩnh. Chấm chạy làm
+            # góc sáng lên rồi tắt theo nhịp SAM2, nhất là trên bút hẹp.
+            if not motion_confirmed:
+                hud_style.ve_nhip_bam(img, x1, y1, x2, y2, self._pha_nhip)
             # 11-12 (tối, yêu cầu người dùng nguyên văn): *"focus đối tượng là box thôi, bỏ text
             # đối tượng ... gì đi"* ⇒ KHÔNG vẽ chip tên/điểm trên đỉnh ô nữa. Chip đó khiến ô trông
             # như một widget trang trí và đè lên vật khi vật ở nửa trên khung; bản thân ô xanh đã

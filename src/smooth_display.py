@@ -757,6 +757,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     search = None
     misses = 0
     box_smoother = BoxSmoother(tau_ms=box_smooth_tau_ms) if box_smooth_tau_ms and not motion_box else None
+    pen_size = BoxSmoother(tau_ms=95) if motion_box else None
     _truoc_ve = None          # mốc thời gian frame hiển thị trước (để τ không phụ thuộc FPS)
     # Cổng "nghi đổi đối tượng" CÓ NHỚ (21-11) — xem `src/identity_guard.IdentityWatch`.
     # `settle_steps=None` ⇒ giữ mặc định của `IdentityWatch`. Có mặt để `--settle-steps` THẬT SỰ
@@ -1003,6 +1004,17 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         extra["motion_confirmed"] = True
                     if switch and motion is not None and motion.reason in ("panel_switch", "pen_warning") and ve.mask is not None:
                         extra["panel_warning"] = True
+                    if pen_size is not None:
+                        # Không nới ô đã kiểm sát mặt, ô cảnh báo hay ô chưa xác minh.
+                        if (extra.get("motion_confirmed") and motion.reason == "capped_match"
+                                and ve.mask.shape == frame.shape[:2] and ve.mask.any()):
+                            now = time.monotonic()
+                            dt = None if _truoc_ve is None else now - _truoc_ve
+                            _truoc_ve = now
+                            box = pen_size.pen_focus(ve.bbox, frame.shape[:2], dt)
+                            ve = dataclasses.replace(ve, bbox=box)
+                        else:
+                            pen_size.reset()
                     img = visualizer.render(frame, ve, **extra,
                                             overlay_age_ms=stamped.age_ms,
                                             display_fps=display_fps,
@@ -1141,6 +1153,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 watch.reset()          # chọn lại ⇒ xoá nghi của phiên trước
                 if box_smoother is not None:
                     box_smoother.reset()   # chọn ô mới ⇒ ô vẽ phải bám ô mới ngay, không bò từ ô cũ
+                if pen_size is not None:
+                    pen_size.reset()
                 _bao_nghi(False)
                 switch = False
                 last_bbox = None
