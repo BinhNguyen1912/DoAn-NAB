@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from src.pen_occlusion import exposed_shaft, hand_over_body, skin_pixels
+
 
 class CappedPen:
     @classmethod
@@ -197,6 +199,7 @@ class CappedPen:
         return all(part.size and np.count_nonzero(part) >= .25*part.size for part in parts)
 
     def __init__(self, length, color, brightness):
+        self.hand_pose = None
         self.anchor = self.origin = self.confirmed = None
         self.value = float(brightness)
         self.profile = None
@@ -617,6 +620,15 @@ class CappedPen:
                 hits.append((center, size, span, ray, 2.4, True))
         return hits[0] if len(hits) == 1 else None
 
+    def _blue_at_tip(self, hsv, tip, width):
+        # Đầu xanh ngắn có thể lọt qua các lát cắt thưa dọc thân.
+        x, y = np.maximum(0, np.rint(tip-width).astype(int))
+        patch = hsv[y:int(tip[1]+width), x:int(tip[0]+width)]
+        blue = cv2.inRange(patch, (self.hue-16, 46, 45), (self.hue+16, 255, 255))
+        # Tóc tối cạnh đuôi trắng có thể hơi xanh. Đòi hỏi đủ sáng hoặc xanh đậm.
+        blue[(patch[..., 2] < 76) & (patch[..., 1] < 94)] = 0
+        return cv2.countNonZero(blue) > .12*width**2
+
     def _visible_body(self, hsv, now):
         """Đo riêng đoạn thân dưới tay. Không kéo dài ô qua phần bị che."""
         if self.body_ref is None or not 0 < now-self.confirmed < 6:
@@ -671,6 +683,9 @@ class CappedPen:
         if len(hits) != 1:
             return None
         body, ray, length, span = hits[0]
+        if self._blue_at_tip(hsv, body+.5*length*ray, width):
+            self.hand_pose = self.body_ref = None
+            return None
         self.body_ref = now, body, ray, size, width
         normal = np.array([-ray[1], ray[0]])
         corners = [body + a*length*ray + b*span*normal for a, b in
@@ -1647,8 +1662,65 @@ class CappedPen:
             return None
         return candidates[0]
 
+    def _hand_box(self, frame, now, center, size, width, axis, end):
+        """Giữ chiều dài đã đo khi tay che thân. Không kéo dài mặt nạ qua tay."""
+        if (self.conflict is not None or self.profile is None or abs(self.cap_delta) < 20
+                or (self.other_tip_at is not None and now-self.other_tip_at < .3)):
+            self.hand_pose = None
+            return None
+        if (not self.bridged and end >= 2.1 and .2*self.length < size < .48*self.length
+                and np.ptp(self.profile) >= 24 and 2.1*width < size < 4.1*width):
+            self.hand_pose = now, now, center+end*size*axis, axis, size, width, end
+            return None
+        if self.hand_pose is None:
+            return None
+        origin, stamp, tail, direction, ref, span, extent = self.hand_pose
+        if (not 0 < now-stamp < .22 or now-origin > 1.6 or axis @ direction < .86
+                or not .75*ref < size < 1.3*ref or np.linalg.norm(tail-center-extent*ref*axis) > 1.3*ref):
+            return None
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        if (not hand_over_body(hsv, center, axis, ref)
+                or self._blue_tail(hsv, center, axis, ref, span, 46)):
+            return None
+        self.hand_pose = origin, now, center+extent*ref*axis, axis, ref, span, extent
+        return self._outline(frame, center, axis, ref, span, extent)
+
+    def _hand_body(self, frame, now):
+        if self.hand_pose is None:
+            return None
+        origin, stamp, tail, direction, size, width, end = self.hand_pose
+        if (not 0 < now-stamp <= .38 or now-origin > 5 or self.conflict is not None
+                or (self.other_tip_at is not None and now-self.other_tip_at < .3)):
+            self.hand_pose = None
+            return None
+        found = exposed_shaft(frame, tail, direction, size, width, now-stamp)
+        if found is None:
+            return None
+        tip, axis, start = found
+        center = tip - end*size*axis
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        if self._blue_at_tip(hsv, tip, width) or self._blue_tail(hsv, center, axis, size, width, 46):
+            self.hand_pose = self.body_ref = None
+            return None
+        mask = np.zeros(frame.shape[:2], np.uint8)
+        cv2.line(mask, np.rint(start).astype(int), np.rint(tip).astype(int), 1, max(1, int(.6*width)))
+        mask[hsv[..., 1] > 42] = 0
+        if not mask.any() or abs(cv2.mean(hsv, mask)[2]-self.value) > 58:
+            return None
+        self.hand_pose = origin, now, tip, axis, size, width, end
+        self.body_hit = now
+        return self._outline(frame, center, axis, size, width, end), mask.view(bool)
+
+    @staticmethod
+    def _outline(frame, center, axis, size, width, end):
+        normal = np.array([-axis[1], axis[0]])
+        corners = [center + a*axis*size + b*normal*width for a in (-.54, end+.04) for b in (-.54, .54)]
+        x, y, w, h = cv2.boundingRect(np.rint(corners).astype(np.int32))
+        return max(0, x), max(0, y), min(frame.shape[1], x+w), min(frame.shape[0], y+h)
+
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.hand_pose = None
             self.tip_since = None
             self.contrast_sample = None
             self.far_ready = False
@@ -1677,6 +1749,9 @@ class CappedPen:
         if p is None:
             self.contrast_sample = None
             self.anchor = self.pending = self.last = None
+            self.hit = self._hand_body(frame, now)
+            if self.hit is not None:
+                return self.hit
             if self.conflict is None and self.body_ref is not None and 0 < now-self.body_ref[0] <= .58:
                 self.hit = self._visible_body(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), now)
                 self.warning_ok = self.hit is not None
@@ -1708,6 +1783,27 @@ class CappedPen:
             self.anchor = self.last = None
             self.pending = now, center, size
             return None
+        return self._accept(frame, now, center, size, width, axis, end, near)
+
+    def probe_return(self, frame, now):
+        """Chỉ dùng trên bản sao. Đòi hỏi cả hai tông nắp và thân trắng độc lập với SAM2."""
+        self.last = self.anchor = self.pending = self.model_hint = None
+        self.bridged = self.after_block = False
+        self.body_hit = self.hit = None
+        p = self._locate(frame, now)
+        if p is None or self.bridged or self.conflict is not None:
+            return None
+        center, size, width, axis, end, _ = p
+        if end < 1.8:
+            return None
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        tone = self._cap_direction(hsv, center, axis, size, width, self.dim_delta, 48)
+        if (tone is None or tone @ axis < .9 or not self._white_neck(hsv, center, axis, size, width)
+                or any(self._blue_tail(hsv, center, d, size, width, 46) for d in (axis, -axis))):
+            return None
+        return self._accept(frame, now, *p)
+
+    def _accept(self, frame, now, center, size, width, axis, end, near):
         if self.backlit and 10 <= abs(self.dim_delta) < 20 and now-self.first_image < 1.2:
             if end >= 1.9 and not self.bridged and near:
                 self._calibrate_cap(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), center, axis, size, width, now)
@@ -1751,5 +1847,9 @@ class CappedPen:
         mask = np.zeros(frame.shape[:2], np.uint8)
         cv2.fillConvexPoly(mask, shape, 1)
         x, y, w, h = cv2.boundingRect(mask)
-        self.hit = (x, y, x+w, y+h), mask.view(bool)
+        box = self._hand_box(frame, now, center, size, width, axis, end)
+        if box is not None:
+            roi = mask[y:y+h, x:x+w]
+            roi[skin_pixels(cv2.cvtColor(frame[y:y+h, x:x+w], cv2.COLOR_BGR2HSV))] = 0
+        self.hit = box or (x, y, x+w, y+h), mask.view(bool)
         return self.hit

@@ -97,6 +97,8 @@ class MotionOverlay:
         self.reference = None
         self.marker = None
         self.visible_keys = VisibleKeys()
+        self.resume_hand = None
+        self.face_pending = None
         self.capped = self.bottle = self.pen_warning = None
         self.pen_probe = self.pen_probe_start = None
         self.panel = None
@@ -249,32 +251,71 @@ class MotionOverlay:
 
     def _off_face_pen(self, stamp, frame, now, fresh):
         """Đo lại bút độc lập. Chỉ chấp nhận khi ô mới tách khỏi mọi mặt."""
+        pending, self.face_pending = self.face_pending, None
+        self.resume_hand = None
+        if not self.history:
+            return None
         seq = self.history[-1][0]
         if (not getattr(stamp, "faces", ()) or stamp.face_seq is None
                 or stamp.input_frame is None or stamp.input_frame.shape != frame.shape
                 or not 0 <= stamp.face_seq <= stamp.input_seq <= seq
                 or seq - stamp.face_seq > 12 or not self._recent_model(stamp, now, .35)
-                or self.capped.conflict is not None or self.capped.last is None
-                or self.capped.confirmed is None or not 0 <= now-self.capped.confirmed < .18):
+                or self.capped.conflict is not None or self.capped.confirmed is None
+                or not now >= self.capped.confirmed):
             return None
         # Thử trên bản sao để ứng viên trên mặt không thay đổi vị trí hay mẫu bút.
         trial = copy(self.capped)
         trial.model_hint = None
-        hit = trial.update(frame, now, fresh, False)
-        if (not hit or trial.last is None or trial.bridged or not trial.warning_ok
-                or trial.last[4] < 1.8 or trial.conflict is not None
-                or (fresh and trial.confirmed != now)
-                or (not fresh and self.capped.confirmed != trial.last[0])):
+        recovering = trial.last is None or now-trial.confirmed >= .18
+        pose = trial.hand_pose
+        # Chỉ tiếp tục đoạn đã đo dưới tay. Không tìm lại từ một thân trắng xa lạ.
+        under_hand = pose is not None and pose[1] > pose[0] and 0 <= now-pose[1] <= .38
+        if recovering and not fresh and not under_hand:
+            if pending and 0 <= now-pending[0] < .18:
+                self.face_pending = pending
             return None
+        if under_hand:
+            hit = trial.update(frame, now, fresh, False)
+            if not hit and trial.hand_pose is not None and trial.conflict is None and trial.pending is None:
+                # Chỉ giữ vùng tìm cũ qua một nhịp trống. Không gia hạn hay hiện lại ô cũ.
+                self.resume_hand = pose
+            under_hand = (hit is not None and trial.hand_pose is not None and trial.conflict is None
+                          and not trial.warning_ok and trial.body_hit == trial.hand_pose[1])
+            if not under_hand and recovering:
+                return None
+        else:
+            hit = trial.probe_return(frame, now) if recovering else trial.update(frame, now, fresh, False)
+        if not under_hand:
+            if (not hit or trial.last is None or trial.bridged or not trial.warning_ok
+                    or trial.last[4] < 1.8 or trial.conflict is not None
+                    or (fresh and trial.confirmed != now)
+                    or (not fresh and self.capped.confirmed != trial.last[0])):
+                return None
         x, y, right, bottom = hit[0]
         h, w = frame.shape[:2]
+        overlaps = False
         for face in stamp.faces:
             fx, fy, fw, fh = face
-            if (not np.isfinite(face).all() or fw <= 0 or fh <= 0 or fx < 0 or fy < 0
-                    or fx+fw > w or fy+fh > h):
+            # Khi cằm sát mép, vùng mặt có thể vượt ảnh vài pixel.
+            # Vẫn loại cả vùng gốc cộng lề, không thu nhỏ vùng bảo vệ.
+            if (not np.isfinite(face).all() or not 0 < fw <= w or not 0 < fh <= h
+                    or fx < -.15*fw or fy < -.15*fh or fx+.85*fw > w or fy+.85*fh > h):
                 return None
             pad = .06*max(fw, fh)
             if right > fx-pad and x < fx+fw+pad and bottom > fy-pad and y < fy+fh+pad:
+                overlaps = True
+        if overlaps:
+            # Bỏ phép đo trên mặt, không cập nhật hay gia hạn tư thế cũ.
+            if under_hand:
+                self.resume_hand = pose
+            return None
+        if recovering and not under_hand:
+            # Giữa hai ảnh mới ngoài mặt chỉ giữ vị trí, kích thước và hướng.
+            _, center, size, axis, _ = trial.last
+            if not (pending and 0 < now-pending[0] < .18 and seq > pending[1]
+                    and np.linalg.norm(center-pending[2]) < size
+                    and .72 < size/pending[3] < 1.35 and axis @ pending[4] > .7):
+                self.face_pending = now, seq, center, size, axis
                 return None
         self.capped = trial
         return hit
@@ -455,6 +496,8 @@ class MotionOverlay:
                 if hit:
                     self.reason = "capped_off_face"
                     return replace(shown, bbox=hit[0], mask=hit[1])
+            else:
+                self.resume_hand = self.face_pending = None
             paused = blocked or face_block or self.reason in ("blocked", "stale")
             if model_switch and not paused:
                 # Không ghi bằng chứng chưa xác minh vào bộ bám chính.
@@ -482,6 +525,8 @@ class MotionOverlay:
                     and self._recent_model(stamp, now, .30)):
                 self.capped.model_hint = stamp.result.bbox
             hit = self.capped.update(frame, now, fresh, paused)
+            if self.resume_hand is not None:
+                self.capped.hand_pose, self.resume_hand = self.resume_hand, None
             self.capped.model_hint = None
             self.reason = "blocked" if paused else "capped_match" if hit else "capped_missing"
             return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
