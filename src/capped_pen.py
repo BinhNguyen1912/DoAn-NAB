@@ -63,11 +63,8 @@ class CappedPen:
             if color.mean() > .50 and min(part.mean() for part in np.array_split(white, 2)) > .55:
                 obj = cls(h, np.median(tip[color], axis=0), np.median(body[white, 2]))
                 # Chỉ dùng độ chênh hai đầu nếu nắp trong ô chọn có hai tông rõ.
-                n = len(tip)//3
-                ends = [part[mask, 2] for part, mask in
-                        ((tip[:n], color[:n]), (tip[-n:], color[-n:]))]
-                if min(map(len, ends)) >= .4*n*tip.shape[1]:
-                    delta = float(np.median(ends[1])-np.median(ends[0]))
+                delta = cls._tip_contrast(tip, color)
+                if delta is not None:
                     obj.dim_delta = delta
                     if obj.dual_contrast and obj.sat > 72:
                         obj.cap_delta = delta
@@ -78,6 +75,15 @@ class CappedPen:
                 if selection is not None:
                     obj.origin = np.array(selection).reshape(2, 2)
                 return obj
+        return None
+
+    @staticmethod
+    def _tip_contrast(tip, color):
+        n = len(tip)//3
+        ends = [part[mask, 2] for part, mask in
+                ((tip[:n], color[:n]), (tip[-n:], color[-n:]))]
+        if min(map(len, ends)) >= .4*n*tip.shape[1]:
+            return float(np.median(ends[1])-np.median(ends[0]))
         return None
 
     @classmethod
@@ -120,6 +126,8 @@ class CappedPen:
             value = np.median(body[neutral, 2])
             obj = cls(h, np.median(tip[:, columns][blue[:, columns]], axis=0), value)
             obj.backlit = True
+            # Ngay cả khi thân tối, giữ mẫu hai tông nếu cả hai đầu nắp đủ rõ.
+            obj.dim_delta = cls._tip_contrast(tip[:, columns], blue[:, columns]) or 0.
             obj.brightness = float(np.clip(.9*value, 66, obj.brightness))
             obj.origin = np.array(selection).reshape(2, 2)
             choices.append(obj)
@@ -219,7 +227,7 @@ class CappedPen:
     def dual_contrast(self):
         return self.backlit or self.value < 155
 
-    def _cap_direction(self, hsv, center, axis, size, width, reference=None):
+    def _cap_direction(self, hsv, center, axis, size, width, reference=None, saturation=None):
         """Đối chiếu hai dải trên nắp với mẫu gốc, không học từ nền."""
         if reference is None:
             reference = self.cap_delta
@@ -234,12 +242,15 @@ class CappedPen:
         if x.min() < 0 or x.max() >= w or y.min() < 0 or y.max() >= h:
             return None
         sample = hsv[y, x].astype(float)
-        blue = (abs(sample[..., 0]-self.hue) <= 15) & (sample[..., 1] >= self.sat)
+        if saturation is None:
+            saturation = self.sat
+        blue = (abs(sample[..., 0]-self.hue) <= 15) & (sample[..., 1] >= saturation)
         if blue.sum(axis=(1, 2)).min() < 7:
             return None
         diff = sample[1, ..., 2] - sample[0, ..., 2]
         delta = np.median(diff)
-        if abs(delta) < max(13, .32*abs(reference)) or (diff*delta > 0).sum() < 7:
+        min_delta = 10 if saturation < self.sat else 13
+        if abs(delta) < max(min_delta, .32*abs(reference)) or (diff*delta > 0).sum() < 7:
             return None
         return axis if delta*reference > 0 else -axis
 
@@ -712,7 +723,7 @@ class CappedPen:
                 return True
         return False
 
-    def _blue_tail(self, hsv, center, axis, size, width):
+    def _blue_tail(self, hsv, center, axis, size, width, min_sat=55):
         """Tìm đầu xanh nhạt của bút bi dọc phần thân đang định nhận lại."""
         normal = np.array([-axis[1], axis[0]])
         line = center + np.linspace(1.85, 4.1, 23)[:, None]*size*axis
@@ -722,7 +733,7 @@ class CappedPen:
         valid = (x >= 0) & (x < w) & (y >= 0) & (y < h)
         colors = hsv[y.clip(0, h-1), x.clip(0, w-1)]
         blue = valid & (abs(colors[..., 0].astype(int)-self.hue) <= 16)
-        blue &= (colors[..., 1] >= 55) & (colors[..., 2] >= 45)
+        blue &= (colors[..., 1] >= min_sat) & (colors[..., 2] >= 45)
         dense = blue.sum(axis=1) >= 2
         return bool(np.any(dense[:-2] & dense[1:-1] & dense[2:]))
 
@@ -944,9 +955,25 @@ class CappedPen:
             return None
         return center, ref, width, axis, end, True
 
+    def _narrow_stripe(self, hsv, center, size, width, axis):
+        """Loại vạch hẹp nếu cả hai bên đã là nền ở một phần tư bề rộng nắp."""
+        if not self.dual_contrast or abs(self.dim_delta) < 20:
+            return False
+        normal = np.array([-axis[1], axis[0]])
+        line = center + np.linspace(.7, 1.9, 12)[:, None]*size*axis
+        grid = line[:, None] + np.array([-.25, 0., .25])[:, None]*width*normal
+        x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+        h, w = hsv.shape[:2]
+        valid = ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(axis=1)
+        val = hsv[y[valid], x[valid], 2].astype(float)
+        contrast = val[:, [0, 2]] - val[:, 1:2]
+        return ((contrast > 30).all(axis=1) | (contrast < -30).all(axis=1)).sum() >= 6
+
     def _dim_pen(self, hsv, now, blobs=()):
         """Tìm lại thân tối bằng hai dải nắp và hai cạnh trên cùng ảnh."""
-        ink = cv2.inRange(hsv, (self.hue-15, self.sat, 24), (self.hue+15, 255, 255))
+        saturation = max(42, int(.62*self.sat)) if self.dual_contrast else self.sat
+        minimum = 30 if self.dual_contrast else 24
+        ink = cv2.inRange(hsv, (self.hue-15, saturation, minimum), (self.hue+15, 255, 255))
         ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         parts = [c for c in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
                  if cv2.contourArea(c) >= .003*self.length**2]
@@ -957,18 +984,39 @@ class CappedPen:
         (x, y), (u, v), angle = cv2.minAreaRect(parts[0])
         size, width = max(u, v), min(u, v)
         # Nắp rất lớn vẫn phải qua bước xác minh cận cảnh của _locate.
-        if (not .16*self.length < size < .72*self.length or not 1.67*width < size < 4.55*width
+        max_ratio = 5 if self.dual_contrast else 4.55
+        if (not .16*self.length < size < .72*self.length or not 1.67*width < size < max_ratio*width
                 or cv2.contourArea(parts[0]) < .46*size*width):
             return None
         center = np.array([x, y])
+        if self.dual_contrast:
+            width = max(width, .25*size)
         theta = np.deg2rad(angle + (90 if v > u else 0))
-        axis = self._cap_direction(hsv, center, np.array([np.cos(theta), np.sin(theta)]),
-                                   size, width, self.dim_delta)
-        if axis is None:
-            return None
+        ray = np.array([np.cos(theta), np.sin(theta)])
+        axis = self._cap_direction(hsv, center, ray, size, width, self.dim_delta, saturation)
         near = (self.last is not None and 0 <= now-self.last[0] < .20
                 and np.linalg.norm(center-self.last[1]) < 1.35*size
                 and .58 < size/self.last[2] < 1.65)
+        # Khi lia, phần xanh nhìn thấy có thể ngắn đi. Chỉ dùng hướng cũ
+        # để chọn dấu của trục mới nếu tâm thân vẫn liền mạch.
+        weak = axis is None
+        if (weak and self.dual_contrast and self.last is not None and self.conflict is None
+                and 0 <= now-self.confirmed < .12 and 0 <= now-self.last[0] < .10):
+            _, point, ref, direction, _ = self.last
+            alignment = ray @ direction
+            if .55 < size/ref < 1.8 and abs(alignment) > .55:
+                guess = ray if alignment > 0 else -ray
+                shift = center + size*guess - (point + ref*direction)
+                if np.linalg.norm(shift) < max(size, ref) and np.linalg.norm(center-point) < 1.35*size:
+                    axis, near = guess, True
+        if axis is None:
+            return None
+        if (not near and self.dual_contrast and self.last and not weak and self.conflict is None
+                and 0 < now-self.last[0] < .09 and now-self.confirmed < .2):
+            _, point, ref, direction, _ = self.last
+            shift = center + size*axis - (point + ref*direction)
+            near = (1.65 <= size/ref < 2.15 and np.linalg.norm(center-point) < size
+                    and np.linalg.norm(shift) < .7*size)
         # Tìm trục chịu được sai lệch góc của nắp bị nhòe khi xoay.
         normal = np.array([-axis[1], axis[0]])
         rays = axis + np.linspace(-.20, .20, 7)[:, None]*normal
@@ -984,7 +1032,8 @@ class CappedPen:
         # Mức sáng tham chiếu lấy ở phần thân ngay sau nắp, không học từ tay.
         level = np.median(core[:, :5], axis=1, keepdims=True)
         neutral = (samples[:, :, 1:4, 1] <= 45).sum(axis=2) >= 2
-        same = (np.abs(core-level) < .32*level) & (level >= 50) & (level < self.brightness+6)
+        ceiling = max(self.brightness+6, 1.3*self.value) if self.dual_contrast else self.brightness+6
+        same = (np.abs(core-level) < .32*level) & (level >= 50) & (level < ceiling)
         borders = abs(core[..., None]-val[:, :, [0, 4]]) > 10
         borders |= samples[:, :, [0, 4], 1] > 51
         edges = borders.all(axis=2)
@@ -1002,9 +1051,21 @@ class CappedPen:
         if counts[best] < (8 if near else 11):
             return None
         axis = rays[best]
-        if self._blue_tail(hsv, center, axis, size, width):
+        if self._blue_tail(hsv, center, axis, size, width, min_sat=46 if self.dual_contrast else 55):
             return None
+        if self.dual_contrast and self.pose is not None and axis @ self.pose[1] < -.85:
+            # Nếu tông nắp đảo chiều mà phía cũ vẫn có thân, không đổi sang nền.
+            back = center - along[:12, None, None]*size*axis + cross
+            bx, by = np.rint(back).astype(int).transpose(2, 0, 1)
+            inside = ((bx >= 0) & (bx < w) & (by >= 0) & (by < h)).all(axis=1)
+            strip = hsv[by.clip(0, h-1), bx.clip(0, w-1)]
+            gray = (strip[:, 2, 1] <= 45) & (strip[:, 2, 2] >= 50)
+            diff = strip[:, 2:3, 2].astype(float) - strip[:, [0, 4], 2]
+            if (inside & gray & (abs(diff) > 10).all(axis=1)).sum() >= 6:
+                return None
         end = along[np.flatnonzero(good[best])[-1]]
+        # Không gia hạn mốc xác nhận khi chỉ suy ra hướng từ ảnh trước.
+        self.bridged = weak
         return center, size, width, axis, end, near
 
     def _locate(self, frame, now):
@@ -1192,12 +1253,25 @@ class CappedPen:
             candidates.append(candidate)
         dim = None
         # Chỉ xét xung đột khi đã biết vị trí thân bút gốc dưới tay.
-        if (not split and not other_pen and self.conflict is self.covered_conflict
+        # Nhánh tay che đôi khi chỉ giữ được nắp khi bút lướt qua tay.
+        # Chỉ thay nó khi đo được một thân dài trùng nắp và trùng hướng.
+        single_split = self.dual_contrast and len(split) == 1 and not candidates and self.conflict is None
+        if ((not split or single_split) and not other_pen and self.conflict is self.covered_conflict
                 and self.confirmed is not None
-                and abs(self.dim_delta) >= 20 and not self.backlit
+                and abs(self.dim_delta) >= 20
                 and (not candidates or len(candidates) == 1 and candidates[0][4] < 2.1)):
             dim = self._dim_pen(hsv, now, blobs)
-            if dim is not None:
+            # Không cho nhánh chống nhòe thử lại sọc đã loại theo trục mới.
+            if dim is not None and self._narrow_stripe(hsv, *dim[:4]):
+                self.body_ref = None
+                return None
+            if dim is not None and single_split:
+                cap, ref, _, direction, end, _ = split[0]
+                if (dim[-1] and dim[4] >= 1.8 and dim[4]*dim[1] > end*ref
+                        and np.linalg.norm(dim[0]-cap) < .45*ref and dim[3] @ direction > .88):
+                    split.clear()
+                    candidates = [dim]
+            elif dim is not None:
                 if not candidates or (np.linalg.norm(dim[0]-candidates[0][0]) < .55*dim[1]
                                       and dim[1]*dim[4] > candidates[0][1]*candidates[0][4]):
                     candidates = [dim]
@@ -1280,10 +1354,12 @@ class CappedPen:
                 self.body_ref = None
                 return None
             # Không gia hạn thời gian xác nhận chỉ bằng đoạn thân cụt.
-            self.bridged = candidates[0] is edge_candidate
+            self.bridged = candidates[0] is edge_candidate or (candidates[0] is dim and self.bridged)
             return candidates[0]
         self.bridged = True
         hit = self._blurred(hsv, now)
+        if hit is not None and self._narrow_stripe(hsv, *hit[:4]):
+            return None
         if hit is None and self.body_ref is not None:
             hit = self._sweep(hsv, now)
         if hit is None:
