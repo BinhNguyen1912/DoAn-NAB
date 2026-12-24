@@ -209,6 +209,9 @@ class CappedPen:
         self.bridged = False
         self.covered_conflict = self.other_tip_at = None
         self.dim_delta = 0.
+        self.contrast_sample = None
+        self.calibrated = False
+        self.tip_since = None
         self.cap_delta = 0.
         self.aligned_cap = False
         self.far_ready = False
@@ -226,6 +229,36 @@ class CappedPen:
     @property
     def dual_contrast(self):
         return self.backlit or self.value < 155
+
+    def _calibrate_cap(self, hsv, center, axis, size, width, now):
+        """Ô chọn ngược sáng có thể cắt dải nắp. Đo lại trên hai ảnh đã xác nhận."""
+        if not (self.backlit and 10 <= abs(self.dim_delta) < 20 and self.conflict is None
+                and .20*self.length <= size <= .55*self.length and 1.8*width < size < 4.5*width):
+            self.contrast_sample = None
+            return
+        normal = np.array([-axis[1], axis[0]])
+        along = np.array([-.32, -.26, -.20, .20, .26, .32])[:, None]*size
+        cross = np.array([-.18, 0., .18])[:, None]*width
+        grid = center + along[:, None]*axis + cross*normal
+        x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+        h, w = hsv.shape[:2]
+        previous, self.contrast_sample = self.contrast_sample, None
+        if x.min() < 0 or x.max() >= w or y.min() < 0 or y.max() >= h:
+            return
+        samples = hsv[y, x].astype(float).reshape(2, 9, 3)
+        blue = (abs(samples[..., 0]-self.hue) <= 12) & (samples[..., 1] >= self.sat)
+        if blue.sum(axis=1).min() < 8:
+            return
+        diffs = samples[1, :, 2] - samples[0, :, 2]
+        delta = float(np.median(diffs))
+        if delta*self.dim_delta <= 0 or abs(delta) < 20 or (diffs*delta > 0).sum() < 8:
+            return
+        if (previous and 0 < now-previous[0] < .18 and abs(delta-previous[1]) < 12
+                and np.linalg.norm(center-previous[2]) < size and axis @ previous[3] > .85):
+            self.dim_delta = .5*(delta+previous[1])
+            self.calibrated = True
+            return
+        self.contrast_sample = now, delta, center, axis
 
     def _cap_direction(self, hsv, center, axis, size, width, reference=None, saturation=None):
         """Đối chiếu hai dải trên nắp với mẫu gốc, không học từ nền."""
@@ -985,7 +1018,8 @@ class CappedPen:
         size, width = max(u, v), min(u, v)
         # Nắp rất lớn vẫn phải qua bước xác minh cận cảnh của _locate.
         max_ratio = 5 if self.dual_contrast else 4.55
-        if (not .16*self.length < size < .72*self.length or not 1.67*width < size < max_ratio*width
+        minimum_size = .125 if self.calibrated else .16
+        if (not minimum_size*self.length < size < .72*self.length or not 1.67*width < size < max_ratio*width
                 or cv2.contourArea(parts[0]) < .46*size*width):
             return None
         center = np.array([x, y])
@@ -1033,6 +1067,8 @@ class CappedPen:
         level = np.median(core[:, :5], axis=1, keepdims=True)
         neutral = (samples[:, :, 1:4, 1] <= 45).sum(axis=2) >= 2
         ceiling = max(self.brightness+6, 1.3*self.value) if self.dual_contrast else self.brightness+6
+        if self.calibrated and not weak and 0 <= round(center[1]) < h and 0 <= round(center[0]) < w:
+            ceiling = max(ceiling, min(205, 1.55*float(hsv[round(center[1]), round(center[0]), 2])))
         same = (np.abs(core-level) < .32*level) & (level >= 50) & (level < ceiling)
         borders = abs(core[..., None]-val[:, :, [0, 4]]) > 10
         borders |= samples[:, :, [0, 4], 1] > 51
@@ -1067,6 +1103,63 @@ class CappedPen:
         # Không gia hạn mốc xác nhận khi chỉ suy ra hướng từ ảnh trước.
         self.bridged = weak
         return center, size, width, axis, end, near
+
+    def _end_on(self, hsv, blobs, now):
+        """Nắp thu ngắn theo trục, sau đó quay tròn khi chĩa về máy."""
+        if (not self.backlit or abs(self.dim_delta) < 20 or len(blobs) != 1
+                or self.last is None or self.anchor is None or self.conflict is not None
+                or not 0 <= now-self.last[0] < .10 or not 0 <= now-self.confirmed < .22
+                or (self.other_tip_at is not None and now-self.other_tip_at < .25)):
+            return None
+        (pt, (a, b), _), area = blobs[0]
+        size, width = max(a, b), min(a, b)
+        origin, ref, span, axis = self.anchor
+        center = np.array(pt)
+        if (not .65*span < width < 1.35*span or size > 1.65*width
+                or area < .62*width*size or size > .86*ref):
+            return None
+        # Ràng buộc với trục gốc cả khi tâm dịch ít qua nhiều ảnh.
+        shift = center-origin
+        if not (.22*ref < shift @ axis < 1.4*ref
+                and abs(shift @ np.array([-axis[1], axis[0]])) < .62*ref):
+            return None
+        if self.tip_since is None:
+            # Hình tròn thay thế đột ngột một bút còn nguyên chiều dài
+            # chưa đủ để xác nhận chuyển động chĩa vào camera.
+            if self.last[4] > 1.85:
+                return None
+        elif now-self.tip_since >= .12 or np.linalg.norm(center-self.last[1]) > span*1.4:
+            return None
+        x, y = np.rint(center).astype(int)
+        hue, sat, val = map(int, hsv[y, x])
+        if abs(hue-self.hue) > 12 or sat < self.sat or val < 45:
+            return None
+        if self.tip_since is None:
+            self.tip_since = now
+        return center, size, width, axis, .55, True
+
+    def _return_from_tip(self, hsv, blobs, now):
+        """Sau khi nhìn dọc trục, dùng lại hai tông nắp và thân theo hướng mới."""
+        if (self.tip_since is None or not 0 < now-self.tip_since < .28 or len(blobs) != 1
+                or self.conflict is not None or self.pose is None):
+            return None
+        (pt, (a, b), angle), area = blobs[0]
+        size, width = max(a, b), min(a, b)
+        ref, _, origin = self.pose
+        center = np.array(pt)
+        if (not 1.9*width < size < 4*width or area < .55*size*width
+                or np.linalg.norm(center-origin) > 2.25*ref or not .6*ref < size < 2.4*ref):
+            return None
+        theta = np.deg2rad(angle + (90 if b > a else 0))
+        ray = np.array([np.cos(theta), np.sin(theta)])
+        axis = self._cap_direction(hsv, center, ray, size, width, self.dim_delta)
+        if axis is None or self._blue_tail(hsv, center, axis, size, width, min_sat=46):
+            return None
+        shaft = self._shaft(hsv, center, axis, size, width, near=True)
+        if (shaft is None or shaft[0] @ axis < .85 or shaft[1] < 1.02
+                or self._narrow_stripe(hsv, center, size, width, shaft[0])):
+            return None
+        return center, size, width, *shaft, True
 
     def _locate(self, frame, now):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -1278,6 +1371,7 @@ class CappedPen:
         # Khi đã thấy hai đầu xanh, một ảnh nhòe mất đầu thứ hai
         # không đủ để nhận lại bằng một đoạn thân ngắn.
         if other_pen:
+            self.tip_since = None
             self.other_tip_at = now
         if (self.other_tip_at is not None and 0 <= now-self.other_tip_at < .18
                 and abs(self.dim_delta) >= 20 and len(candidates) == 1 and not split
@@ -1344,6 +1438,14 @@ class CappedPen:
             self.bridged = True
             return split[0]
         if candidates:
+            if self.tip_since is not None:
+                # Kiểm tra cả đường bám thường khi một bút khác thay chỗ
+                # nắp tròn, trước khi tích lũy hai ảnh xác nhận.
+                point, ref, span, direction, _, _ = candidates[0]
+                measured = self._cap_direction(hsv, point, direction, ref, span, self.dim_delta)
+                if ((measured is not None and measured @ direction < 0)
+                        or self._blue_tail(hsv, point, direction, ref, span, min_sat=46)):
+                    return None
             covered = self._covered(hsv, now, candidates[0][0])
             if covered is not None:
                 if candidates[0] is dim:
@@ -1357,6 +1459,12 @@ class CappedPen:
             self.bridged = candidates[0] is edge_candidate or (candidates[0] is dim and self.bridged)
             return candidates[0]
         self.bridged = True
+        tip = self._end_on(hsv, blobs, now)
+        if tip is not None:
+            return tip
+        turned = self._return_from_tip(hsv, blobs, now)
+        if turned is not None:
+            return turned
         hit = self._blurred(hsv, now)
         if hit is not None and self._narrow_stripe(hsv, *hit[:4]):
             return None
@@ -1456,6 +1564,8 @@ class CappedPen:
 
     def update(self, frame, now, fresh, blocked):
         if blocked:
+            self.tip_since = None
+            self.contrast_sample = None
             self.far_ready = False
             self.after_block = True
             self.body_ref = self.body_hit = None
@@ -1463,6 +1573,8 @@ class CappedPen:
             self.anchor = self.pending = self.last = self.hit = None
             return None
         if not fresh:
+            if self.tip_since is not None and not 0 <= now-self.tip_since < .12:
+                return None
             if self.body_hit is not None:
                 return self.hit if 0 <= now-self.body_hit < .09 else None
             return (self.hit if self.last and 0 <= now-self.last[0] < .12
@@ -1473,9 +1585,12 @@ class CappedPen:
         if self.first_image is None:
             self.first_image = now
         resume, self.after_block = self.after_block, False
+        if self.tip_since is not None and now-self.tip_since >= .28:
+            self.tip_since = None
         p = self._locate(frame, now)
         self.hit = None
         if p is None:
+            self.contrast_sample = None
             self.anchor = self.pending = self.last = None
             if self.conflict is None and self.body_ref is not None and 0 < now-self.body_ref[0] <= .58:
                 self.hit = self._visible_body(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), now)
@@ -1495,8 +1610,14 @@ class CappedPen:
             self.anchor = self.last = None
             self.pending = now, center, size
             return None
+        if self.backlit and 10 <= abs(self.dim_delta) < 20 and now-self.first_image < 1.2:
+            if end >= 1.9 and not self.bridged and near:
+                self._calibrate_cap(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), center, axis, size, width, now)
+            else:
+                self.contrast_sample = None
         if end >= 1.18 and not self.bridged:
             self.conflict = self.covered_conflict = None
+            self.tip_since = None
             self.far_ready = end >= 1.65
             self.pose = size, axis, center
             self.cap_seen = self.confirmed = now
@@ -1508,7 +1629,8 @@ class CappedPen:
             # Có đo được thân dài, chỉ dịch vùng tìm. Mốc xác nhận vẫn giữ nguyên.
             _, _, _, ref, span = self.body_ref
             self.body_ref = now, center+1.55*size*axis, axis, ref, span
-        if near and self.last is not None and axis @ self.last[3] > .90 and now-self.confirmed < .22:
+        if (self.tip_since is None and near and self.last is not None and axis @ self.last[3] > .90
+                and now-self.confirmed < .22):
             # Giảm co giãn theo trục, giữ tâm nắp đo được ở ảnh hiện tại.
             if abs(self.cap_delta) >= 20 and end >= 1.18 and self.last[4] >= 1.18:
                 # Giới hạn biến động chiều dài dọc thân, không làm trễ tâm nắp.
