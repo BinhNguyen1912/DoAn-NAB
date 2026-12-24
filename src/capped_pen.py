@@ -910,6 +910,89 @@ class CappedPen:
         end = along[rows[-1] if rows[-1]-rows[-2] <= 2 else rows[-2]]
         return ray, np.clip(end, span-.12, span+.12)
 
+    def _faint_shaft(self, hsv, now, center, ref, rays, samples, valid):
+        """Tìm cặp biên mảnh khi thân trắng gần màu tường và nắp vẫn có hai tông."""
+        if (not self.scale_delta or now-self.confirmed >= .92
+                or self.other_tip_at is not None and now-self.other_tip_at < .4):
+            return None
+        size, direction, origin = self.pose
+        if (np.linalg.norm(center-origin) > (2.2+12*(now-self.confirmed))*size
+                or not .64*size < ref < 1.55*size):
+            return None
+        values = samples[..., 2].astype(float)
+        inside = values[:, :, 1:4].mean(axis=2)
+        neutral = valid & (samples[:, :, 1:4, 1].mean(axis=2) < 40) & (inside > 94)
+        # Chọn theo tổng bằng chứng dọc thân thay vì một điểm sáng cục bộ.
+        contrast = inside-values[:, :, [0, 4]].max(axis=2)
+        # Vạch đơn trên tường có thể kéo trung bình lên, cần bề rộng thực.
+        margins = values[:, :, 1:4]-values[:, :, [0, 4]].max(axis=2, keepdims=True)
+        edge = neutral & (contrast > 3) & ((margins > 2).sum(axis=2) >= 2)
+        score = (edge*contrast.clip(0, 18)).sum(axis=1)
+        # Hai đốm sáng rời trên tường không tạo thành một thân bút liên tục.
+        spans = np.lib.stride_tricks.sliding_window_view(edge[:, 3:19], 7, axis=1)
+        continuous = spans.any(axis=2).all(axis=1)
+        eligible = (continuous & (rays @ direction > .80) & (neutral[:, 2:17].sum(axis=1) >= 12)
+                    & (edge[:, 2:10].sum(axis=1) >= 2) & (edge[:, 10:20].sum(axis=1) >= 2)
+                    & (edge.sum(axis=1) >= 7) & (score >= 47))
+        if not eligible.any():
+            return None
+        axis = rays[np.argmax(eligible*score)]
+        width = .44*ref
+        tone = self._cap_direction(hsv, center, axis, ref, width, self.dim_delta, 49)
+        if (tone is None or tone @ axis < 0 or self._blue_tail(hsv, center, axis, ref, width, 45)
+                or self._blue_tail(hsv, center, -axis, ref, width, 45)):
+            return None
+        self.bridged = False
+        near = now-self.confirmed < .2 and np.linalg.norm(center-origin) < 2.8*size
+        return center, ref, width, axis, 2.35, near
+
+    def _rotating_body(self, hsv, now, blobs):
+        """Vệt nắp khi xoay nhanh quanh tay. Tìm lại trục bằng thân trắng hiện tại."""
+        if (not self.scale_delta or self.pose is None or self.conflict is not None or len(blobs) > 1
+                or not 0 < now-self.confirmed < .24 or self.last is None
+                or self.other_tip_at is not None and now-self.other_tip_at < .3):
+            return None
+        size, direction, origin = self.pose
+        if not .21*self.length < size < .47*self.length or self.last[4] < 1.6:
+            return None
+        pivot = origin+1.7*size*direction
+        x0, y0 = np.maximum(0, pivot-2.8*size).astype(int)
+        x1, y1 = np.minimum(hsv.shape[1::-1], pivot+2.8*size).astype(int)
+        crop = hsv[y0:y1, x0:x1]
+        if not crop.size:
+            return None
+        ink = cv2.inRange(crop, (self.hue-16, 32, 65), (self.hue+16, 255, 255))
+        ink = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        parts = [g for g in cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+                 if cv2.contourArea(g) > .10*size**2]
+        if len(parts) != 1 or cv2.contourArea(parts[0]) > 2*size**2:
+            return None
+        center = np.array(cv2.minAreaRect(parts[0])[0])+[x0, y0]
+        if (np.linalg.norm(center-pivot) > 2.6*size
+                or blobs and np.linalg.norm(center-blobs[0][0][0]) > size):
+            return None
+        angles = np.arange(64)*np.pi/32
+        rays = np.column_stack((np.cos(angles), np.sin(angles)))
+        side = np.column_stack((-rays[:, 1], rays[:, 0]))
+        grid = center + size*(rays[:, None, None]*np.linspace(.55, 2.45, 20)[None, :, None, None]
+                              + side[:, None, None]*np.array([-.46, -.08, 0., .08, .46])[None, :, None])
+        x, y = np.rint(grid).astype(int).transpose(3, 0, 1, 2)
+        h, w = hsv.shape[:2]
+        valid = ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(axis=2)
+        s = hsv[y.clip(0, h-1), x.clip(0, w-1)]
+        light = s[:, :, 1:4, 2].mean(axis=2)
+        contrast = light-s[:, :, [0, 4], 2].max(axis=2)
+        stripe = valid & (light > 158) & (s[:, :, 1:4, 1].mean(axis=2) < 36) & (contrast > 14)
+        score = stripe.sum(axis=1)
+        best = score.argmax()
+        axis = rays[best]
+        if (score[best] < 7 or stripe[best, :8].sum() < 3 or stripe[best, 9:].sum() < 2
+                or np.any((score > .8*score[best]) & (rays @ axis < .7))
+                or np.linalg.norm(center+1.7*size*axis-pivot) > 1.15*size
+                or self._blue_tail(hsv, center, axis, size, .4*size, 46)):
+            return None
+        return center, size, .43*size, axis, 2.38, True
+
     def _distant_body(self, hsv, now, blobs):
         """Nắp nhỏ dễ mất trục khi lóa. Đo lại thân trên ảnh mới quanh nắp."""
         if (not self.scale_delta or self.pose is None or self.profile is None
@@ -939,7 +1022,7 @@ class CappedPen:
         cap = max(d for _, d, _ in pieces)
         if (not .29*size < cap < 1.72*size or sum(a for _, _, a in pieces) < .061*size**2
                 or any(np.linalg.norm(p-center) > .7*size for p, _, _ in pieces)
-                or np.linalg.norm(center-previous) > (2.4 + 5*(now-self.confirmed))*size):
+                or np.linalg.norm(center-previous) > (2.4 + 12*(now-self.confirmed))*size):
             return None
         ref = np.clip(.45*size+.55*cap, .087*self.length, .112*self.length)
         angles = np.arange(48)*np.pi/24
@@ -964,8 +1047,8 @@ class CappedPen:
         # Lúc ngón tay che đoạn sát nắp, đòi hỏi hai biên dài phía đuôi.
         eligible |= ((edge.sum(axis=1) >= 11) & (edge[:, :10].sum(axis=1) >= 1)
                      & (edge[:, 12:].sum(axis=1) >= 5))
-        if not eligible.any():
-            return None
+        if not eligible.any() or np.linalg.norm(center-previous) > (2.4 + 5*(now-self.confirmed))*size:
+            return self._faint_shaft(hsv, now, center, ref, rays, samples, valid)
         score = eligible*(edge.sum(axis=1) + .5*visible.sum(axis=1))
         best = score.argmax()
         axis = rays[best]
@@ -1472,6 +1555,8 @@ class CappedPen:
             hit = self._sweep(hsv, now)
         if hit is None:
             hit = self._distant_body(hsv, now, blobs)
+        if hit is None:
+            hit = self._rotating_body(hsv, now, blobs)
         return hit
 
     def _sweep(self, hsv, now):
@@ -1598,6 +1683,19 @@ class CappedPen:
             return self.hit
         center, size, width, axis, end, near = p
         old, self.pending = self.pending, None
+        # Khi xoay quanh tay, tâm nắp dịch xa nhưng phần thân gần tay vẫn ở cùng chỗ.
+        if (not near and not resume and not self.bridged and self.scale_delta and self.pose is not None
+                and self.conflict is None and self.tip_since is None and end >= 1.9
+                and .21*self.length < size < .47*self.length and 0 < now-self.confirmed < .15
+                and (self.other_tip_at is None or now-self.other_tip_at >= .3)):
+            ref, direction, point = self.pose
+            delta = center+1.7*size*axis - (point+1.7*ref*direction)
+            if (.80*ref < size < 1.25*ref and -.3 < direction @ axis < .88
+                    and np.linalg.norm(delta) < .85*size):
+                hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+                tone = self._cap_direction(hsv, center, axis, size, width, self.dim_delta, 52)
+                near = (tone is not None and tone @ axis > 0 and self._white_neck(hsv, center, axis, size, width)
+                        and not self._blue_tail(hsv, center, axis, size, width, 46))
         # Sau một ảnh bị chặn, chỉ nhận ngay nếu ảnh mới tự xác nhận
         # được nắp và cả thân rất gần tư thế đã đo. Không dùng ô cũ.
         if (resume and not near and self.scale_delta and self.pose is not None and self.conflict is None

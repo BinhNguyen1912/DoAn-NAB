@@ -247,6 +247,38 @@ class MotionOverlay:
             return 0 <= time.perf_counter() * 1000 - started <= limit*1000
         return 0 <= now - stamp.computed_at <= limit
 
+    def _off_face_pen(self, stamp, frame, now, fresh):
+        """Đo lại bút độc lập. Chỉ chấp nhận khi ô mới tách khỏi mọi mặt."""
+        seq = self.history[-1][0]
+        if (not getattr(stamp, "faces", ()) or stamp.face_seq is None
+                or stamp.input_frame is None or stamp.input_frame.shape != frame.shape
+                or not 0 <= stamp.face_seq <= stamp.input_seq <= seq
+                or seq - stamp.face_seq > 12 or not self._recent_model(stamp, now, .35)
+                or self.capped.conflict is not None or self.capped.last is None
+                or self.capped.confirmed is None or not 0 <= now-self.capped.confirmed < .18):
+            return None
+        # Thử trên bản sao để ứng viên trên mặt không thay đổi vị trí hay mẫu bút.
+        trial = copy(self.capped)
+        trial.model_hint = None
+        hit = trial.update(frame, now, fresh, False)
+        if (not hit or trial.last is None or trial.bridged or not trial.warning_ok
+                or trial.last[4] < 1.8 or trial.conflict is not None
+                or (fresh and trial.confirmed != now)
+                or (not fresh and self.capped.confirmed != trial.last[0])):
+            return None
+        x, y, right, bottom = hit[0]
+        h, w = frame.shape[:2]
+        for face in stamp.faces:
+            fx, fy, fw, fh = face
+            if (not np.isfinite(face).all() or fw <= 0 or fh <= 0 or fx < 0 or fy < 0
+                    or fx+fw > w or fy+fh > h):
+                return None
+            pad = .06*max(fw, fh)
+            if right > fx-pad and x < fx+fw+pad and bottom > fy-pad and y < fy+fh+pad:
+                return None
+        self.capped = trial
+        return hit
+
     def project(self, stamp, frame, blocked=False, now=None, *, model_switch=False):
         now = time.monotonic() if now is None else now
         if self.reference is None and stamp.input_frame is not None:
@@ -418,6 +450,11 @@ class MotionOverlay:
                     return replace(shown, bbox=hit[0], mask=hit[1])
         if self.capped is not None:
             self.model_missing = shown.mask is None
+            if face_block and not blocked and not model_switch and self.pen_warning is None:
+                hit = self._off_face_pen(stamp, frame, now, fresh)
+                if hit:
+                    self.reason = "capped_off_face"
+                    return replace(shown, bbox=hit[0], mask=hit[1])
             paused = blocked or face_block or self.reason in ("blocked", "stale")
             if model_switch and not paused:
                 # Không ghi bằng chứng chưa xác minh vào bộ bám chính.
