@@ -128,8 +128,10 @@ class AdaptivePanel(BacklitPanel):
         # Khi xoay chéo, phần lớn hình chữ nhật có thể là nền tĩnh.
         # Kiểm tra lại tương quan chỉ trên phần bên trong vỏ.
         crop = gray[t:t+h, a:a+w]
-        if cv2.matchTemplate(crop[self.interior], self.pattern[self.interior],
-                             cv2.TM_CCOEFF_NORMED)[0, 0] < .65:
+        # Lọc bằng mặt nạ trả về mảng 1D. OpenCV 5.1 cần ảnh 2D có bước hàng hợp lệ.
+        current = crop[self.interior].reshape(-1, 1)
+        reference = self.pattern[self.interior].reshape(-1, 1)
+        if cv2.matchTemplate(current, reference, cv2.TM_CCOEFF_NORMED)[0, 0] < .65:
             return None
         shifted = self.corners + np.float32([(u+a)*2-x, (v+t)*2-y])
         # Hai điều khiển giao nhau có thể cho đỉnh khớp ở phần LCD.

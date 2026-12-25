@@ -60,6 +60,23 @@ def test_bridge_preserves_rotation_and_never_renews_itself(monkeypatch):
     assert panel.update(moved, 1.24, True, False) is None
 
 
+def test_bridge_compares_masked_pixels_as_images(monkeypatch):
+    panel, _ = setup_panel(monkeypatch, [POINTS])
+    frame = scene()
+    panel.update(frame, 1, True, False)
+    match = cv2.matchTemplate
+    shapes = []
+
+    def require_images(image, template, method):
+        assert image.ndim == template.ndim == 2
+        shapes.append(template.shape)
+        return match(image, template, method)
+
+    monkeypatch.setattr(cv2, "matchTemplate", require_images)
+    assert np.allclose(panel._bridge(np.roll(frame, 8, axis=1)), POINTS + [8, 0])
+    assert (panel.interior.sum(), 1) in shapes
+
+
 def test_no_bridge_onto_blank_or_across_block(monkeypatch):
     panel, seen = setup_panel(monkeypatch, [POINTS, None, None])
     panel.update(scene(), 0, True, False)
