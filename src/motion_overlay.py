@@ -18,6 +18,7 @@ from src.panel_tracker import PanelTracker
 from src.panel_visible import VisibleKeys
 from src.label_bottle import LabelBottle
 from src.capped_pen import CappedPen
+from src.pen_continuation import PenContinuation
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
 from src.pen_ends import MotionRates, PenEnds
@@ -99,6 +100,7 @@ class MotionOverlay:
         self.visible_keys = VisibleKeys()
         self.resume_hand = None
         self.face_pending = None
+        self.continuation = PenContinuation()
         self.capped = self.bottle = self.pen_warning = None
         self.pen_probe = self.pen_probe_start = None
         self.panel = None
@@ -249,23 +251,32 @@ class MotionOverlay:
             return 0 <= time.perf_counter() * 1000 - started <= limit*1000
         return 0 <= now - stamp.computed_at <= limit
 
+    def _face_measurement_ready(self, stamp, frame, now):
+        if not self.history or not getattr(stamp, "faces", ()):
+            return False
+        seq = self.history[-1][0]
+        h, w = frame.shape[:2]
+        return (stamp.face_seq is not None and stamp.input_frame is not None
+                and stamp.input_frame.shape == frame.shape
+                and 0 <= stamp.face_seq <= stamp.input_seq <= seq <= stamp.face_seq+12
+                and self._recent_model(stamp, now, .35)
+                and all(np.isfinite((x, y, fw, fh)).all() and 0 < fw <= w and 0 < fh <= h
+                        and -.15*fw <= x <= w-.85*fw and -.15*fh <= y <= h-.85*fh
+                        for x, y, fw, fh in stamp.faces))
+
     def _off_face_pen(self, stamp, frame, now, fresh):
         """Đo lại bút độc lập. Chỉ chấp nhận khi ô mới tách khỏi mọi mặt."""
         pending, self.face_pending = self.face_pending, None
         self.resume_hand = None
-        if not self.history:
-            return None
-        seq = self.history[-1][0]
-        if (not getattr(stamp, "faces", ()) or stamp.face_seq is None
-                or stamp.input_frame is None or stamp.input_frame.shape != frame.shape
-                or not 0 <= stamp.face_seq <= stamp.input_seq <= seq
-                or seq - stamp.face_seq > 12 or not self._recent_model(stamp, now, .35)
+        if (not self._face_measurement_ready(stamp, frame, now)
                 or self.capped.conflict is not None or self.capped.confirmed is None
                 or not now >= self.capped.confirmed):
             return None
+        seq = self.history[-1][0]
         # Thử trên bản sao để ứng viên trên mặt không thay đổi vị trí hay mẫu bút.
         trial = copy(self.capped)
-        trial.assist = None
+        trial.assist = trial.recovery = trial.rescue = None
+        trial.adaptive = None
         trial.model_hint = None
         recovering = trial.last is None or now-trial.confirmed >= .18
         pose = trial.hand_pose
@@ -297,11 +308,6 @@ class MotionOverlay:
         overlaps = False
         for face in stamp.faces:
             fx, fy, fw, fh = face
-            # Khi cằm sát mép, vùng mặt có thể vượt ảnh vài pixel.
-            # Vẫn loại cả vùng gốc cộng lề, không thu nhỏ vùng bảo vệ.
-            if (not np.isfinite(face).all() or not 0 < fw <= w or not 0 < fh <= h
-                    or fx < -.15*fw or fy < -.15*fh or fx+.85*fw > w or fy+.85*fh > h):
-                return None
             pad = .06*max(fw, fh)
             if right > fx-pad and x < fx+fw+pad and bottom > fy-pad and y < fy+fh+pad:
                 overlaps = True
@@ -492,8 +498,20 @@ class MotionOverlay:
                     return replace(shown, bbox=hit[0], mask=hit[1])
         if self.capped is not None:
             self.model_missing = shown.mask is None
+            extend = (self.capped.profile is not None and not self.capped.backlit
+                      and self.capped.dim_delta >= 30 and not blocked and not model_switch
+                      and self.pen_warning is None)
+            if not extend or (not face_block and self.reason in ("blocked", "stale")):
+                self.continuation.clear()
             if face_block and not blocked and not model_switch and self.pen_warning is None:
                 hit = self._off_face_pen(stamp, frame, now, fresh)
+                if not hit and extend and self._face_measurement_ready(stamp, frame, now):
+                    hit = self.continuation.project(self.capped, frame, now, fresh, None, stamp.faces)
+                    if hit:
+                        # Phép đo ngoài mô hình không gỡ cờ chặn hoặc đổi mẫu gốc.
+                        self.capped.update(frame, now, fresh, True)
+                else:
+                    self.continuation.clear()
                 if hit:
                     self.reason = "capped_off_face"
                     return replace(shown, bbox=hit[0], mask=hit[1])
@@ -504,8 +522,10 @@ class MotionOverlay:
                 # Không ghi bằng chứng chưa xác minh vào bộ bám chính.
                 if self.pen_warning is None:
                     self.pen_warning = copy(self.capped)
-                    self.pen_warning.assist = None
-                    self.capped.assist = None
+                    self.pen_warning.assist = self.pen_warning.recovery = self.pen_warning.rescue = None
+                    self.pen_warning.adaptive = None
+                    self.capped.assist = self.capped.recovery = self.capped.rescue = None
+                    self.capped.adaptive = None
                     self.pen_warning.veto_pair = None
                 hit = self.pen_warning.update(frame, now, fresh, False)
                 if not self.pen_warning.warning_ok:
@@ -528,6 +548,8 @@ class MotionOverlay:
                     and self._recent_model(stamp, now, .30)):
                 self.capped.model_hint = stamp.result.bbox
             hit = self.capped.update(frame, now, fresh, paused)
+            if extend and not paused:
+                hit = self.continuation.project(self.capped, frame, now, fresh, hit)
             if self.resume_hand is not None:
                 self.capped.hand_pose, self.resume_hand = self.resume_hand, None
             self.capped.model_hint = None

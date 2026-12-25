@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from src.marker_return import cap_signature, paired_ends, recover
+from src.pen_adaptive import compensate_dimming, follow
 from src.pen_occlusion import exposed_shaft, hand_over_body, skin_pixels
 from src.pen_support import support
 
@@ -66,6 +68,7 @@ class CappedPen:
             if color.mean() > .50 and min(part.mean() for part in np.array_split(white, 2)) > .55:
                 obj = cls(h, np.median(tip[color], axis=0), np.median(body[white, 2]))
                 # Chỉ dùng độ chênh hai đầu nếu nắp trong ô chọn có hai tông rõ.
+                obj.signature = cap_signature(tip, color)
                 delta = cls._tip_contrast(tip, color)
                 if delta is not None:
                     obj.dim_delta = delta
@@ -129,6 +132,7 @@ class CappedPen:
             value = np.median(body[neutral, 2])
             obj = cls(h, np.median(tip[:, columns][blue[:, columns]], axis=0), value)
             obj.backlit = True
+            obj.signature = cap_signature(tip[:, columns], blue[:, columns])
             # Ngay cả khi thân tối, giữ mẫu hai tông nếu cả hai đầu nắp đủ rõ.
             obj.dim_delta = cls._tip_contrast(tip[:, columns], blue[:, columns]) or 0.
             obj.brightness = float(np.clip(.9*value, 66, obj.brightness))
@@ -200,6 +204,9 @@ class CappedPen:
         return all(part.size and np.count_nonzero(part) >= .25*part.size for part in parts)
 
     def __init__(self, length, color, brightness):
+        self.signature = self.recovery = self.rescue = None
+        self.adaptive = self.exposure = None
+        self.blocked_anchor = None
         self.assist = None
         self.hand_pose = None
         self.anchor = self.origin = self.confirmed = None
@@ -787,20 +794,20 @@ class CappedPen:
         dense = blue.sum(axis=1) >= 2
         return bool(np.any(dense[:-2] & dense[1:-1] & dense[2:]))
 
-    def _small_cap(self, hsv, center, size):
+    def _small_cap(self, hsv, center, size, *, shadow=False):
         # Chỉ tìm màu nhạt quanh lõi xanh đã thấy, tránh nới ngưỡng toàn ảnh.
         x, y = np.rint(center).astype(int)
-        pad = int(size)
+        pad = int(size * (2 if shadow else 1))
         left, top = max(0, x-pad), max(0, y-pad)
         roi = hsv[top:y+pad, left:x+pad]
-        mask = cv2.inRange(roi, (self.hue-15, max(52, int(.74*self.sat)), 50),
+        mask = cv2.inRange(roi, (self.hue-15, max(52, int(.74*self.sat)), 30 if shadow else 50),
                            (self.hue+15, 255, 255))
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         for blob in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
             if cv2.pointPolygonTest(blob, (float(x-left), float(y-top)), False) < 0:
                 continue
             (cx, cy), (u, v), angle = cv2.minAreaRect(blob)
-            if (size <= max(u, v) <= 1.5*size and min(u, v) >= 5
+            if (size <= max(u, v) <= (2.8 if shadow else 1.5)*size and min(u, v) >= 5
                     and max(u, v) > 1.5*min(u, v) and cv2.contourArea(blob) >= .55*u*v):
                 return (cx+left, cy+top), (u, v), angle, cv2.contourArea(blob)
         return None
@@ -1294,11 +1301,20 @@ class CappedPen:
         if allow_small:
             area_min = min(area_min, max(40, .0008*self.length**2))
         contours = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
-        if evidence is not None and self.model_hint is not None:
+        if evidence is not None and (self.model_hint is not None
+                                     or (self.backlit and self.signature is not None)):
             evidence.append((hsv, contours))
         blobs = [(cv2.minAreaRect(c), area)
                  for c in contours
                  if (area := cv2.contourArea(c)) >= area_min]
+        # Đầu xa của bút bi bị nhòe có thể nhỏ hơn ngưỡng nhận nắp.
+        # Giữ nó để loại trừ, tuyệt đối không thêm vào danh sách ứng viên.
+        check_pair = (self.backlit and self.signature is not None and self.confirmed is not None
+                      and now-self.confirmed > .35)
+        ends = blobs
+        if check_pair and blobs:
+            ends = blobs + [(cv2.minAreaRect(c), area) for c in contours
+                            if 32 <= (area := cv2.contourArea(c)) < area_min]
         for (pt, (u, v), angle), area in blobs:
             size, width = max(u, v), min(u, v)
             small = size <= .12*self.length or area < .003*self.length**2
@@ -1348,6 +1364,19 @@ class CappedPen:
                 continue
             if (len(blobs) > 1 and
                     self._second_tip(center, axis, size, width, (rect for rect, _ in blobs))):
+                other_pen = True
+                continue
+            # Ô chọn ngược sáng có thể thiếu mẫu thân để phân biệt ruột
+            # bút bi. Kiểm tra hai đầu trước khi xác nhận lại sau khoảng vắng.
+            if check_pair and len(ends) > 1 and paired_ends(center, axis, size, width, ends):
+                other_pen = True
+                continue
+            # Bút bi bị nhòe có thể chỉ còn một đầu vượt ngưỡng màu.
+            # Trước khi bắt lại, kiểm cả hai hướng ngay trên ảnh gốc.
+            if (not near and self.profile is not None and abs(self.dim_delta) < 20
+                    and self.signature is not None and self.confirmed is not None
+                    and now-self.confirmed > .35
+                    and any(self._blue_tail(hsv, center, d, size, width) for d in (axis, -axis))):
                 other_pen = True
                 continue
             continuity = (near and self.dual_contrast and self.profile is not None
@@ -1725,18 +1754,49 @@ class CappedPen:
 
     def update(self, frame, now, fresh, blocked):
         evidence = []
+        last = self.last
+        if (fresh and not blocked and self.model_hint is not None
+                and self.profile is not None and abs(self.dim_delta) < 20):
+            frame, self.exposure = compensate_dimming(frame, self.exposure)
         hit = self._track(frame, now, fresh, blocked, evidence)
+        guided = bool(evidence) and self.model_hint is not None
         if blocked:
+            self.blocked_anchor = self.confirmed
             self.assist = None
         elif fresh:
-            extra = support(self, frame, now, hit, self.assist, *evidence[0]) if evidence else None
-            if (extra is None and evidence and self.assist is not None and self.conflict is None
+            extra = support(self, frame, now, hit, self.assist, *evidence[0]) if guided else None
+            if (extra is None and guided and self.assist is not None and self.conflict is None
                     and 0 < now-self.assist[0] < .19):
                 # Chỉ lưu vị trí để tìm tiếp, tuyệt đối không vẽ lại ô đã mất.
                 extra = (*self.assist[:-1], None)
             self.assist = extra
         if self.assist is not None and self.assist[-1] is not None and 0 <= now-self.assist[0] < .09:
-            return self.assist[-1]
+            hit = self.assist[-1]
+        # Khi đổi cách đo, dùng tâm và hướng vừa xác nhận để so ảnh mới.
+        # Không phát lại ô cũ, không chuyển bằng chứng qua lần bị chặn.
+        prior = self.recovery if self.recovery and self.recovery.hit else self.adaptive
+        if fresh and guided and self.backlit and self.recovery is not None and self.recovery.hit:
+            self.rescue = self.recovery
+        if blocked or hit is not None:
+            self.recovery = None
+        elif fresh:
+            self.recovery = recover(self, now, *evidence[0]) if guided else None
+        if self.recovery is not None and 0 <= now-self.recovery.time < .09:
+            hit = self.recovery.hit
+        if blocked or hit is not None:
+            self.rescue = None
+        elif fresh:
+            self.rescue = (recover(self, now, *evidence[0], backlit=True)
+                           if evidence and self.backlit and self.signature is not None else None)
+        if self.rescue is not None and 0 <= now-self.rescue.time < .09:
+            hit = self.rescue.hit
+        if blocked or hit is not None:
+            self.adaptive = None
+        elif fresh:
+            self.adaptive = (follow(self, now, evidence[0][0], prior, last)
+                             if guided and self.profile is not None and abs(self.dim_delta) < 20 else None)
+        if self.adaptive is not None and 0 <= now-self.adaptive.time < .09:
+            return self.adaptive.hit
         return hit
 
     def _track(self, frame, now, fresh, blocked, evidence):
