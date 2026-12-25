@@ -32,7 +32,7 @@ def cap_signature(tip, blue):
     return float(np.median(dark[:, 0])), float(np.median(light[:, 0]))
 
 
-def _measure_body(pen, hsv, center, axis, size, width, opened):
+def _measure_body(pen, hsv, center, axis, size, width, opened, *, check_edges=False):
     """Tìm trục có nhiều lát thân trung tính và đường biên nhất, kể cả trên nền sáng."""
     normal = np.array([-axis[1], axis[0]])
     rays = axis + np.array([0., -.08, .08, -.16, .16])[:, None]*normal
@@ -54,6 +54,11 @@ def _measure_body(pen, hsv, center, axis, size, width, opened):
     body = valid & (neutral.sum(2) >= 2) & edges
     count = body.sum(1)
     good = (count >= 8) & (body[:, :8].sum(1) >= 3) & (body[:, 8:].sum(1) >= 2)
+    if check_edges:
+        # Một đường phân cách sáng tối cũng tạo tương phản với trung bình
+        # ba điểm giữa. Thân thật phải có biên ở cả hai phía trên cùng lát.
+        sides = abs(v[..., [0, 4]]-v[..., [1, 3]]) >= 6
+        good &= (body & sides.all(2)).sum(1) >= 2
     if not good.any():
         return None
     idx = np.argmax(np.where(good, count, -1))
@@ -68,29 +73,92 @@ def _measure_body(pen, hsv, center, axis, size, width, opened):
     return rays[idx], min(end+.25*width, extent)
 
 
-def recover(pen, now, hsv, contours):
-    """Sau khi mất lâu chỉ nhận đầu thuôn có thân thật trên ít nhất hai ảnh mới."""
-    if (pen.signature is None or pen.pose is None or pen.conflict is not None
+def _partial_cap(pen, now, hsv, center, size, width):
+    """Tay có thể che phần tối của nắp nhỏ. Đo phần xanh còn lộ theo hướng gần nhất."""
+    if (pen.model_hint is None or not 8 <= size <= 22 or not 6 <= width <= 15
+            or pen.blocked_anchor == pen.confirmed):
+        return None
+    low, high = np.reshape(pen.model_hint, (2, 2))
+    if np.any(high <= low) or np.linalg.norm(center-np.clip(center, low, high)) > size:
+        return None
+    ref, axis, point = pen.pose
+    last = pen.rescue
+    if last and last.hit and 0 < now-last.time < .15:
+        ref, axis, point = 2.1*last.width, last.axis, last.point
+    elif now-pen.confirmed >= .45:
+        return None
+    if not 14 <= ref <= 36 or np.linalg.norm(center-point) > ref or not .27*ref < width < .78*ref:
+        return None
+    normal = np.array([-axis[1], axis[0]])
+    line = center + np.linspace(-.32, .32, 6)[:, None]*size*axis
+    grid = line[:, None]+np.linspace(-.24, .24, 5)[:, None]*normal*width
+    x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
+    h, w = hsv.shape[:2]
+    if x.min() < 0 or x.max() >= w or y.min() < 0 or y.max() >= h:
+        return None
+    samples = hsv[y, x].astype(float)
+    dark, light = pen.signature
+    if (np.min((samples[..., 1] >= pen.sat).sum(1)) < 3
+            or abs(np.median(samples[:3, :, 0])-dark) > 12
+            or abs(np.median(samples[3:, :, 0])-light) > 9
+            or np.median(samples[-2:, :, 2])-np.median(samples[:2, :, 2]) < 16):
+        return None
+    # Dịch tâm về phía bị che, luôn đo lại chiều dài thân trên ảnh này.
+    length = np.clip(2.1*width, .85*ref, 1.1*ref)
+    center = center-.5*max(0, length-size)*axis
+    if any(pen._blue_tail(hsv, center, d, length, width, 46) for d in (axis, -axis)):
+        return None
+    measured = _measure_body(pen, hsv, center, axis, length, width, False, check_edges=True)
+    if measured is None or measured[1] < 1.95*length:
+        return None
+    ray, end = measured
+    return _render(hsv, now, center, ray, length, width, end, False)
+
+
+def recover(pen, now, hsv, contours, *, backlit=False):
+    """Sau khi mất lâu, kiểm tra đầu bút và thân trên ít nhất hai ảnh mới."""
+    if (pen.signature is None or pen.pose is None or pen.confirmed is None or pen.conflict is not None
             or pen.tip_since is not None or now < pen.confirmed
             or (pen.other_tip_at is not None and now-pen.other_tip_at < .35)):
         return None
-    blobs = [c for c in contours if cv2.contourArea(c) >= max(32, .001*pen.length**2)]
+    minimum = 32 if backlit else max(32, .001*pen.length**2)
+    blobs = [c for c in contours if cv2.contourArea(c) >= minimum]
     if len(blobs) != 1:
         return None
     point, (u, v), angle = cv2.minAreaRect(blobs[0])
-    center = np.array(point)
     size, width = max(u, v), min(u, v)
-    if (not .085*pen.length < size < .65*pen.length or width < 6
-            or not 1.55*width < size < 4.25*width or cv2.contourArea(blobs[0]) < .5*size*width):
+    area = cv2.contourArea(blobs[0])
+    if backlit and size < 22:
+        refined = pen._small_cap(hsv, point, size, shadow=True)
+        if refined:
+            point, (u, v), angle, area = refined
+            size, width = max(u, v), min(u, v)
+    center = np.array(point)
+    # Khi lia, nửa nắp còn rõ có thể lặp qua hai ảnh. Không xác nhận
+    # một lần co quá nửa so với nắp đầy đủ vừa đo được.
+    if backlit and now-pen.confirmed < .18 and size < .5*pen.pose[0]:
         return None
-    low, high = np.reshape(pen.model_hint, (2, 2))
-    if np.any(high <= low) or np.linalg.norm(center-np.clip(center, low, high)) > 1.6*size:
+    if backlit and size <= 1.55*width:
+        return _partial_cap(pen, now, hsv, center, size, width)
+    lower = max(13, .06*pen.length) if backlit else .085*pen.length
+    if (not lower < size < .65*pen.length or width < 6
+            or not 1.55*width < size < 4.25*width or area < .5*size*width):
         return None
+    if pen.model_hint is None:
+        # Khi SAM2 chưa tìm lại được bút, chỉ xét nắp đủ lớn để phân biệt hai dải.
+        if not backlit or size < max(38, .2*pen.length):
+            return None
+    else:
+        low, high = np.reshape(pen.model_hint, (2, 2))
+        if np.any(high <= low) or np.linalg.norm(center-np.clip(center, low, high)) > 1.6*size:
+            return None
     theta = np.deg2rad(angle+(90 if v > u else 0))
     axis = np.array([np.cos(theta), np.sin(theta)])
     normal = np.array([-axis[1], axis[0]])
-    line = center + np.array([-.39, -.23, -.12, .12, .23, .39])[:, None]*axis*size
-    grid = line[:, None]+np.linspace(-.5, .5, 11)[:, None]*normal*width
+    edge = .37 if backlit else .39
+    line = center + np.array([-edge, -.23, -.12, .12, .23, edge])[:, None]*axis*size
+    span = .34 if backlit else .5
+    grid = line[:, None]+np.linspace(-span, span, 11)[:, None]*normal*width
     x, y = np.rint(grid).astype(int).transpose(2, 0, 1)
     h, w = hsv.shape[:2]
     if x.min() < 0 or x.max() >= w or y.min() < 0 or y.max() >= h:
@@ -109,6 +177,30 @@ def recover(pen, now, hsv, contours):
             or abs(np.median(samples[3:, 4:7, 0])-light) > 12):
         return None
     bands = ((samples[..., 1] >= pen.sat) & (abs(samples[..., 0]-pen.hue) <= 15)).sum(1)
+    if backlit:
+        # Đo phần trong nắp khi ngược sáng. Không dùng độ dài ô SAM2
+        # để suy ra thân vì mô hình có thể bao luôn cánh tay.
+        minimum_band = 5 if pen.model_hint is not None and np.median(bands) >= 8 else 7
+        if (bands.min() < minimum_band or max(forward, backward) < 16
+                or any(pen._blue_tail(hsv, center, d, size, width, 46) for d in (axis, -axis))):
+            return None
+        measured = _measure_body(pen, hsv, center, axis, size, width, False, check_edges=True)
+        if measured is None and pen.model_hint is not None and min(*center, w-center[0], h-center[1]) < width:
+            measured = _measure_body(pen, hsv, center, axis, size, .76*width, False, check_edges=True)
+        if measured is None:
+            return None
+        ray, end = measured
+        ref, direction, pos = pen.pose
+        nearby = (pen.model_hint is not None and pen.blocked_anchor != pen.confirmed
+                  and now-pen.confirmed < .48 and np.linalg.norm(center-pos) < 2.25*ref
+                  and .55*ref < size < 1.6*ref and direction @ ray > .45)
+        last = pen.rescue
+        continuous = (last is not None and 0 < now-last.time < .17
+                      and np.linalg.norm(center-last.point) < 1.55*size
+                      and .63 < width/last.width < 1.6 and ray @ last.axis > .45)
+        if not nearby and not continuous:
+            return Measurement(now, center, ray, width, False, None)
+        return _render(hsv, now, center, ray, size, width, end, False)
     opened = size < 2.8*width and bands[0] <= 6 and bands[-1]-bands[0] >= 3
     previous = pen.recovery
     continuous = (previous is not None and 0 < now-previous.time < .17
@@ -132,6 +224,11 @@ def recover(pen, now, hsv, contours):
     # Không dùng vị trí trước lần chặn để bỏ qua ảnh xác nhận thứ hai.
     if (not nearby or pen.blocked_anchor == pen.confirmed) and not (continuous and previous.opened == opened):
         return Measurement(now, center, ray, width, opened, None)
+    return _render(hsv, now, center, ray, size, width, end, opened)
+
+
+def _render(hsv, now, center, ray, size, width, end, opened):
+    h, w = hsv.shape[:2]
     normal = np.array([-ray[1], ray[0]])
     start = -(.73 if opened else .55)*size
     corners = [center + a*ray + b*width*normal for a, b in
