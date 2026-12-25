@@ -5,11 +5,11 @@ import numpy as np
 from src.pen_ends import PenEnds
 
 
-def _segments(hsv, hue, length):
+def _segments(hsv, hue, length, vivid=False):
     # Nối những phần đứt dọc theo ruột mực, giữ riêng hai bút gần nhau.
-    color = cv2.inRange(hsv, (hue-17, 29, 42), (hue+17, 255, 255))
+    color = cv2.inRange(hsv, (hue-17, 55 if vivid else 29, 42), (hue+17, 255, 255))
     clean = cv2.morphologyEx(color, cv2.MORPH_OPEN, np.ones((4, 3), np.uint8))
-    close = cv2.morphologyEx(clean, cv2.MORPH_CLOSE, np.ones((10, 3), np.uint8))
+    close = clean if vivid else cv2.morphologyEx(clean, cv2.MORPH_CLOSE, np.ones((10, 3), np.uint8))
     parts = []
     for c in cv2.findContours(close, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         x, y, w, h = cv2.boundingRect(c)
@@ -25,6 +25,16 @@ def measure(frame, hue, length, faces=()):
     """Hai đầu cùng màu, có dấu vết thân giữa, từ chối nhiều trục khả dĩ."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     color, parts = _segments(hsv, int(hue), length)
+    points = _match(frame, hsv, length, faces, color, parts)
+    if points is not None:
+        return points
+    # Khi lia qua mặt, ánh xanh trên nền nối liền nắp với vùng tối.
+    # Tách lại hai đầu bằng màu đậm, vẫn đo thân bằng màu gốc.
+    _, tips = _segments(hsv, int(hue), length, vivid=True)
+    return _match(frame, hsv, length, faces, color, tips, vivid=True)
+
+
+def _match(frame, hsv, length, faces, color, parts, vivid=False):
     if not parts or len(parts) > 10:
         return None
     out = []
@@ -37,6 +47,9 @@ def measure(frame, hue, length, faces=()):
             if not (.42 if clipped else .54)*length < span < 1.28*length or abs(u-x) > .36*span:
                 continue
             if max(w, width) > .23*span or (v > y and y+h > v):
+                continue
+            if vivid and (clipped or v == y or min(h, height) < .12*span
+                          or max(w, width) > .17*span or min(w, width) < .035*span):
                 continue
             p = np.array([x, y+.13*span])
             q = np.array([u, y+.87*span])
@@ -51,6 +64,11 @@ def measure(frame, hue, length, faces=()):
             strong = (blue & (samples[..., 1] >= 64)).sum(1)
             if max(strong[:5].sum(), strong[-5:].sum()) < 5:
                 continue
+            # Không ghép nắp bút trắng với bóng xanh nhạt ở mép trên.
+            if vivid or y <= 3 or max(w, width) > .16*span:
+                ink = blue & (samples[..., 1] >= 55)
+                if min(ink[:5].sum(), ink[-5:].sum()) < 8:
+                    continue
             band = (blue & (samples[..., 1] >= 44)).sum(1) >= 3
             # Khi lia nhanh hai đầu nhòe thành dải ngắn và nhạt.
             moving = (not clipped and v > y and min(w, width) >= 6
@@ -69,6 +87,19 @@ def measure(frame, hue, length, faces=()):
                 sat = samples[:, :, 1].mean(1)
                 if (np.median(widths[6:15]) >= .86*np.median(widths[:4])
                         and np.median(sat[6:15]) >= np.median(sat[:4])-14):
+                    continue
+            if vivid:
+                # Hai mảng xanh rời trên nền ám xanh không đủ. Ruột phải
+                # nổi bật so với nền hai bên trên nhiều lát cắt liên tiếp.
+                margin = max(9, round(.10*span))
+                mid = gx[6:15, 3]
+                if mid.min() < margin or mid.max()+margin >= frame.shape[1]:
+                    continue
+                sides = hsv[gy[6:15], mid[:, None]+[-margin, margin], 1:].astype(int)
+                core = samples[6:15, :, 1:].astype(int)
+                darker = core[:, :, 1].min(1)+7 < sides[:, :, 1].mean(1)
+                bluer = core[:, :, 0].max(1) > sides[:, :, 0].mean(1)+12
+                if (darker | bluer).sum() < 4:
                     continue
             inside = blue[5:16].sum(1)
             if moving and (inside >= 2).sum() < 4:

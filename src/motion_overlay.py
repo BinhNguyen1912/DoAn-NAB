@@ -484,7 +484,7 @@ class MotionOverlay:
                     return replace(shown, bbox=supported, mask=None)
             if ready and box and fresh:
                 self.ink.observe(box, now)
-            if ready and not box and (face_block or self.reason in ('ends_missing', 'ends_confirm')):
+            if ready and not box and (face_block or self.reason in ('ends_missing', 'ends_confirm', 'ends_no_body')):
                 measured = self.ink.recover(self.ends, frame, now, fresh, face_regions)
                 if measured:
                     self.reason = 'ends_independent'
