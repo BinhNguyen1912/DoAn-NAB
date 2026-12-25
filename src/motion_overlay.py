@@ -22,6 +22,7 @@ from src.pen_continuation import PenContinuation
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
 from src.ink_pair import InkPair
+from src.marker_measure import measure_marker
 from src.pen_ends import MotionRates, PenEnds
 from src.pen_edge import PenEdge
 from src.slender_target import SlenderTarget
@@ -112,6 +113,7 @@ class MotionOverlay:
         self.shaded = None
         self.edge = self.ends = None
         self.ink = InkPair()
+        self.marker_anchor = None
         self.rates = MotionRates()
         self.slender = None
         self._last_image = None
@@ -566,6 +568,21 @@ class MotionOverlay:
                 hit = self.continuation.project(self.capped, frame, now, fresh, hit)
             if self.resume_hand is not None:
                 self.capped.hand_pose, self.resume_hand = self.resume_hand, None
+            # Khi SAM2 đo ảnh cũ, ưu tiên vùng vừa xác minh trên luồng hiển thị.
+            # Chỉ mượn nơi tìm kiếm. Mỗi ô phải có bằng chứng trên ảnh hiện tại.
+            if not paused and not model_switch and stamp.result.score > 1:
+                delayed = self.history and self.history[-1][0] > stamp.input_seq
+                if hit is None and self.capped.confirmed is not None and self._recent_model(stamp, now, .40):
+                    guide = stamp.result.bbox
+                    if delayed and self.marker_anchor is not None:
+                        when, previous = self.marker_anchor
+                        if 0 <= now - when < .12:
+                            guide = previous
+                    hit = measure_marker(frame, guide, self.capped, delayed=delayed)
+                if hit is not None:
+                    self.marker_anchor = now, hit[0]
+            else:
+                self.marker_anchor = None
             self.capped.model_hint = None
             self.reason = "blocked" if paused else "capped_match" if hit else "capped_missing"
             return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
