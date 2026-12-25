@@ -431,7 +431,10 @@ class MotionOverlay:
             face_regions = getattr(stamp, "faces", ())
             ready = (not blocked and not model_switch and self.reason != "stale"
                      and (not (face_block or face_regions) or self._face_measurement_ready(stamp, frame, now)))
-            if not ready:
+            check_switch = (model_switch and not face_block and not blocked
+                            and self.ends.band_ratio is not None and self._recent_model(stamp, now, .35)
+                            and (not face_regions or self._face_measurement_ready(stamp, frame, now)))
+            if not ready and not check_switch:
                 self.ink.clear()
             if (model_switch and not face_block and not blocked and stamp.input_frame is not None
                     and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
@@ -447,6 +450,8 @@ class MotionOverlay:
                         mask[y:b, x:r] = cv2.inRange(roi, (hue-16, 42, 45), (hue+16, 255, 255)) > 0
                         if mask.any():
                             hit = box, mask
+                if hit is None and check_switch:
+                    hit = self.ink.recover(self.ends, frame, now, fresh, face_regions)
                 self.reason = 'pen_warning' if hit else 'blocked'
                 return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
             if blocked or face_block or model_switch or self.reason == 'stale':
@@ -484,7 +489,9 @@ class MotionOverlay:
                     return replace(shown, bbox=supported, mask=None)
             if ready and box and fresh:
                 self.ink.observe(box, now)
-            if ready and not box and (face_block or self.reason in ('ends_missing', 'ends_confirm', 'ends_no_body')):
+            missing_band = self.ends.band_ratio is not None and self.reason == 'ends_unverified'
+            if ready and not box and (face_block or missing_band
+                                      or self.reason in ('ends_missing', 'ends_confirm', 'ends_no_body')):
                 measured = self.ink.recover(self.ends, frame, now, fresh, face_regions)
                 if measured:
                     self.reason = 'ends_independent'

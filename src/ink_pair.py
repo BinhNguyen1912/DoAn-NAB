@@ -127,6 +127,90 @@ def _match(frame, hsv, length, faces, color, parts, vivid=False):
     return best
 
 
+def measure_axis(frame, hue, length, faces=()):
+    """Đo lại hai đầu đậm và ruột mực theo trục bút khi vạch giữa bị nhòe."""
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    # Thử độ bão hòa thấp hơn nếu chỉ phát hiện một đầu do nhòe.
+    tips = _axis_tips(hsv, hue, length, 99)
+    if len(tips) < 2:
+        tips = _axis_tips(hsv, hue, length, 82)
+    return _join_axis(frame, hsv, hue, length, faces, tips)
+
+
+def _axis_tips(hsv, hue, length, saturation):
+    blue = cv2.inRange(hsv, (hue-15, saturation, 44), (hue+15, 255, 255))
+    clean = cv2.morphologyEx(blue, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    tips = []
+    for contour in cv2.findContours(clean, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        area = cv2.contourArea(contour)
+        if not .003*length**2 < area < .12*length**2:
+            continue
+        center, (w, h), _ = cv2.minAreaRect(contour)
+        if min(w, h) >= 4 and max(w, h) >= .11*length:
+            tips.append((np.array(center), contour[:, 0]))
+    return tips
+
+
+def _join_axis(frame, hsv, hue, length, faces, tips):
+    if not 2 <= len(tips) <= 6:
+        return None
+
+    found = None
+    for i, (a, ca) in enumerate(tips):
+        for b, cb in tips[i+1:]:
+            span = np.linalg.norm(b-a)
+            if not .47*length < span < 1.32*length:
+                continue
+            direction = (b-a)/span
+            side = np.array([-direction[1], direction[0]])
+            # Không ghép ngang hai nắp hoặc hai đầu nằm trong vùng mặt.
+            if any(not .12*span <= np.ptp(c @ direction) <= .92*span
+                   or np.ptp(c @ side) > .25*span for c in (ca, cb)):
+                continue
+            # Tìm ruột hẹp dọc đoạn giữa, so với hai dải nền bên cạnh.
+            line = np.linspace(a, b, 21)[4:-4]
+            coords = line[:, None] + np.array([-.14, -.05, -.025, 0, .025, .05, .14])[None, :, None]*span*side
+            px, py = np.rint(coords).astype(int).transpose(2, 0, 1)
+            if px.min() < 0 or px.max() >= frame.shape[1] or py.min() < 0 or py.max() >= frame.shape[0]:
+                continue
+            strip = hsv[py, px].astype(int)
+            core = strip[:, 1:-1]
+            ink = (abs(core[..., 0]-hue) <= 18) & (core[..., 1] >= 36) & (core[..., 2] >= 30)
+            sides = strip[:, ::6]
+            distinct = ((core[..., 1].max(1) > sides[..., 1].mean(1)+14)
+                        | (core[..., 2].min(1)+9 < sides[..., 2].mean(1)))
+            if (ink.any(1) & distinct).sum() < 4 or ink.any(1).sum() < 6 or ink[4:9].any(1).sum() < 2:
+                continue
+            # Hai mảng màu dài không được tự làm bằng chứng cho ruột.
+            inner_a = ((ca-a) @ direction).max()
+            inner_b = ((cb-a) @ direction).min()
+            if inner_b-inner_a < .12*span:
+                continue
+            gap = np.linspace(inner_a, inner_b, 7)[1:-1]
+            offsets = np.linspace(-.04, .04, 7)*span
+            coords = a + gap[:, None, None]*direction + offsets[None, :, None]*side
+            gx, gy = np.rint(coords).astype(int).transpose(2, 0, 1)
+            if gx.min() < 0 or gx.max() >= frame.shape[1] or gy.min() < 0 or gy.max() >= frame.shape[0]:
+                continue
+            shaft = hsv[gy, gx].astype(int)
+            connected = (abs(shaft[..., 0]-hue) <= 18) & (shaft[..., 1] >= 36)
+            if connected.any(1).sum() < 2:
+                continue
+            if found is not None:
+                return None
+            # Dùng hai mép ngoài để bù khi một đầu nối liền với vạch giữa.
+            lo = a + direction*((ca-a) @ direction).min()
+            hi = b + direction*((cb-b) @ direction).max()
+            # Khi nghiêng, tâm nắp có thể lọt vào mặt dù đầu ngoài còn rõ.
+            # Kiểm tra điểm lùi vào từ mép màu, không dùng phần đệm của ô.
+            if not any(all(not (x-4 <= u <= x+w+4 and y-4 <= v <= y+h+4)
+                           for x, y, w, h in faces)
+                       for u, v in (lo+.035*(hi-lo), hi-.035*(hi-lo))):
+                continue
+            found = np.stack((lo+.14*(hi-lo), hi-.14*(hi-lo)))
+    return found
+
+
 class InkPair:
     def __init__(self):
         self.clear()
@@ -143,15 +227,20 @@ class InkPair:
                 self.points = np.array([[(x+r)/2, y+.18*(b-y)], [(x+r)/2, b-.18*(b-y)]])
 
     def recover(self, ends, frame, now, fresh, faces):
-        if not 101 <= ends.hue <= 128 or ends.band_ratio is not None:
+        if not 101 <= ends.hue <= 128:
             return None
         if not fresh:
             if self.recovered is not None and 0 <= now-self.at < .085 and self.recovered[0] == tuple(map(tuple, faces)):
                 return self.recovered[1]
             return None
         self.recovered = None
-        points = measure(frame, ends.hue, ends.length, faces)
+        detector = measure_axis if ends.band_ratio is not None else measure
+        points = detector(frame, int(ends.hue), ends.length, faces)
         prev, self.pending = self.pending, None
+        if points is not None and ends.band_ratio is not None:
+            ref = self.points if self.points is not None else prev[1] if prev else None
+            if ref is not None and np.linalg.norm(points[::-1]-ref) < np.linalg.norm(points-ref):
+                points = points[::-1]
         if points is None:
             return None
         recent = self.at is not None and 0 <= now-self.at < .23
