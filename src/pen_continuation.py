@@ -6,6 +6,7 @@ Lưu ý: không sửa trạng thái SAM2 hoặc mốc nhận dạng của Capped
 import cv2
 import numpy as np
 
+from src.pen_bridge import upright
 from src.marker_return import _render
 from src.pen_occlusion import exposed_shaft, skin_pixels
 
@@ -127,6 +128,26 @@ class PenContinuation:
         return box, mask.view(bool)
 
     def project(self, pen, frame, now, fresh, hit, faces=()):
+        result = self._measure(pen, frame, now, fresh, hit, faces)
+        if (result or faces or not fresh or pen.pose is None or pen.confirmed is None
+                or not 0 <= now-pen.confirmed < 3.8 or pen.conflict is not None
+                or pen.signature is None or getattr(pen, "blocked_anchor", None) == pen.confirmed
+                or (pen.other_tip_at is not None and now-pen.other_tip_at < .32)):
+            return result
+        if not self.hand and now-pen.confirmed > .25:
+            return None
+        bridge = upright(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), pen, now, self.hand)
+        if bridge:
+            measured, hand = bridge
+            if hand:
+                self.hand = hand
+                _, _, tip, axis, size, width = hand
+                self.last = now, tip-2.35*size*axis, axis, size, width
+            self.cached = now, measured
+            return measured
+        return None
+
+    def _measure(self, pen, frame, now, fresh, hit, faces):
         if self.shape != frame.shape:
             self.clear()
             self.shape = frame.shape
@@ -155,10 +176,13 @@ class PenContinuation:
         h, w = frame.shape[:2]
         if self.last and 0 < now-self.last[0] <= (.36 if self.last[4] >= 32 else .18):
             _, point, direction, ref, span = self.last
-        elif not 0 <= now-pen.confirmed < .65:
+        elif not faces and not 0 <= now-pen.confirmed < .65:
             self.hand = self.face = None
             return hit
-        if now-pen.confirmed > 3.1 or ref < 24:
+        returning = bool(faces) and now-pen.confirmed >= .65
+        if returning and now-pen.confirmed > 4.:
+            return hit
+        if (not faces and now-pen.confirmed > 3.1) or ref < 24:
             return hit
         if hit and not faces:
             x, y, r, b = hit[0]
@@ -197,6 +221,9 @@ class PenContinuation:
         extent = min(visible_end+.07, 2.48)
         if faces:
             # Nắp phải nằm ngoài vùng mặt và thân phải có hai cạnh độc lập.
+            # Khi nhận lại gần mặt, cần thêm đoạn thân dài, rõ.
+            if returning and (count < 21 or end < 2.15 or neck < 4 or covered):
+                return hit
             if (size < 35 or count < 12 or neck < 3 or end < 1.84 or
                     any(fx-width < center[0] < fx+fw+width and fy-width < center[1] < fy+fh+width
                         for fx, fy, fw, fh in faces)):
