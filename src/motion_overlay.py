@@ -21,6 +21,7 @@ from src.capped_pen import CappedPen
 from src.pen_continuation import PenContinuation
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
+from src.ink_pair import InkPair
 from src.pen_ends import MotionRates, PenEnds
 from src.pen_edge import PenEdge
 from src.slender_target import SlenderTarget
@@ -110,6 +111,7 @@ class MotionOverlay:
         self.case = None
         self.shaded = None
         self.edge = self.ends = None
+        self.ink = InkPair()
         self.rates = MotionRates()
         self.slender = None
         self._last_image = None
@@ -424,6 +426,11 @@ class MotionOverlay:
         if self.ends is not None:
             self.model_missing = shown.mask is None
             model_box = shown.bbox if shown.mask is not None and shown.score > 1 else None
+            face_regions = getattr(stamp, "faces", ())
+            ready = (not blocked and not model_switch and self.reason != "stale"
+                     and (not (face_block or face_regions) or self._face_measurement_ready(stamp, frame, now)))
+            if not ready:
+                self.ink.clear()
             if (model_switch and not face_block and not blocked and stamp.input_frame is not None
                     and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
                 self.ends.during_switch(frame, now, fresh)
@@ -473,6 +480,13 @@ class MotionOverlay:
                 if supported is not None:
                     self.reason = 'ends_supported'
                     return replace(shown, bbox=supported, mask=None)
+            if ready and box and fresh:
+                self.ink.observe(box, now)
+            if ready and not box and (face_block or self.reason in ('ends_missing', 'ends_confirm')):
+                measured = self.ink.recover(self.ends, frame, now, fresh, face_regions)
+                if measured:
+                    self.reason = 'ends_independent'
+                    return replace(shown, bbox=measured[0], mask=measured[1])
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
         if self.pen_probe is not None:
