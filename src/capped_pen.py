@@ -2,6 +2,7 @@
 import cv2
 import numpy as np
 
+from src.marker_return import cap_signature, paired_ends, recover
 from src.pen_occlusion import exposed_shaft, hand_over_body, skin_pixels
 from src.pen_support import support
 
@@ -66,6 +67,7 @@ class CappedPen:
             if color.mean() > .50 and min(part.mean() for part in np.array_split(white, 2)) > .55:
                 obj = cls(h, np.median(tip[color], axis=0), np.median(body[white, 2]))
                 # Chỉ dùng độ chênh hai đầu nếu nắp trong ô chọn có hai tông rõ.
+                obj.signature = cap_signature(tip, color)
                 delta = cls._tip_contrast(tip, color)
                 if delta is not None:
                     obj.dim_delta = delta
@@ -129,6 +131,7 @@ class CappedPen:
             value = np.median(body[neutral, 2])
             obj = cls(h, np.median(tip[:, columns][blue[:, columns]], axis=0), value)
             obj.backlit = True
+            obj.signature = cap_signature(tip[:, columns], blue[:, columns])
             # Ngay cả khi thân tối, giữ mẫu hai tông nếu cả hai đầu nắp đủ rõ.
             obj.dim_delta = cls._tip_contrast(tip[:, columns], blue[:, columns]) or 0.
             obj.brightness = float(np.clip(.9*value, 66, obj.brightness))
@@ -200,6 +203,8 @@ class CappedPen:
         return all(part.size and np.count_nonzero(part) >= .25*part.size for part in parts)
 
     def __init__(self, length, color, brightness):
+        self.signature = self.recovery = None
+        self.blocked_anchor = None
         self.assist = None
         self.hand_pose = None
         self.anchor = self.origin = self.confirmed = None
@@ -1350,6 +1355,13 @@ class CappedPen:
                     self._second_tip(center, axis, size, width, (rect for rect, _ in blobs))):
                 other_pen = True
                 continue
+            # Ô chọn ngược sáng có thể thiếu mẫu thân để phân biệt ruột
+            # bút bi. Kiểm tra hai đầu trước khi xác nhận lại sau khoảng vắng.
+            if (self.backlit and self.signature is not None and self.confirmed is not None
+                    and now-self.confirmed > .35 and len(blobs) > 1
+                    and paired_ends(center, axis, size, width, blobs)):
+                other_pen = True
+                continue
             continuity = (near and self.dual_contrast and self.profile is not None
                           and self.sat > 72 and 0 <= now-self.confirmed < .20)
             if small:
@@ -1727,6 +1739,7 @@ class CappedPen:
         evidence = []
         hit = self._track(frame, now, fresh, blocked, evidence)
         if blocked:
+            self.blocked_anchor = self.confirmed
             self.assist = None
         elif fresh:
             extra = support(self, frame, now, hit, self.assist, *evidence[0]) if evidence else None
@@ -1736,7 +1749,13 @@ class CappedPen:
                 extra = (*self.assist[:-1], None)
             self.assist = extra
         if self.assist is not None and self.assist[-1] is not None and 0 <= now-self.assist[0] < .09:
-            return self.assist[-1]
+            hit = self.assist[-1]
+        if blocked or hit is not None:
+            self.recovery = None
+        elif fresh:
+            self.recovery = recover(self, now, *evidence[0]) if evidence else None
+        if self.recovery is not None and 0 <= now-self.recovery.time < .09:
+            return self.recovery.hit
         return hit
 
     def _track(self, frame, now, fresh, blocked, evidence):
