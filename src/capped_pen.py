@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 
 from src.marker_return import cap_signature, paired_ends, recover
+from src.pen_adaptive import compensate_dimming, follow
 from src.pen_occlusion import exposed_shaft, hand_over_body, skin_pixels
 from src.pen_support import support
 
@@ -204,6 +205,7 @@ class CappedPen:
 
     def __init__(self, length, color, brightness):
         self.signature = self.recovery = self.rescue = None
+        self.adaptive = self.exposure = None
         self.blocked_anchor = None
         self.assist = None
         self.hand_pose = None
@@ -1369,6 +1371,14 @@ class CappedPen:
             if check_pair and len(ends) > 1 and paired_ends(center, axis, size, width, ends):
                 other_pen = True
                 continue
+            # Bút bi bị nhòe có thể chỉ còn một đầu vượt ngưỡng màu.
+            # Trước khi bắt lại, kiểm cả hai hướng ngay trên ảnh gốc.
+            if (not near and self.profile is not None and abs(self.dim_delta) < 20
+                    and self.signature is not None and self.confirmed is not None
+                    and now-self.confirmed > .35
+                    and any(self._blue_tail(hsv, center, d, size, width) for d in (axis, -axis))):
+                other_pen = True
+                continue
             continuity = (near and self.dual_contrast and self.profile is not None
                           and self.sat > 72 and 0 <= now-self.confirmed < .20)
             if small:
@@ -1744,6 +1754,10 @@ class CappedPen:
 
     def update(self, frame, now, fresh, blocked):
         evidence = []
+        last = self.last
+        if (fresh and not blocked and self.model_hint is not None
+                and self.profile is not None and abs(self.dim_delta) < 20):
+            frame, self.exposure = compensate_dimming(frame, self.exposure)
         hit = self._track(frame, now, fresh, blocked, evidence)
         guided = bool(evidence) and self.model_hint is not None
         if blocked:
@@ -1760,6 +1774,7 @@ class CappedPen:
             hit = self.assist[-1]
         # Khi đổi cách đo, dùng tâm và hướng vừa xác nhận để so ảnh mới.
         # Không phát lại ô cũ, không chuyển bằng chứng qua lần bị chặn.
+        prior = self.recovery if self.recovery and self.recovery.hit else self.adaptive
         if fresh and guided and self.backlit and self.recovery is not None and self.recovery.hit:
             self.rescue = self.recovery
         if blocked or hit is not None:
@@ -1774,7 +1789,14 @@ class CappedPen:
             self.rescue = (recover(self, now, *evidence[0], backlit=True)
                            if evidence and self.backlit and self.signature is not None else None)
         if self.rescue is not None and 0 <= now-self.rescue.time < .09:
-            return self.rescue.hit
+            hit = self.rescue.hit
+        if blocked or hit is not None:
+            self.adaptive = None
+        elif fresh:
+            self.adaptive = (follow(self, now, evidence[0][0], prior, last)
+                             if guided and self.profile is not None and abs(self.dim_delta) < 20 else None)
+        if self.adaptive is not None and 0 <= now-self.adaptive.time < .09:
+            return self.adaptive.hit
         return hit
 
     def _track(self, frame, now, fresh, blocked, evidence):

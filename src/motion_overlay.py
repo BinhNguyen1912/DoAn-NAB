@@ -266,6 +266,7 @@ class MotionOverlay:
         # Thử trên bản sao để ứng viên trên mặt không thay đổi vị trí hay mẫu bút.
         trial = copy(self.capped)
         trial.assist = trial.recovery = trial.rescue = None
+        trial.adaptive = None
         trial.model_hint = None
         recovering = trial.last is None or now-trial.confirmed >= .18
         pose = trial.hand_pose
@@ -505,7 +506,9 @@ class MotionOverlay:
                 if self.pen_warning is None:
                     self.pen_warning = copy(self.capped)
                     self.pen_warning.assist = self.pen_warning.recovery = self.pen_warning.rescue = None
+                    self.pen_warning.adaptive = None
                     self.capped.assist = self.capped.recovery = self.capped.rescue = None
+                    self.capped.adaptive = None
                     self.pen_warning.veto_pair = None
                 hit = self.pen_warning.update(frame, now, fresh, False)
                 if not self.pen_warning.warning_ok:
