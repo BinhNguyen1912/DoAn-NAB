@@ -21,6 +21,8 @@ from src.capped_pen import CappedPen
 from src.pen_continuation import PenContinuation
 from src.panel_backlit import CalibratedPanel
 from src.adaptive_panel import AdaptivePanel
+from src.ink_pair import InkPair
+from src.marker_measure import measure_marker
 from src.pen_ends import MotionRates, PenEnds
 from src.pen_edge import PenEdge
 from src.slender_target import SlenderTarget
@@ -110,6 +112,8 @@ class MotionOverlay:
         self.case = None
         self.shaded = None
         self.edge = self.ends = None
+        self.ink = InkPair()
+        self.marker_anchor = None
         self.rates = MotionRates()
         self.slender = None
         self._last_image = None
@@ -424,6 +428,14 @@ class MotionOverlay:
         if self.ends is not None:
             self.model_missing = shown.mask is None
             model_box = shown.bbox if shown.mask is not None and shown.score > 1 else None
+            face_regions = getattr(stamp, "faces", ())
+            ready = (not blocked and not model_switch and self.reason != "stale"
+                     and (not (face_block or face_regions) or self._face_measurement_ready(stamp, frame, now)))
+            check_switch = (model_switch and not face_block and not blocked
+                            and self.ends.band_ratio is not None and self._recent_model(stamp, now, .35)
+                            and (not face_regions or self._face_measurement_ready(stamp, frame, now)))
+            if not ready and not check_switch:
+                self.ink.clear()
             if (model_switch and not face_block and not blocked and stamp.input_frame is not None
                     and stamp.input_frame.shape == frame.shape and 0 <= self.history[-1][0]-stamp.input_seq <= 30):
                 self.ends.during_switch(frame, now, fresh)
@@ -438,6 +450,8 @@ class MotionOverlay:
                         mask[y:b, x:r] = cv2.inRange(roi, (hue-16, 42, 45), (hue+16, 255, 255)) > 0
                         if mask.any():
                             hit = box, mask
+                if hit is None and check_switch:
+                    hit = self.ink.recover(self.ends, frame, now, fresh, face_regions)
                 self.reason = 'pen_warning' if hit else 'blocked'
                 return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)
             if blocked or face_block or model_switch or self.reason == 'stale':
@@ -473,6 +487,15 @@ class MotionOverlay:
                 if supported is not None:
                     self.reason = 'ends_supported'
                     return replace(shown, bbox=supported, mask=None)
+            if ready and box and fresh:
+                self.ink.observe(box, now)
+            missing_band = self.ends.band_ratio is not None and self.reason == 'ends_unverified'
+            if ready and not box and (face_block or missing_band
+                                      or self.reason in ('ends_missing', 'ends_confirm', 'ends_no_body')):
+                measured = self.ink.recover(self.ends, frame, now, fresh, face_regions)
+                if measured:
+                    self.reason = 'ends_independent'
+                    return replace(shown, bbox=measured[0], mask=measured[1])
             mask = self.ends.evidence(frame) if box is not None else None
             return replace(shown, bbox=box or (0, 0, 0, 0), mask=mask)
         if self.pen_probe is not None:
@@ -552,6 +575,21 @@ class MotionOverlay:
                 hit = self.continuation.project(self.capped, frame, now, fresh, hit)
             if self.resume_hand is not None:
                 self.capped.hand_pose, self.resume_hand = self.resume_hand, None
+            # Khi SAM2 đo ảnh cũ, ưu tiên vùng vừa xác minh trên luồng hiển thị.
+            # Chỉ mượn nơi tìm kiếm. Mỗi ô phải có bằng chứng trên ảnh hiện tại.
+            if not paused and not model_switch and stamp.result.score > 1:
+                delayed = self.history and self.history[-1][0] > stamp.input_seq
+                if hit is None and self.capped.confirmed is not None and self._recent_model(stamp, now, .40):
+                    guide = stamp.result.bbox
+                    if delayed and self.marker_anchor is not None:
+                        when, previous = self.marker_anchor
+                        if 0 <= now - when < .12:
+                            guide = previous
+                    hit = measure_marker(frame, guide, self.capped, delayed=delayed)
+                if hit is not None:
+                    self.marker_anchor = now, hit[0]
+            else:
+                self.marker_anchor = None
             self.capped.model_hint = None
             self.reason = "blocked" if paused else "capped_match" if hit else "capped_missing"
             return replace(shown, bbox=hit[0] if hit else (0, 0, 0, 0), mask=hit[1] if hit else None)

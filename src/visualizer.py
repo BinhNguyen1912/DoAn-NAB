@@ -239,6 +239,11 @@ class Visualizer:
         self.record_dropped = 0
         self._record_error = None
         self._t_ve_dau = None        # mốc frame ĐẦU ĐƯỢC VẼ (đo nhịp phát, ticket #44)
+        self._last_render_at = None
+        self._active_seconds = 0.0
+        self._paused_seconds = 0.0
+        self._pause_at = None
+        self._intervals = 0
         self._so_lan_ve = 0          # số lần gọi render() (frame hiển thị)
         self.lost_frames = 0     # tổng số frame mask rỗng (độ ổn định bám bắt)
         self.consecutive_lost = 0  # số frame mất dấu liền tiếp (hiện tại)
@@ -370,8 +375,16 @@ class Visualizer:
         vùng bám là bước sau vẽ lại bình thường, không cần bấm phím.
         """
         img = frame.copy()
+        now_render = time.monotonic()
         if self._t_ve_dau is None:
-            self._t_ve_dau = time.monotonic()
+            self._t_ve_dau = now_render
+        if self._pause_at is not None:
+            self._paused_seconds += max(0., now_render-self._pause_at)
+            self._pause_at = None
+        if self._last_render_at is not None:
+            self._active_seconds += max(0., now_render-self._last_render_at)
+            self._intervals += 1
+        self._last_render_at = now_render
         self._so_lan_ve += 1
 
         # 0) KHÔNG vẽ gì của vật khi đang MẤT DẤU (21-11, cùng luật với `bam` của worker live).
@@ -581,6 +594,10 @@ class Visualizer:
 
     def reset(self):
         """Xoá quỹ đạo + số liệu trượt + bộ đếm mất dấu (khi chọn lại đối tượng — phím r)."""
+        # Chỉ cộng khoảng cách giữa hai lần vẽ trong cùng một phiên bám.
+        if self._last_render_at is not None:
+            self._pause_at = self._last_render_at
+        self._last_render_at = None
         self._trajectory.clear()
         self._traj_ts.clear()
         self._latencies.clear()
@@ -759,7 +776,7 @@ class Visualizer:
         if len(self._jobs) >= 8:
             self.record_dropped += 1
             return
-        now = time.monotonic()
+        now = time.monotonic() - self._paused_seconds
         self._jobs.append(self._encoder.submit(self._write, img.copy(), raw.copy(), now))
 
     def _collect_record(self, job):
@@ -810,7 +827,7 @@ class Visualizer:
                 self._frames_written += 1
             self._write_raw_frame(raw)
             return
-        now = time.monotonic() if captured_at is None else captured_at
+        now = time.monotonic() - self._paused_seconds if captured_at is None else captured_at
         if self._rec_t0 is None:
             self._rec_t0 = now
         fps = self._recorder_fps if self._recorder_fps > 0 else 30.0
@@ -851,17 +868,18 @@ class Visualizer:
         """
         if self._t_ve_dau is None:
             return {}
-        wall = max(time.monotonic() - self._t_ve_dau, 1e-9)
+        wall = self._active_seconds
         stats = {
             "wall_s": round(wall, 3),
-            "display_fps_mean": round(self._so_lan_ve / wall, 2),
+            "display_fps_mean": round(self._intervals / wall, 2) if wall else 0.0,
             "frames_rendered": self._so_lan_ve,
             "frames_written": self._frames_written,
         }
         if self._frames_written and self._recorder_fps:
             video_s = self._frames_written / self._recorder_fps
             stats["video_s"] = round(video_s, 3)
-            stats["ti_le_thoi_luong"] = round(video_s / wall, 3)
+            if wall:
+                stats["ti_le_thoi_luong"] = round(video_s / wall, 3)
         return stats
 
     # ---------- HUD text ----------

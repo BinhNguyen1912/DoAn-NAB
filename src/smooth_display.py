@@ -964,7 +964,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         ve = motion.project(stamped, frame, model_switch=True)
                     else:
                         ve = motion.project(stamped, frame, blocked=switch)
-                    if dang_bam_mat and motion.reason in ("slender_off_face", "capped_off_face"):
+                    if dang_bam_mat and motion.reason in ("slender_off_face", "capped_off_face", "ends_independent"):
                         # Chỉ thay quyết định vẽ. Trạng thái và CSV SAM2 giữ nguyên.
                         dang_bam_mat = False
                     if fresh and search is not None:
@@ -994,7 +994,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     # Chỉ xác nhận cho lần vẽ này, không thay số liệu mất dấu SAM2.
                     extra = {}
                     if (motion is not None and motion.reason in ("ends_pair", "ends_cap", "panel_match", "backlit_panel",
-                                                                    "label_match", "pen_edge", "capped_match", "capped_off_face") and ve.mask is not None
+                                                                    "label_match", "pen_edge", "capped_match", "capped_off_face", "ends_independent") and ve.mask is not None
                             and not switch and not dang_bam_mat and not watch.chua_xac_minh):
                         extra["motion_confirmed"] = True
                     if (motion is not None and motion.slender is not None
@@ -1069,6 +1069,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         bbox_draw=(tuple(ve.bbox) if _co_o else None),
                         motion_reason=motion.reason if motion is not None else None,
                         motion_tracker=getattr(motion, "tracker_name", None),
+                        pen_band_ratio=getattr(getattr(motion, "ends", None), "band_ratio", None),
                         **motion.rates.values if motion is not None else {},
                         **motion.slender.trace_fields() if motion is not None and motion.slender is not None else {},
                         overlay_ms=ms(draw_start_ns - overlay_start_ns),
