@@ -757,6 +757,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
     search = None
     misses = 0
     box_smoother = BoxSmoother(tau_ms=box_smooth_tau_ms) if box_smooth_tau_ms and not motion_box else None
+    pen_size = BoxSmoother(tau_ms=95) if motion_box else None
     _truoc_ve = None          # mốc thời gian frame hiển thị trước (để τ không phụ thuộc FPS)
     # Cổng "nghi đổi đối tượng" CÓ NHỚ (21-11) — xem `src/identity_guard.IdentityWatch`.
     # `settle_steps=None` ⇒ giữ mặc định của `IdentityWatch`. Có mặt để `--settle-steps` THẬT SỰ
@@ -956,13 +957,14 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                     fresh = motion.step != stamped.seq
                     if search is None and reid_session is None:
                         search = MotionSearch(stamped.input_frame, motion.selection)
-                    if switch and motion.panel is not None and reid_session is None:
-                        # Chỉ cho vẽ nét đứt từ bàn phím đã kiểm độc lập.
+                    if (switch and reid_session is None and
+                            (motion.panel is not None or motion.ends is not None or motion.capped is not None)):
+                        # Chỉ cho vẽ nét đứt từ bút hoặc bàn phím đã kiểm độc lập.
                         # Giữ cảnh báo, không đặt lại cổng hoặc bộ nhớ SAM2.
                         ve = motion.project(stamped, frame, model_switch=True)
                     else:
                         ve = motion.project(stamped, frame, blocked=switch)
-                    if dang_bam_mat and motion.reason == "slender_off_face":
+                    if dang_bam_mat and motion.reason in ("slender_off_face", "capped_off_face"):
                         # Chỉ thay quyết định vẽ. Trạng thái và CSV SAM2 giữ nguyên.
                         dang_bam_mat = False
                     if fresh and search is not None:
@@ -991,7 +993,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                                 ve, bbox=box_smoother.update(ve.bbox, frame.shape[:2], dt_s=_dt_ve))
                     # Chỉ xác nhận cho lần vẽ này, không thay số liệu mất dấu SAM2.
                     extra = {}
-                    if (motion is not None and motion.reason in ("ends_pair", "ends_cap", "panel_match", "backlit_panel") and ve.mask is not None
+                    if (motion is not None and motion.reason in ("ends_pair", "ends_cap", "panel_match", "backlit_panel",
+                                                                    "label_match", "pen_edge", "capped_match", "capped_off_face") and ve.mask is not None
                             and not switch and not dang_bam_mat and not watch.chua_xac_minh):
                         extra["motion_confirmed"] = True
                     if (motion is not None and motion.slender is not None
@@ -999,8 +1002,19 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                             and motion.reason in ("slender_return", "slender_refine", "slender_off_face")
                             and not switch and not dang_bam_mat and not watch.chua_xac_minh):
                         extra["motion_confirmed"] = True
-                    if switch and motion is not None and motion.reason == "panel_switch" and ve.mask is not None:
+                    if switch and motion is not None and motion.reason in ("panel_switch", "pen_warning") and ve.mask is not None:
                         extra["panel_warning"] = True
+                    if pen_size is not None:
+                        # Không nới ô đã kiểm sát mặt, ô cảnh báo hay ô chưa xác minh.
+                        if (extra.get("motion_confirmed") and motion.reason == "capped_match"
+                                and ve.mask.shape == frame.shape[:2] and ve.mask.any()):
+                            now = time.monotonic()
+                            dt = None if _truoc_ve is None else now - _truoc_ve
+                            _truoc_ve = now
+                            box = pen_size.pen_focus(ve.bbox, frame.shape[:2], dt)
+                            ve = dataclasses.replace(ve, bbox=box)
+                        else:
+                            pen_size.reset()
                     img = visualizer.render(frame, ve, **extra,
                                             overlay_age_ms=stamped.age_ms,
                                             display_fps=display_fps,
@@ -1054,6 +1068,7 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                         bbox_model=tuple(stamped.result.bbox),
                         bbox_draw=(tuple(ve.bbox) if _co_o else None),
                         motion_reason=motion.reason if motion is not None else None,
+                        motion_tracker=getattr(motion, "tracker_name", None),
                         **motion.rates.values if motion is not None else {},
                         **motion.slender.trace_fields() if motion is not None and motion.slender is not None else {},
                         overlay_ms=ms(draw_start_ns - overlay_start_ns),
@@ -1138,6 +1153,8 @@ def run_smooth_display(source, engine, selector, display, max_frames=None, metri
                 watch.reset()          # chọn lại ⇒ xoá nghi của phiên trước
                 if box_smoother is not None:
                     box_smoother.reset()   # chọn ô mới ⇒ ô vẽ phải bám ô mới ngay, không bò từ ô cũ
+                if pen_size is not None:
+                    pen_size.reset()
                 _bao_nghi(False)
                 switch = False
                 last_bbox = None

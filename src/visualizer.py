@@ -453,11 +453,7 @@ class Visualizer:
             hud_style.ve_o_net_dut_tron(img, x1, y1, x2, y2, mau=_COLOR_XAC_NHAN)
             self.o_da_ve = True
         elif not dang_an and not dang_nghi and x2 > x1 and y2 > y1:
-            # 12-12 (yêu cầu người dùng): *"đường box xanh dày quá, làm 4 góc kiểu 2 cạnh chụm vào
-            # nhau"* ⇒ 4 góc chữ L, nét 3 px + đệm cùng tông. Đo trên frame sạch: tương phản GÓC
-            # 44,8 (viền kín 2 lớp: 25,3) mà lượng mực **2 023 px** thay vì 10 240 ⇒ nhẹ mắt hơn
-            # 5× trong khi vẫn đọc rõ. Giữ `ve_o_vien_tron` cho ô nét đứt (và cho hộp < 14 px —
-            # `ve_o_bon_goc` tự rơi về đó).
+            # Giữ bốn góc khi bút xoay hoặc cạnh ngắn thay đổi vài pixel.
             hud_style.ve_o_bon_goc(img, x1, y1, x2, y2, mau=_COLOR_BOX)
             self.o_da_ve = True
             # 11-12 tối: VẠCH NHỊP chạy trên nét ô — thay cho FPS/độ trễ đã bỏ. Nó nói "hệ đang
@@ -465,7 +461,10 @@ class Visualizer:
             # `pha` tính theo SỐ BƯỚC VOS (không theo frame hiển thị) — xem `ve_nhip_bam`.
             # 12-12: ô đổi sang 4 GÓC nên chấm phải chạy trong 4 đoạn góc (`bon_goc=True` mặc định)
             # — nếu không nó bay lơ lửng giữa cạnh trống (đã đo bằng ảnh: 15/40 pha).
-            hud_style.ve_nhip_bam(img, x1, y1, x2, y2, self._pha_nhip)
+            # Khi Motion đã xác nhận, giữ bốn góc xanh tĩnh. Chấm chạy làm
+            # góc sáng lên rồi tắt theo nhịp SAM2, nhất là trên bút hẹp.
+            if not motion_confirmed:
+                hud_style.ve_nhip_bam(img, x1, y1, x2, y2, self._pha_nhip)
             # 11-12 (tối, yêu cầu người dùng nguyên văn): *"focus đối tượng là box thôi, bỏ text
             # đối tượng ... gì đi"* ⇒ KHÔNG vẽ chip tên/điểm trên đỉnh ô nữa. Chip đó khiến ô trông
             # như một widget trang trí và đè lên vật khi vật ở nửa trên khung; bản thân ô xanh đã

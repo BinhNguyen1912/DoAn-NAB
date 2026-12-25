@@ -6,6 +6,7 @@ Lưu ý: không thay đổi mẫu SAM2, không sử dụng màu nút đơn lẻ.
 
 from src.panel_shell import ShellMatch, reject_bottom_jump
 from src.panel_detail import PanelDetail, PanelFlow
+from src.panel_edge import SideView, locate
 from src.panel_rotation import rotated_panels
 from src.panel_tracker import (
     PanelTracker,
@@ -179,6 +180,8 @@ class BacklitPanel:
         self.cover = False
         self.rows_confirmed = False
         self.row_point = None
+        self.ambiguous = False
+        self.conflicting_keys = None
 
     def seed(self, frame):
         # Lưu mẫu tại lúc chọn để đối chiếu khi góc thay đổi trong lúc
@@ -263,7 +266,12 @@ class BacklitPanel:
         top = mat[:, 2] + (x - 7) * u + (y - 6) * v
         return np.float32([top, top + 40 * u, top + 40 * u + 62 * v, top + 62 * v])
 
+    def _resolve_reflection(self, found, now):
+        return None
+
     def update(self, frame, now, fresh, blocked):
+        self.ambiguous = False
+        self.conflicting_keys = None
         if blocked:
             if self.template is None:
                 self.attempts = 6
@@ -391,8 +399,15 @@ class BacklitPanel:
             pts[2:] = pts[[1, 0]] + 0.47 * (pts[2:] - pts[[1, 0]])
             self.visible = pts
             return pts
+        if len(found) == 2 and not heads:
+            resolved = self._resolve_reflection(found, now)
+            if resolved is not None:
+                found = [resolved]
         if len(found) != 1 or heads:
             if found or heads:
+                self.ambiguous = True
+                if len(found) == 2 and not heads:
+                    self.conflicting_keys = np.float32([item[2] for item in found])
                 self.pending = self.last = self.head = self.pose = None
             else:
                 self.visible = self._visible_rows(frame, now)
@@ -476,6 +491,10 @@ class CalibratedPanel:
         self.shell = ShellMatch()
         self.repeat = None
         self.shape = None
+        if isinstance(tracker, PanelTracker):
+            tracker.check_return = tracker.has_cluster and not tracker.require_columns and not any(offset)
+        self.turn_anchor = self.turn_pose = self.turn_size = self.turn_hit = None
+        self.side_view = None
 
     @property
     def independent(self):
@@ -537,11 +556,131 @@ class CalibratedPanel:
         tracker.seed_width = width * scale
         return cls(tracker, offset, scale)
 
+    def _follow_turn(self, corrected, now):
+        """LCD lóa ngắn khi xoay. Dò quanh nút đỏ, không gia hạn mẫu gốc."""
+        if self.turn_pose is None or not 0 < now - self.turn_pose[0] <= .105:
+            return None
+        _, origin, offsets = self.turn_pose
+        keys = list(_keys(corrected, .46))
+        if len(keys) != 1:
+            return None
+        center = np.float32(keys[0][:2])
+        if np.linalg.norm(center - origin) > .32 * self.turn_size[1]:
+            return None
+        best = .40
+        result = None
+        for angle in range(-36, 37, 4):
+            rot = cv2.getRotationMatrix2D((0, 0), angle, 1.)[:, :2]
+            pts = np.float32(center + offsets @ rot)
+            mat = cv2.getAffineTransform(pts[:3], np.float32([[0, 0], [40, 0], [40, 120]]))
+            patch = cv2.warpAffine(corrected, mat, (40, 120))
+            score = _match(patch, self.tracker.keys[5:43, 2:28])
+            if (score > best and _key_cluster(patch) and not _plain_rows(patch)
+                    and _warm(patch[60:95, 5:35]) < 9):
+                best, result = score, pts
+        return result
+
+    def _turn(self, corrected, now):
+        """Xác minh lại thân đang xoay bằng mẫu phím gốc, không học từ ô nối."""
+        _, origin, length = self.turn_anchor
+        matches = []
+        for pts, patch, center in _find(corrected, .46):
+            size = np.linalg.norm(pts[2] - pts[1])
+            if not (.6 * length < size < 1.55 * length
+                    and np.linalg.norm(center - origin) < .8 * length
+                    and _key_cluster(patch) and not _plain_rows(patch)
+                    and _warm(patch[60:95, 5:35]) < 9
+                    and _match(patch, self.tracker.keys[5:43, 2:28]) >= .36):
+                continue
+            matches.append((pts, center, size))
+        if not matches:
+            pts = self._follow_turn(corrected, now)
+            return None if pts is None else (pts, None, None)
+        if len(matches) != 1:
+            return False
+        pts, center, size = matches[0]
+        if self.turn_pose is not None:
+            at, key, _ = self.turn_pose
+            if 0 <= now - at < .12 and np.linalg.norm(center - key) > .45 * self.turn_size[1]:
+                return False
+        # Giữ tâm phím, giảm dao động chiều dài do ước lượng từ nút đỏ.
+        if self.turn_size is not None:
+            at, previous = self.turn_size
+            if 0 < now - at < .14 and .78 < previous / size < 1.28:
+                filtered = .55 * previous + .45 * size
+                pts = center + (pts - center) * (filtered / size)
+                size = filtered
+        return pts, center, size
+
+    def _turn_mask(self, frame, pts):
+        mask = np.zeros(frame.shape[:2], np.uint8)
+        cv2.fillConvexPoly(mask, np.rint(pts).astype(np.int32), 1)
+        x, y, w, h = cv2.boundingRect(mask)
+        box = x, y, x + w, y + h
+        if w and h and not reject_bottom_jump(box, frame.shape):
+            return box, mask.astype(bool)
+        return None
+
     def update(self, frame, now, fresh, blocked):
+        if blocked or self.shape != frame.shape:
+            self.turn_anchor = self.turn_pose = self.turn_size = self.turn_hit = None
+        hit = self._track(frame, now, fresh, blocked)
+        if getattr(self.tracker, "check_return", False):
+            # Không cho nhánh dò vỏ hoặc luồng quang học vượt qua bước nhận lại.
+            if self.tracker.needs_confirmation(now):
+                return None
+            last = self.tracker.continuous_at
+            if (fresh and not blocked and hit is not None and last is not None
+                    and 0 < now - last < .15):
+                self.tracker.continuous_at = now
+        if blocked or self.scale != 1 or not any(self.offset) or not self.tracker.has_cluster:
+            return hit
+        if fresh and hit is not None and self.independent:
+            x, y, r, b = hit[0]
+            self.turn_anchor = now, np.float32([(x+r)/2, (y+b)/2]), max(r-x, b-y)
+            self.turn_pose = self.turn_size = self.turn_hit = None
+            return hit
+        if self.turn_anchor is None:
+            return hit
+        age = now - self.turn_anchor[0]
+        if self.tracker.pending is not None or self.detail.split_since is not None:
+            self.turn_hit = self.turn_pose = None
+            return None if self.turn_size is not None else hit
+        if not fresh:
+            if (self.turn_hit is not None and 0 <= age <= 1.2
+                    and 0 <= now - self.turn_hit[0] < .12
+                    and 0 <= now - self.turn_size[0] <= .105):
+                return self.turn_hit[1]
+        else:
+            self.turn_hit = None
+            if 0 < age <= 1.2:
+                pose = self._turn(cv2.add(frame, self.offset), now)
+                if pose is False:
+                    # Hai vật cùng khớp hoặc nhảy xa. Không dùng lại ô dự đoán.
+                    self.turn_pose = self.repeat = None
+                    return None
+                if pose is not None:
+                    pts, center, size = pose
+                    confirmed = self._turn_mask(frame, pts)
+                    if confirmed is None:
+                        self.turn_pose = self.repeat = None
+                        return None
+                    if center is not None:
+                        self.turn_size = now, size
+                        self.turn_pose = now, center, pts - center
+                    self.turn_hit = now, confirmed
+                    return confirmed
+        # Khi mẫu xoay vừa mất, không quay sang ô dự đoán ở tay hoặc mặt.
+        if self.turn_size is not None and now - self.turn_size[0] <= .65:
+            return None
+        return hit
+
+    def _track(self, frame, now, fresh, blocked):
         # Không dùng vị trí hay mẫu cắt của khung cũ khi độ phân giải đổi.
         if self.shape is not None and frame.shape != self.shape:
             self.tracker.update(frame, now, False, True)
         if blocked or frame.shape != self.shape:
+            self.side_view = None
             self.detail = PanelDetail()
             self.flow = PanelFlow()
             self.dim = _DimPanel()
@@ -565,7 +704,10 @@ class CalibratedPanel:
             small = frame
         corrected = cv2.add(small, self.offset) if any(self.offset) else small
         hit = self.tracker.update(corrected, now, fresh, blocked)
+        if self.side_view is not None and (self.tracker.pending is not None or self.detail.split_since is not None):
+            self.side_view = None
         if hit is not None and reject_bottom_jump(hit[0], corrected.shape):
+            self.side_view = None
             self.tracker.update(corrected, now, False, True)
             hit = None
         if hit is None and fresh and not blocked:
@@ -597,10 +739,28 @@ class CalibratedPanel:
                 deadline = min(deadline, self.shell.last[0] + 0.21)
             else:
                 self.flow.observe(frame, hit, now)
+            if (hit is None and self.tracker.tail is not None and self.tracker.pending is None
+                    and self.detail.split_since is None and self.tracker.tail_start is not None
+                    and 0 < now - self.tracker.tail_start <= .32):
+                _, center, axis = self.tracker.tail
+                pts = locate(frame, center/self.scale, axis/self.scale,
+                             self.tracker.keys[5:43, 2:28], self.side_view, now)
+                if pts is not None:
+                    mask = np.zeros(frame.shape[:2], np.uint8)
+                    cv2.fillConvexPoly(mask, np.rint(pts).astype(np.int32), 1)
+                    x, y, w, h = cv2.boundingRect(mask)
+                    box = (x, y, x+w, y+h)
+                    if w and h and not reject_bottom_jump(box, frame.shape):
+                        hit = box, mask.astype(bool)
+                        deadline = min(deadline, self.tracker.tail_start + .32)
             if hit is not None:
                 self.repeat = now, hit, deadline
             return hit
         if fresh and hit is not None:
+            key = getattr(self.tracker, "key_anchor", None)
+            self.side_view = None
+            if key is not None and key[0] == now and self.tracker.tail_start == now:
+                self.side_view = SideView.capture(frame, now, key[1]/self.scale)
             self.detail = PanelDetail()
             self.detail.observe(hit[0], now, self.scale)
             self.dim.observe(hit[0], self.scale, now, self.tracker)

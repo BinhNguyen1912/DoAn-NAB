@@ -457,13 +457,7 @@ class TestNhipBam:
 
 
 class TestOBonGoc:
-    """12-12: ô chuyển từ VIỀN KÍN sang 4 GÓC chữ L (yêu cầu người dùng: *"đường box xanh dày quá,
-    làm 4 góc kiểu 2 cạnh chụm vào nhau"*).
-
-    Số đo trên frame sạch: tương phản GÓC **44,8** (viền kín 2 lớp: 25,3) mà lượng mực **2 023 px**
-    thay vì **10 240** ⇒ nhẹ mắt hơn 5× trong khi vẫn đọc rõ hơn. Ba luật dưới đây là thứ dễ hỏng
-    nhất khi ai sửa hàm này, và cả ba đều từng hỏng thật trong lúc làm.
-    """
+    """Kiểm tra nét góc và chấm nhịp trực tiếp trên ảnh."""
 
     @staticmethod
     def _nen(h=300, w=400):
@@ -496,66 +490,54 @@ class TestOBonGoc:
         for gx, gy in ((40, 40), (359, 40), (40, 259), (359, 259)):
             assert net[gy - 2:gy + 3, gx - 2:gx + 3].any(), f"góc ({gx},{gy}) không có nét"
 
-    def test_o_NHO_thi_roi_ve_vien_kin_khong_chong_goc(self):
-        """Ô quá nhỏ thì rơi về viền kín; và ngưỡng ấy phải tính **ĐỘ LOE CỦA LINE_AA**.
-
-        Lịch sử (2 lần tôi kết luận sai trước khi đo đúng):
-          - bản 1: ngưỡng 14 px, lý lẽ "`2d = 12 < 14` ⇒ có khe".
-          - audit 12-12 đo trên ẢNH: `cv2.line(thickness=5, LINE_AA)` từ `(50,50)` tới `(80,50)`
-            vẽ ra **47..84** ⇒ loe **3,5 px MỖI MÚT**. Nên `2d < cạnh` vẫn RÁP KÍN: đo được khe
-            thật chỉ xuất hiện từ ô **~37 px**, không phải 14.
-        Nay: ngưỡng suy từ `khe_mt = max(4, 15% cạnh)`, `d ≤ (cạnh − khe − 2×_LOE_AA)/2`, và dưới
-        6 px thì trả 0 (góc 5 px không đọc ra "góc").
-
-        Test khoá **BẤT BIẾN** (khe thật ≥ 4 px ở MỌI cỡ có vẽ góc), không khoá con số ngưỡng —
-        con số sai hai lần rồi, bất biến thì không.
-        """
+    def test_bon_goc_roi_nhau_khi_but_nho_xoay_va_cham_mep(self):
+        """Đo trên điểm ảnh, kể cả hai phía của ngưỡng đổi kiểu cũ 24/25 px."""
+        import cv2
         from src import hud_style
 
-        for n in (2, 4, 6, 10, 16, 20):
-            assert hud_style.dai_goc_hop_le(10, 10, 10 + n, 10 + n) == 0, f"ô {n}px vẫn đòi vẽ góc"
-        for n in (30, 40, 60, 100, 300):
-            assert hud_style.dai_goc_hop_le(10, 10, 10 + n, 10 + n) >= 6, f"ô {n}px phải vẽ 4 góc"
+        for n in (2, 6, 10, 13, 14, 16, 20, 23, 24, 25, 26, 30, 50, 100):
+            for w, h in ((n, 190), (190, n), (n, n)):
+                for x, y in ((50, 50), (0, 0), (400 - w, 300 - h)):
+                    img = self._nen()
+                    hud_style.ve_o_bon_goc(img, x, y, x + w, y + h)
+                    net = self._net(img, self._nen())
+                    so, _, _, tam = cv2.connectedComponentsWithStats(net.astype(np.uint8))
+                    assert so == 5, (w, h, x, y)  # nền và bốn góc rời nhau
+                    # Khi sát mép, tâm nét có thể lệch vài pixel so với tâm bút.
+                    ys, xs = np.nonzero(net)
+                    mx, my = (xs.min() + xs.max()) // 2, (ys.min() + ys.max()) // 2
+                    assert len({(cx < mx, cy < my) for cx, cy in tam[1:]}) == 4
+                    assert np.diff(np.unique(xs)).max() >= 5  # ít nhất 4 cột trống
+                    assert np.diff(np.unique(ys)).max() >= 5
+                    assert (img[:, :, 1] > img[:, :, 2]).any()
 
-        # BẤT BIẾN: hễ có vẽ góc thì trên ảnh phải có KHE ≥ 4 px giữa 2 góc trên cùng một cạnh.
-        for n in (24, 25, 30, 36, 40, 50, 60, 80, 100):
-            img = self._nen(500, 500)
-            hud_style.ve_o_bon_goc(img, 50, 50, 50 + n, 50 + n)
-            d = hud_style.dai_goc_hop_le(50, 50, 50 + n, 50 + n)
-            if d == 0:
-                continue
-            m = self._net(img, self._nen(500, 500))
-            # đoạn mực liên tiếp trên hàng tâm nét
-            doan, bat = [], None
-            for x in range(40, 50 + n + 20):
-                v = m[50, x]
-                if v and bat is None:
-                    bat = x
-                if not v and bat is not None:
-                    doan.append((bat, x - 1))
-                    bat = None
-            assert len(doan) >= 2, f"ô {n}px: cạnh trên không tách thành 2 góc ({doan})"
-            khe = doan[1][0] - doan[0][1] - 1
-            assert khe >= 4, (
-                f"ô {n}px (d={d}): khe thật chỉ {khe} px ⇒ 4 góc RÁP thành viền kín "
-                "(nguyên nhân không phải `2d` mà là LINE_AA loe ~3,5 px/mút)")
+    def test_goc_van_cham_phan_but_con_thay_sat_mep(self):
+        from src import hud_style
 
-        # Ô nhỏ KHÔNG được ném và phải có nét — kể cả khi CHẠM MÉP (audit 12-12: bản đầu ra 0 px).
-        nho = self._nen(60, 60)
-        hud_style.ve_o_bon_goc(nho, 0, 0, 10, 10)
-        assert self._net(nho, self._nen(60, 60)).any(), "ô 10 px chạm mép không vẽ gì"
+        for box, x, y in (((-18, 50, 2, 140), 1, 50), ((398, 50, 418, 140), 398, 50),
+                          ((50, -18, 140, 2), 50, 1), ((50, 298, 140, 318), 50, 298)):
+            img = self._nen()
+            hud_style.ve_o_bon_goc(img, *box)
+            assert tuple(img[y, x]) == hud_style.MAU_BOX
+
+    def test_goc_doc_va_ngang_co_nhanh_dai_doc_than_but(self):
+        from src import hud_style
+
+        for w, h in ((24, 190), (190, 24), (25, 190), (190, 25)):
+            img = self._nen()
+            hud_style.ve_o_bon_goc(img, 50, 50, 50 + w, 50 + h)
+            net = self._net(img, self._nen())
+            doc = net[50:50 + h, 50]
+            ngang = net[50, 50:50 + w]
+            dai, ngan = (doc, ngang) if h > w else (ngang, doc)
+            assert dai[17] and dai[-18] and not dai[22:-22].any()
+            assert ngan[6] and ngan[-7] and not ngan[10:14].any()
 
     def test_cham_nhip_dung_CUNG_chieu_dai_goc_voi_net(self):
-        """Chấm nhịp phải tính `d` qua CÙNG hàm với nét ô.
-
-        Bản đầu để hai nơi tự tính: nét ô dùng `min(dai, 0,4×cạnh)`, chấm nhịp dùng hằng số
-        `_DAI_GOC` ⇒ trên ô cạnh ngắn (d bị chặn còn ~13 px) chấm chạy vượt quá nét và rơi vào
-        khoảng trống. Test dùng ô NHỎ để `d` bị chặn, nếu không hằng số 30 trùng kết quả và test
-        không phân biệt được (đã diễn tập: bản "hard-code 30" từng XANH trên ô 159 px).
-        """
+        """Chấm vẫn nằm trên nét khi hai nhánh chữ L dài khác nhau."""
         from src import hud_style
 
-        x1, y1, x2, y2 = 40, 40, 100, 160          # 59×119 ⇒ d bị chặn = 0,4×59 = 23 < 30
+        x1, y1, x2, y2 = 40, 40, 75, 160
         d = hud_style.dai_goc_hop_le(x1, y1, x2, y2)
         assert 0 < d < hud_style._DAI_GOC, f"ô test chưa làm d bị chặn (d={d})"
 
@@ -626,12 +608,10 @@ class TestOBonGoc:
         from src import hud_style
 
         for n in (4, 6, 10, 13):
-            assert hud_style.dai_goc_hop_le(30, 30, 30 + n, 30 + n) == 0
             img = self._nen(80, 80)
             hud_style.ve_nhip_bam(img, 30, 30, 30 + n, 30 + n, 0.4)
             assert np.array_equal(img, self._nen(80, 80)), f"ô {n}px vẫn vẽ chấm nhịp"
-        # đối chứng dương: ô 20 px (d = 7) PHẢI có chấm — nếu không, test trên chỉ chứng minh
-        # "hàm không vẽ gì cả"
+        # Đối chứng dương cho ô 50 px.
         to = self._nen(200, 200)
         hud_style.ve_nhip_bam(to, 60, 60, 110, 110, 0.4)
         assert not np.array_equal(to, self._nen(200, 200)), "ô 50 px mà không vẽ chấm"

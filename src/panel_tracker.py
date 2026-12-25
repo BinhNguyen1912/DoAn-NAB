@@ -185,6 +185,13 @@ def _follow_keys(frame, pts, partial, key):
 class PanelTracker:
     def __init__(self, layout, sample, *, require_columns=False):
         self.require_columns = require_columns
+        self.check_return = False
+        self.full_at = None
+        self.allow_glare = False
+        self.hint = self.model_hint = None
+        self.cluster_at = None
+        self.selection_at = self.body_size = self.continuous_at = None
+        self.return_pending = None
         self.seed_width = None
         self.tail = self.key_patch = self.tail_start = None
         self.reference = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)[5:35, 7:33]
@@ -308,14 +315,16 @@ class PanelTracker:
                     if not _key_texture(gray):
                         continue
                     if best is None or match > best[0]:
+                        # Kiểm cả đầu trước khi cắt. Không lưu phần LCD trong
+                        # mẫu nối phím vì ảnh tiếp theo có thể đã bị tay che.
                         # Không tô lên phần đầu khi chỉ còn bằng chứng từ phím.
                         pts[:2] += 0.86 * along
                         pts[2:] -= 0.22 * along
-                        best = match, pts, center, cross
+                        best = match, pts, center, cross, panel
             if best is not None:
                 hits.append(best)
         if len(hits) == 1:
-            _, pts, center, axis = hits[0]
+            _, pts, center, axis, panel = hits[0]
             self.tail = now, center, axis * (width / np.linalg.norm(axis))
             # Ghi vùng phím bên dưới nút đỏ, không lấy nền xung quanh.
             middle = center + np.float32([-axis[1], axis[0]]) * 0.85
@@ -325,6 +334,17 @@ class PanelTracker:
                 patch = frame[y0 : y0 + side, x0 : x0 + side]
                 if patch.shape[:2] == (side, side) and patch[:, :, 1].std() >= 8:
                     self.key_patch = now, pts, patch[:, :, 1].copy(), x0, y0
+            if self.check_return and self._whole_panel(panel):
+                gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
+                lcd = cv2.matchTemplate(gray[:42], self.reference, cv2.TM_CCOEFF_NORMED)
+                if lcd.max() >= .55 and gray[12:31, 10:30].mean() < gray[58:96, 6:34].mean() - 18:
+                    along = np.float32([-axis[1], axis[0]])
+                    body = pts.copy()
+                    body[:2] -= .86 * along
+                    body[2:] += .22 * along
+                    if (body.min() >= 0 and body[:, 0].max() < frame.shape[1]
+                            and body[:, 1].max() < frame.shape[0]):
+                        return body
             return pts
         if hits or not self.key_patch or now - self.key_patch[0] > 0.30:
             return None
@@ -376,6 +396,17 @@ class PanelTracker:
         )
         return moved, cv2.warpAffine(frame, mat, (40, 120)), False, False
 
+    @staticmethod
+    def _corner_jump(pts, shape, recent):
+        """Mảnh sát hai cạnh phải liên tục với vị trí vừa xác minh."""
+        h, w = shape[:2]
+        edge_x = pts[:, 0].min() <= 3 or pts[:, 0].max() >= w - 4
+        edge_y = pts[:, 1].min() <= 3 or pts[:, 1].max() >= h - 4
+        return edge_x and edge_y and (
+            recent is None
+            or np.linalg.norm(pts.mean(0) - recent) > np.linalg.norm(pts[1] - pts[0])
+        )
+
     def _best(self, candidates, shape, recent=None):
         best = None
         for pts, panel, partial, separated in candidates:
@@ -396,7 +427,11 @@ class PanelTracker:
             if self.has_cluster and not partial:
                 # Loại vùng trơn sáng ở vị trí màn hình từng thấy rõ.
                 if not self.glared and _plain_lid(panel):
-                    continue
+                    # Khi LCD cháy sáng chỉ nối gần tâm cũ nếu còn đủ phím.
+                    if (not self.allow_glare or recent is None or self.anchor is None
+                            or np.linalg.norm(pts.mean(0) - recent) > np.linalg.norm(pts[1] - pts[0])
+                            or not self._whole_panel(panel)):
+                        continue
                 if not _red_key(panel):
                     continue
                 # Khi nhận lại từ xa phải thấy đủ cụm phím. Khi lia có thể
@@ -414,6 +449,16 @@ class PanelTracker:
                 and not (_keyboard(layout) and _key_cluster(panel))
             ):
                 continue
+            if self.check_return:
+                if (partial and self._corner_jump(pts, shape, recent)
+                        and not self._whole_panel(panel)):
+                    continue
+                # Vỏ bị ghép với dải sáng khi vừa vào ảnh. Dò lại bằng LCD.
+                if not partial and recent is not None and self.anchor is not None:
+                    prior = self.anchor[1]
+                    if (np.linalg.norm(pts[3]-pts[0]) > 1.35 * np.linalg.norm(prior[3]-prior[0])
+                            and not _key_cluster(panel)):
+                        continue
             if partial and separated:
                 if (
                     not _key_cluster(panel)
@@ -448,9 +493,297 @@ class PanelTracker:
                 best = score, pts, partial and not separated, panel, partial
         return best
 
+    def needs_confirmation(self, now):
+        start = self.full_at if self.full_at is not None else self.selection_at
+        if not self.check_return or start is None or now - start <= 1.2:
+            return False
+        # Cho phép che tạm khi vẫn thấy liên tục một phần vật đã xác minh.
+        return not (self.full_at is not None and now - self.full_at <= 2.6
+                    and self.continuous_at is not None and 0 <= now - self.continuous_at < .15)
+
+    def _steady_body(self, frame, pts, now):
+        """Lọc hai trục quanh tâm mới, không kéo ô theo vị trí cũ."""
+        across, along = pts[1]-pts[0], pts[3]-pts[0]
+        width, length = np.linalg.norm(across), np.linalg.norm(along)
+        if min(width, length) < 12:
+            return pts
+        if self.body_size is not None:
+            at, old_w, old_h = self.body_size
+            if 0 < now-at < .15:
+                # Vệt sáng dính vào đuôi làm cả hai trục phình vượt mép.
+                # Giữ đầu LCD và góc mới, kiểm lại phím trước khi cắt đuôi.
+                tail = pts[2:]
+                if (length > 1.16 * old_h and width > 1.10 * old_w
+                        and (tail.min() < 0 or tail[:, 0].max() >= frame.shape[1]
+                             or tail[:, 1].max() >= frame.shape[0])):
+                    start = pts[:2].mean(0)
+                    dx = across * (.5 * old_w / width)
+                    dy = along * (old_h / length)
+                    fitted = start + np.float32([-dx, dx, dx + dy, dy - dx])
+                    mat = cv2.getAffineTransform(fitted[:3], np.float32([[0,0],[40,0],[40,120]]))
+                    if (fitted.min() >= 0 and fitted[:, 0].max() < frame.shape[1]
+                            and fitted[:, 1].max() < frame.shape[0]
+                            and self._whole_panel(cv2.warpAffine(frame, mat, (40,120)))):
+                        pts = fitted
+                        across, along = 2 * dx, dy
+                        width, length = old_w, old_h
+                # Vỏ dính tay làm chiều dài tăng mạnh dù chiều rộng không tăng.
+                if length > 1.27*old_h and width < 1.12*old_w and length > 3.5*width:
+                    trimmed = pts.copy()
+                    trimmed[2:] = pts[[1,0]] + along * (old_h/length)
+                    mat = cv2.getAffineTransform(trimmed[:3].astype(np.float32),
+                                                 np.float32([[0,0],[40,0],[40,120]]))
+                    if (trimmed.min() >= 0 and trimmed[:, 0].max() < frame.shape[1]
+                            and trimmed[:, 1].max() < frame.shape[0]
+                            and self._whole_panel(cv2.warpAffine(frame, mat, (40,120)))):
+                        pts = trimmed
+                        length = old_h
+                        along = pts[3]-pts[0]
+                if .78 < width/old_w < 1.28 and .78 < length/old_h < 1.28:
+                    new_w = .55*old_w + .45*width
+                    new_h = .55*old_h + .45*length
+                    dx = across * (.5*new_w/width)
+                    dy = along * (.5*new_h/length)
+                    pts = pts.mean(0) + np.float32([-dx-dy, dx-dy, dx+dy, dy-dx])
+                    width, length = new_w, new_h
+        self.body_size = now, width, length
+        return pts
+
+    def _clipped_body(self, frame, pts, panel, now):
+        """Dùng các hàng phím còn trong ảnh để nối tới mép, không học phần khuất."""
+        if self.anchor is None or not 0 < now-self.anchor[0] < .28:
+            return None
+        prior = self.anchor[1]
+        axis = pts[1]-pts[0]
+        width = np.linalg.norm(axis)
+        length = np.linalg.norm(prior[3]-prior[0])
+        if (axis[0] < .94*width or not 2.2*width < length < 3.5*width
+                or np.linalg.norm(pts[:2].mean(0)-prior[:2].mean(0)) > .52*length):
+            return None
+        body = pts.copy()
+        body[2:] = pts[[1, 0]] + np.float32([-axis[1], axis[0]]) * (length/width)
+        height, cols = frame.shape[:2]
+        if (body[:, 0].min() > 2 and body[:, 0].max() < cols-3
+                and body[2:, 1].max() < height-3):
+            return None
+        if (not _key_cluster(panel) or not _red_key(panel)
+                or min(panel[55:79, j:j+7, 1].std() for j in (6,27)) < 5
+                or not -25 < _warm(panel[55:79, 6:34]) < 7):
+            return None
+        # Không xem phần ngoài ảnh là bằng chứng, kể cả khi viền được lặp.
+        for corner, base in zip(body[2:], body[[1,0]]):
+            probe = base + .66 * (corner-base)
+            if not (-.12*width <= probe[0] <= cols+.12*width and 0 <= probe[1] < height):
+                return None
+        return body
+
+    def _restore_body(self, frame, pts, now, *, tail=False):
+        """Khôi phục thân từ LCD chỉ khi phím và hai cột còn thấy trên ảnh mới."""
+        if self.anchor is None or not 0 < now - self.anchor[0] <= (.25 if tail else .18):
+            return None
+        prior = self.anchor[1]
+        axis = pts[1] - pts[0]
+        width = np.linalg.norm(axis)
+        old_width = np.linalg.norm(prior[1] - prior[0])
+        length = np.linalg.norm(prior[3] - prior[0])
+        if (not .74 * old_width < width < 1.30 * old_width
+                or np.dot(axis, prior[1]-prior[0]) < .8 * width * old_width
+                or np.linalg.norm(pts[:2].mean(0) - prior[:2].mean(0)) > .55 * length):
+            return None
+        base = pts.astype(np.float32).copy()
+        along = np.float32([-axis[1], axis[0]]) / width
+        base[2:] = base[[1, 0]] + along * length
+        if tail:
+            # Khi chỉ còn phần phím, lấy đáy làm mốc rồi kiểm cả LCD.
+            base[2:] = pts[2:]
+            base[:2] = pts[[3, 2]] - along * length
+        pivot = base[2:].mean(0) if tail else base[:2].mean(0)
+        for deg in (0, -3, 3, -6, 6, -10, 10, -15, 15):
+            rot = cv2.getRotationMatrix2D((0, 0), deg, 1.)[:, :2]
+            corners = np.float32((base-pivot) @ rot + pivot)
+            if (corners.min() < 0 or corners[:, 0].max() >= frame.shape[1]
+                    or corners[:, 1].max() >= frame.shape[0]):
+                continue
+            transform = cv2.getAffineTransform(corners[:3], np.float32([[0,0],[40,0],[40,120]]))
+            patch = cv2.warpAffine(frame, transform, (40,120))
+            if self._whole_panel(patch):
+                if tail:
+                    lcd = patch[10:30, 8:32, 1]
+                    if lcd.mean() > patch[56:94, 6:34, 1].mean() - 15:
+                        continue
+                return corners
+        return None
+
+    def _near_model(self, corners, width):
+        x, y, r, b = self.model_hint
+        return (min(r-x, b-y) > .6*width and max(r-x, b-y) < 4.4*width
+                and np.linalg.norm(corners.mean(0) - [(x+r)/2, (y+b)/2]) < 1.65*width)
+
+    def _crosses_model(self, corners):
+        if self.hint is None:
+            return False
+        x, y, r, b = self.hint
+        if np.linalg.norm(corners.mean(0) - [(x+r)/2, (y+b)/2]) > .75 * max(r-x, b-y):
+            return False
+        dx, dy = np.abs(corners[3] - corners[0])
+        return ((b-y > 1.6*(r-x) and dx > 1.6*dy)
+                or (r-x > 1.6*(b-y) and dy > 1.6*dx))
+
+    def _confirm_cluster(self, frame, now):
+        """Ảnh chọn nén có thể mất màu phím. Xác minh lại ngay khi bắt đầu."""
+        previous, self.cluster_at = self.cluster_at, None
+        if (self.has_cluster or self.require_columns or self.model_hint is None
+                or now - self.selection_at > .35):
+            return
+        x, y, r, b = self.model_hint
+        if min(r-x, b-y) < 30:
+            return
+        screen = locate_screen(frame, self.reference, self.keys)
+        if screen is None or not self._can_restart(screen, False, frame):
+            return
+        center = screen[1].mean(0)
+        if np.linalg.norm(center - [(x+r)/2, (y+b)/2]) > .45 * min(r-x, b-y):
+            return
+        if previous is not None:
+            stamp, prior = previous
+            if 0 < now-stamp <= .15 and np.linalg.norm(center-prior) < min(r-x,b-y):
+                self.has_cluster = self.check_return = True
+        self.cluster_at = now, center
+
+    def _verify_crop(self, frame):
+        """Chỉ nối khi vùng gợi ý khớp rõ phím trên đúng một hướng."""
+        x, y, r, b = map(int, self.hint)
+        w, h = r-x, b-y
+        if (min(x, y) < 0 or r > frame.shape[1] or b > frame.shape[0]
+                or min(w, h) < 30 or not 1.8 < max(w, h)/min(w, h) < 3.35):
+            return None
+        corners = np.float32([[x,y],[r,y],[r,b],[x,b]])
+        if w > h:
+            corners = np.roll(corners, 1, axis=0)
+        hits = []
+        for pts in (corners, np.roll(corners, 2, axis=0)):
+            mat = cv2.getAffineTransform(pts[:3], np.float32([[0,0],[40,0],[40,120]]))
+            panel = cv2.warpAffine(frame, mat, (40,120))
+            if not self._whole_panel(panel):
+                continue
+            gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
+            score = cv2.matchTemplate(gray[50:112], self.keys[5:43,2:28], cv2.TM_CCOEFF_NORMED)
+            if score.max() >= .50 and _red_key(panel):
+                hits.append((score.max(), pts, False, panel, False))
+        return hits[0] if len(hits) == 1 else None
+
+    def _align_body(self, frame, corners, partial):
+        """Đối chiếu trục SAM2, tìm lại phím quanh LCD ngay trên ảnh hiện tại."""
+        if self.hint is None:
+            return None
+        x, y, r, b = self.hint
+        w, h = r - x, b - y
+        axis = corners[1] - corners[0]
+        width = np.linalg.norm(axis)
+        if (width < 20 or min(w, h) < .65 * width or (self.hint is self.model_hint and min(w, h) > 2.7 * width)
+                or not 1.7 * width < max(w, h) < 4.6 * width):
+            return None
+        along = np.float32([-axis[1], axis[0]])
+        lcd = corners[:2].mean(0) + .55 * along
+        center = np.float32([(x+r)/2, (y+b)/2])
+        conflict = self._crosses_model(corners)
+        if not partial and not conflict:
+            return None
+        ref = self.keys[5:43, 2:28]
+        if ref.std() < 4:
+            return None
+        candidates = []
+        for cross in (axis, along, -along, -axis):
+            direction = np.float32([-cross[1], cross[0]])
+            if (h > 1.6*w and abs(direction[0]) > 1.4*abs(direction[1])
+                    or w > 1.6*h and abs(direction[1]) > 1.4*abs(direction[0])):
+                continue
+            start = lcd - .55*direction - .5*cross
+            if np.linalg.norm(lcd + .94*direction - center) > 1.25*width:
+                continue
+            best = None
+            for ratio in (2.95, 3.18, 2.72, 2.55):
+                end = start + ratio*direction
+                pts = np.float32([start, start+cross, end+cross, end])
+                if (pts.min() < 0 or pts[:, 0].max() >= frame.shape[1]
+                        or pts[:, 1].max() >= frame.shape[0]):
+                    continue
+                mat = cv2.getAffineTransform(pts[:3], np.float32([[0,0],[39,0],[39,119]]))
+                panel = cv2.warpAffine(frame, mat, (40,120))
+                if not _key_cluster(panel) or not -28 < _warm(panel[56:102, 5:35]) < 7:
+                    continue
+                gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
+                lower = gray[58:98, 6:34]
+                if (lower.mean() < 105 or gray[13:30, 10:30].mean() > lower.mean()-20
+                        or min(lower[:, :7].std(), lower[:, -7:].std()) < 5):
+                    continue
+                score = cv2.matchTemplate(gray[50:112], ref, cv2.TM_CCOEFF_NORMED).max()
+                if score >= (.43 if conflict else .21) and (best is None or score > best[0]):
+                    best = score, pts, False, panel, False
+            if best is not None:
+                candidates.append(best)
+        if len(candidates) == 1:
+            return candidates[0]
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            if candidates[0][0] >= .50 and candidates[0][0] - candidates[1][0] >= .12:
+                return candidates[0]
+        return None
+
+    def _can_restart(self, best, part, frame):
+        if part or best[4] or not self._whole_panel(best[3]):
+            return False
+        panel = best[3]
+        if _warm(panel[56:102, 5:35]) < -14:
+            # Khi phải bù màu sau mất dấu, đòi thêm LCD thật. Vệt đèn
+            # nối với hộp trắng cũng có thể tạo hai cột cạnh giống phím.
+            lcd = panel[12:32, 10:30, 1].mean()
+            if lcd > 190 or lcd > panel[56:102, 5:35, 1].mean() - 15:
+                return False
+        pts = best[1]
+        # Không dùng viền nội suy ngoài ảnh để xác minh LCD và hàng phím.
+        x, y, w, h = cv2.boundingRect(pts.astype(np.float32))
+        visible = max(0, min(x+w, frame.shape[1])-max(0,x)) * max(0, min(y+h, frame.shape[0])-max(0,y))
+        return visible >= .85 * w * h
+
+    @staticmethod
+    def _body_color_matches(panel):
+        """Ước lượng ám xanh từ hai viền sáng, không sửa mẫu hoặc ảnh nguồn."""
+        bias = _warm(panel[56:102, 5:35])
+        if bias >= -14:
+            return bias <= 14
+        rims = (panel[58:98, 2:7], panel[58:98, 33:38])
+        left, right = (_warm(rim) for rim in rims)
+        if max(left, right) > -8 or abs(left - right) > 12:
+            return False
+        if any(rim.mean() < 100 for rim in rims):
+            return False
+        correction = min(24., -(left + right) / 2)
+        return abs(bias + correction) <= 10
+
+    def _whole_panel(self, panel):
+        """Yêu cầu cả phím đỏ lẫn hai cột phím dưới của mẫu ban đầu."""
+        if panel is None or not _key_cluster(panel):
+            return False
+        if not self._body_color_matches(panel):
+            return False
+        gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
+        if min(gray[58:96, j:j+7].std() for j in (6, 27)) < 4:
+            return False
+        ref = self.keys[5:43, 2:28]
+        if ref.std() < 4:
+            return False
+        scores = cv2.matchTemplate(gray[50:112], ref, cv2.TM_CCOEFF_NORMED)
+        return cv2.minMaxLoc(scores)[1] >= .24
+
     def update(self, frame, now, fresh, blocked):
         """Chỉ xác nhận lại sau hai ảnh khác nhau, không kế thừa ô từ SAM2."""
+        if self.selection_at is None:
+            self.selection_at = now
         if blocked:
+            self.cluster_at = None
+            self.body_size = self.continuous_at = None
+            self.return_pending = None
             self.tail = self.key_patch = self.tail_start = None
             self.side = None
             self.covered_until = 0.0
@@ -460,11 +793,30 @@ class PanelTracker:
             return None
         if not fresh:
             return self.visible if self.last and now - self.last[0] < 0.15 else None
+        # Chỉ hai lần xác minh liên tiếp sau khi mất vật mới được
+        # dùng để mở khóa. Không dùng lại tâm LCD trước lúc mất.
+        self._confirm_cluster(frame, now)
+        returning = self.needs_confirmation(now)
+        if returning:
+            self.last = None
+            self.pending = self.return_pending
+        self.return_pending = None
         self.visible = None
         self.independent = False
         recent = self.last[1] if self.last and now - self.last[0] < 0.15 else None
         # Bằng chứng một phần chỉ được nối từ lần gần nhất thấy đủ bàn phím.
+        self.allow_glare = (self.check_return and self.full_at is not None
+                            and 0 < now - self.full_at <= .8 and not returning)
         allow_partial = self.anchor is not None and now - self.anchor[0] < 0.45
+        self.hint = self.model_hint
+        if (self.check_return and recent is not None and self.anchor is not None
+                and 0 < now - self.anchor[0] < .35):
+            old = self.anchor[1]
+            width = np.linalg.norm(old[1] - old[0])
+            # Mô hình mất hoặc trùm cả nền: chỉ dùng thân vừa thấy làm
+            # mốc tìm kiếm. Mọi ô mới vẫn phải khớp phím trên ảnh mới.
+            if self.hint is None or not self._near_model(old, width):
+                self.hint = None
         best = self._best(
             _panels(frame, recent if allow_partial else None), frame.shape, recent
         )
@@ -473,11 +825,29 @@ class PanelTracker:
             rotated = (
                 c
                 for c in rotated_panels(frame, self.keys, recent)
-                if _key_cluster(c[1]) and _keyboard(_features(c[1])[0])
+                if not (recent is not None and allow_partial
+                        and not self._crosses_model(self.anchor[1])
+                        and self._crosses_model(c[0]))
+                and _key_cluster(c[1]) and _keyboard(_features(c[1])[0])
             )
             full = self._best(rotated, frame.shape, recent)
             if full is not None:
-                best = full
+                # Không đảo đầu phím 180 độ trong một nhịp khi dò mẫu xoay.
+                # Để bộ dò LCD xác minh độc lập nếu hướng thay đổi đột ngột.
+                if self.check_return and recent is not None and allow_partial:
+                    old = self.anchor[1]
+                    axis = full[1][1] - full[1][0]
+                    prior = old[1] - old[0]
+                    # Mẫu bị cắt ở biên hoặc phình lên do nền không đủ
+                    # tin cậy để phủ quyết hướng mới.
+                    width = np.linalg.norm(prior)
+                    if (old.min() > 2 and old[:, 0].max() < frame.shape[1] - 3
+                            and old[:, 1].max() < frame.shape[0] - 3
+                            and .75 * width < np.linalg.norm(axis) < 1.3 * width
+                            and np.dot(axis, prior) < -.8 * np.linalg.norm(axis) * width):
+                        full = None
+                if full is not None:
+                    best = full
         screen_hit = False
         if best is None and self.has_cluster:
             best = locate_screen(frame, self.reference, self.keys)
@@ -505,6 +875,9 @@ class PanelTracker:
                 if _key_cluster(item[1])
             )
             best = self._best(candidates, frame.shape, recent)
+        if best is None and self.check_return:
+            best = locate_screen(frame, self.reference, self.keys, verify=self._whole_panel)
+            screen_hit = best is not None
         # Khi vỏ sáng dính nhau, đường bao phình ra nhưng vị trí phím
         # trên điều khiển không đổi. Giữ kích thước theo cụm vừa xác nhận.
         if (
@@ -537,6 +910,9 @@ class PanelTracker:
         if part:
             glare = self.verified_at is not None and now - self.verified_at < 0.18
             best = locate_part(frame, recent, self.layout, self.reference, glare)
+            if (self.check_return and best is not None
+                    and self._corner_jump(best[1], frame.shape, recent)):
+                best = None
         if (
             best is None
             and recent is not None
@@ -566,6 +942,42 @@ class PanelTracker:
                 and best[3][5:10, 8:32, 1].mean() < 125
             ):
                 best = None
+        if (self.check_return and self.hint is None and recent is not None
+                and self.anchor is not None and 0 < now - self.anchor[0] <= 1.1):
+            # Khi đã đổi hướng, chỉ so kích thước và vùng lân cận.
+            previous = self.anchor[1]
+            radius = 1.15 * np.linalg.norm(previous[1] - previous[0])
+            self.hint = (*(recent - radius), *(recent + radius))
+        if (self.hint is not None and recent is not None and not returning
+                and self.anchor is not None and 0 < now - self.anchor[0] <= 1.1
+                and bridge is None):
+            source = best
+            if (self.hint is not self.model_hint and source is not None
+                    and len(source) == 5 and not source[4]):
+                # Khi thiếu SAM2, hướng cũ không được phủ quyết vòng xoay.
+                # Chỉ thử lại nếu LCD trên ảnh mới cũng khớp phím.
+                prior = self.anchor[1][1] - self.anchor[1][0]
+                axis = source[1][1] - source[1][0]
+                if abs(np.dot(axis, prior)) < .70 * np.linalg.norm(axis) * np.linalg.norm(prior):
+                    screen = locate_screen(frame, self.reference, self.keys)
+                    if screen is not None:
+                        source = screen
+            if source is None or (followed and part):
+                source = locate_screen(frame, self.reference, self.keys)
+            aligned = None
+            if source is not None and len(source) == 5:
+                aligned = self._align_body(frame, source[1], source[4])
+            if aligned is None and self.hint is self.model_hint and (
+                    best is None or self._crosses_model(best[1])
+                    or np.linalg.norm(best[1][1] - best[1][0]) > 1.3 * min(
+                        self.hint[2]-self.hint[0], self.hint[3]-self.hint[1])):
+                aligned = self._verify_crop(frame)
+            if aligned is not None:
+                best = aligned
+                self.side = None
+                self.covered_until = 0.
+                part = screen_hit = False
+                followed = True
         if self.side is not None:
             # Chỉ ưu tiên hướng trước nếu còn khớp một đầu trên ảnh mới.
             if self.side.expired(now):
@@ -611,28 +1023,69 @@ class PanelTracker:
         if best is None:
             self.pending = None
             return None
+        if returning and (followed or bridge is not None or not self._can_restart(best, part, frame)):
+            self.pending = None
+            return None
+        if (self.check_return and not self.glared and not part and not followed
+                and not best[4] and _plain_lid(best[3])):
+            if not self.allow_glare or recent is None or not self._whole_panel(best[3]):
+                self.pending = None
+                return None
+            # Ô nối không được gia hạn mốc xác minh và mẫu thân.
+            followed = True
         pts = best[1]
         center = pts.mean(axis=0)
         length = np.linalg.norm(pts[2] - pts[1])
+        # Đường chéo từ tay tới vệt sáng không thể dài gấp đôi thân
+        # vừa xác minh mà chiều rộng vẫn gần như không đổi.
+        if self.check_return and part and not followed and self.anchor is not None:
+            stamp, prior = self.anchor[:2]
+            if (0 <= now - stamp < .25
+                    and length > 1.65 * np.linalg.norm(prior[3] - prior[0])
+                    and np.linalg.norm(pts[1] - pts[0]) < 1.35 * np.linalg.norm(prior[1] - prior[0])):
+                return None
         if best[2] and (
             recent is None or np.linalg.norm(center - recent) > length * 0.8
         ):
             return None
         if not any(
             prev
-            and now - prev[0] < 0.18
+            and 0 < now - prev[0] < 0.18
             and np.linalg.norm(center - prev[1]) < length * 0.8
             for prev in (self.last, self.pending)
         ):
             self.last = self.key_anchor = self.anchor = None
             self.pending = now, center
+            if returning:
+                self.return_pending = self.pending
             return None
         # Khi vật chắn đi ngang, chỉ mở rộng lại ô sau khi thấy ổn định
         # phần thân. Không giữ vị trí cũ hoặc vẽ khi thiếu bằng chứng.
         if recent is None:
             self.covered_until = 0.0
-        if screen_hit and best[4]:
-            self.covered_until = now + 0.48
+        if (self.check_return and part and followed and self.anchor is not None
+                and length < .8 * np.linalg.norm(self.anchor[1][3] - self.anchor[1][0])):
+            restored = self._restore_body(frame, pts, now, tail=True)
+            if restored is not None:
+                pts = restored
+                center = pts.mean(axis=0)
+        if (screen_hit or (self.check_return and not part and not followed)) and best[4]:
+            restored = self._restore_body(frame, pts, now) if self.check_return else None
+            if restored is None and self.check_return and screen_hit:
+                restored = self._clipped_body(frame, pts, best[3], now)
+            if restored is None:
+                if screen_hit:
+                    self.covered_until = now + 0.48
+            else:
+                pts = restored
+                center = pts.mean(axis=0)
+                self.covered_until = 0.
+                followed = True
+        # Bỏ trạng thái che ngay khi thấy lại thân và mẫu phím.
+        # Ô toàn thân cũ không phải bằng chứng cho ảnh hiện tại.
+        if (now < self.covered_until and self.check_return
+                and not part and not best[4] and self._whole_panel(best[3])):
+            self.covered_until = 0.0
         if now < self.covered_until and (not part or followed):
             width = np.linalg.norm(pts[1] - pts[0])
             if length > 2.1 * width:
@@ -666,6 +1119,8 @@ class PanelTracker:
             and _red_key(best[3])
         )
         if self.independent:
+            if self.check_return:
+                self.full_at = now
             previous = self.side
             self.side = None
             if (
@@ -674,6 +1129,12 @@ class PanelTracker:
                 and _key_cluster(best[3])
             ):
                 self.side = SideView(now, pts, best[3], previous)
+        if self.check_return:
+            if not part and not best[4] and not followed and bridge is None:
+                pts = self._steady_body(frame, pts, now)
+                center = pts.mean(axis=0)
+            if self.independent:
+                self.continuous_at = now
         self.last = now, center
         self.pending = None
         mask = np.zeros(frame.shape[:2], np.uint8)

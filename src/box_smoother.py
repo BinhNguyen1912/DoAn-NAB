@@ -81,6 +81,34 @@ class BoxSmoother:
     def reset(self) -> None:
         self._o = None
 
+    def pen_focus(self, bbox, frame_shape, dt_s):
+        """Làm dịu thay đổi kích thước bốn góc, luôn giữ đúng tâm vừa đo."""
+        h, w = frame_shape
+        x, y, right, bottom = bbox
+        width, height = right-x, bottom-y
+        if min(width, height) <= 0 or min(x, y, w-right, h-bottom) <= 0:
+            self.reset()
+            return bbox
+        if dt_s is None or not 0 < dt_s <= .12:
+            self.reset()
+        # Dùng EMA sẵn có trên kích thước, không trễ vị trí khi lia.
+        if self._o is not None:
+            old_w, old_h = self._o[2:]
+            if max(abs(width-old_w), abs(height-old_h)) > .56*max(width, height):
+                self.reset()  # xoay nhanh hoặc thay đổi tỷ lệ lớn
+        _, _, sw, sh = self.update((0, 0, width, height), dt_s=dt_s)
+
+        def inset(span, filtered, margin):
+            # Dịch hai cạnh đối xứng. Không cắt sâu vào bút hoặc nới quá sát mép.
+            return max(-min(8, margin, span//4), min(5, span//8, round((span-filtered)/2)))
+
+        dx = inset(width, sw, min(x, w-right))
+        dy = inset(height, sh, min(y, h-bottom))
+        if abs(width-sw) > 16 or abs(height-sh) > 16:
+            # Khi quay bút, tránh dồn sai lệch đã bị giới hạn sang những ảnh sau.
+            self._o = (0., 0., width-2*dx, height-2*dy)
+        return x+dx, y+dy, right-dx, bottom-dy
+
     def _alpha(self, dt_s) -> float:
         dt = self.dt_mac_dinh_s if dt_s is None else max(0.0, float(dt_s))
         return 1.0 - math.exp(-dt * 1000.0 / self.tau_ms)
